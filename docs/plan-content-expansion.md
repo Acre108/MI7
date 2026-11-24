@@ -67,6 +67,10 @@ Pets are owned creatures that live in a room and wander it on their own. They do
 
 **Acceptance check.** A new trivia quiz using the current format appears in Play and pays its configured award without menu or scoring edits. A new personality quiz using an existing scorer displays and saves its result. Retaking it updates the player card and grants only the rewards due under its rules.
 
+**Quiz authoring verification.** Trivia banks live in `server/data/trivia/` and register in `server/data/quizzes.ts`. Personality definitions live in `shared/personas/` and register in `shared/personality.ts`. Baker's Dozen draws four questions and pays 45 pebbles for a perfect first run. Market Day uses the existing highest-score format and updates the player card on retakes. The original four banks and fifteen personality definitions matched their pre-split contents. No trivia question text appeared in the production client bundle.
+
+Four Letters now awards the Paper Lantern Floor Lamp for INFJ and the Card-Index Cabinet for ISTJ. Both appear in Catalogue > Keepsakes. The server records the time a quiz actually grants a new cosmetic. Regression tests cover immediate first awards, retakes just before and at the seven-day boundary, retained ownership, and the once-ever rule for future birthday prizes.
+
 ## 7. Minigames
 
 1. Use Tide Pool Pairs to define the game listing. Give it an ID, title, summary, prize, and the rule values displayed to players. Generate the Play card from those values so changing the time limit or winning threshold also updates the instructions.

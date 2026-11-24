@@ -1,6 +1,6 @@
 # Plan: a reward for every personality result
 
-**Status:** plan only, nothing implemented.
+**Status:** Partially implemented. Four Letters awards the INFJ lamp and ISTJ cabinet, Four Humours awards the Sanguine neckerchief, and Conflict Style awards the Fair Splitter finish. The shared payout rules now track when each quiz last awarded a cosmetic.
 **Scope:** 15 personality quizzes, 88 possible results, 88 rewards. Each quiz rewards from exactly one category.
 
 | Category | Quizzes | Rewards |

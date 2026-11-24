@@ -298,7 +298,7 @@ export async function openPlay(tab: 'games' | 'you' = 'games') {
         h('div', { class: 'play-kind' }, `Quiz · ${q.questionCount} questions`),
         h('h3', null, q.title),
         h('p', null, q.blurb),
-        h('div', { class: 'row between' }, h('div', { class: 'row tight' }, rewardThumb(q.rewardItem, q.rewardMaterial), h('small', null, got ? `${prize} collected` : `${prize} to win`)),
+        h('div', { class: 'row between' }, h('div', { class: 'row tight' }, rewardThumb(q.rewardItem, q.rewardMaterial), h('small', null, prize ? (got ? `${prize} collected` : `${prize} to win`) : 'Pebbles for every score')),
           btn('Start', () => { m.close(); openQuiz(q); }, 'primary')));
     }),
   );

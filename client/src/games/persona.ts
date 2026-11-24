@@ -3,6 +3,7 @@
 
 import { outcomeLabel, scoreRange, type PersonaQuiz } from '../../../shared/personality';
 import type { Reward } from '../../../shared/types';
+import { FURNITURE } from '../../../shared/catalogue';
 import { FINISHES } from '../../../shared/finishes';
 import { GARMENTS } from '../../../shared/clothing';
 import { sfx } from '../audio';
@@ -37,6 +38,7 @@ export function openPersona(quiz: PersonaQuiz, onDone?: () => void) {
         h('h3', { class: 'persona-name' }, outcomeLabel(quiz.id, outcome)),
         h('p', null, o?.blurb ?? ''),
         bars,
+        ...reward.items.map(id => h('p', null, FURNITURE[id].name + ' added to Decorate.')),
         ...finishes.map(id => h('p', null, `${FINISHES.get(id)?.name} unlocked. Apply it in Decorate or Your look.`)),
         ...GARMENTS.filter(g => garments.includes(g.id)).map(g => h('p', null, `${g.name} added to your wardrobe. Equip it in Your look.`)),
         h('div', { class: 'row tight persona-reward' }, icon('pebble', 20), h('b', null, `+${tokens}`), h('small', { class: 'muted-text' }, label)),

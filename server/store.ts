@@ -21,6 +21,7 @@ export interface UserData {
   /** Recent reward timestamps per activity, for diminishing returns. */
   activity: Record<string, number[]>;
   /** Personality quiz results (quiz id → outcome). Only the outcome is kept, never answers or birthdays. */
+  personaRewardAt?: Record<string, number>;
   traits?: Record<string, string>;
   traitsPublic?: boolean;
 }

@@ -138,11 +138,10 @@ export interface Part {
   seg?: number;
 }
 
-export interface ItemSource {
-  type: 'quiz' | 'minigame' | 'set' | 'starter';
-  id: string;
-  label: string;
-}
+export type ItemSource = { id: string; label: string } & (
+  | { type: 'quiz' | 'minigame' | 'set' | 'starter' }
+  | { type: 'persona'; outcome: string }
+);
 
 export interface FurnitureDef {
   id: string;

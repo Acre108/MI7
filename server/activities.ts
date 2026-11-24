@@ -2,6 +2,7 @@
 // answers and the card layout, so the client can only report choices, never scores.
 
 import { randomUUID } from 'node:crypto';
+import { keepsakeFurniture } from '../shared/furniture/keepsakes';
 import { FINISH_LIST } from '../shared/finishes';
 import { GARMENTS } from '../shared/clothing';
 import { PERSONA_BY_ID, PERSONA_FIRST_REWARD, PERSONA_REPEAT_REWARD, scorePersona, starSign } from '../shared/personality';
@@ -47,6 +48,7 @@ export function answerQuiz(user: UserData, userId: string, sessionId: string, in
   if (Date.now() - s.startedAt > 15 * 60 * 1000) { quizSessions.delete(sessionId); throw new Error('That quiz timed out'); }
   if (index !== s.index) throw new Error('Answer the questions in order');
   const q = s.questions[index];
+  if (!Number.isInteger(choice) || choice < 0 || choice >= q.options.length) throw new Error('Choose one of the answers');
   const correct = choice === q.answer;
   if (correct) s.score++;
   s.index++;
@@ -61,7 +63,7 @@ export function answerQuiz(user: UserData, userId: string, sessionId: string, in
     let tokens = band.tokens * mult;
     const items: string[] = [];
     const materials: string[] = [];
-    if (frac === 1) {
+    if (frac === 1 && (quiz.rewardItem || quiz.rewardMaterial)) {
       if (quiz.rewardItem && !user.collection.includes(quiz.rewardItem)) items.push(quiz.rewardItem);
       else if (quiz.rewardMaterial && !user.materials.includes(quiz.rewardMaterial)) materials.push(quiz.rewardMaterial);
       else tokens += 15 * mult;
@@ -73,8 +75,12 @@ export function answerQuiz(user: UserData, userId: string, sessionId: string, in
 
 // ================================================================ personality quizzes
 
+export function canAwardPersonaPrize(lastAward: number | undefined, birthday: boolean, now: number) {
+  return lastAward === undefined || (!birthday && now - lastAward >= 7 * 24 * 60 * 60 * 1000);
+}
+
 /** Score a personality quiz (or read a star sign) and pay out: generously the first time, a token amount after. */
-export function submitPersona(user: UserData, quizId: string, answers?: number[], month?: number, day?: number) {
+export function submitPersona(user: UserData, quizId: string, answers?: number[], month?: number, day?: number, now = Date.now()) {
   const quiz = PERSONA_BY_ID[quizId];
   if (!quiz) throw new Error('Unknown quiz');
   const result = quiz.kind === 'birthday'
@@ -84,14 +90,21 @@ export function submitPersona(user: UserData, quizId: string, answers?: number[]
   const first = !(quizId in user.traits);
   user.traits[quizId] = result.outcome;
   const mult = first ? 1 : diminishing(user, `persona:${quizId}`);
+  const eligible = canAwardPersonaPrize(user.personaRewardAt?.[quizId], quiz.kind === 'birthday', now);
+  const items = eligible ? keepsakeFurniture.filter(f => f.source?.type === 'persona' &&
+    f.source.id === quizId && f.source.outcome === result.outcome && !user.collection.includes(f.id)).map(f => f.id) : [];
+  const finishes = eligible ? FINISH_LIST.filter(f => f.source.quizId === quizId && f.source.outcome === result.outcome).map(f => f.id) : [];
+  const garments = eligible ? GARMENTS.filter(({ availability }) => availability !== 'free' &&
+    availability.quizId === quizId && availability.outcome === result.outcome).map(g => g.id) : [];
   const reward = grant(user, {
     tokens: first ? PERSONA_FIRST_REWARD : PERSONA_REPEAT_REWARD * mult,
-    finishes: FINISH_LIST.filter(f => f.source.quizId === quizId && f.source.outcome === result.outcome).map(f => f.id),
-    garments: GARMENTS.filter(({ availability }) => availability !== 'free' &&
-      availability.quizId === quizId && availability.outcome === result.outcome).map(g => g.id),
+    items, finishes, garments,
     label: first ? 'Result added to your player card' : 'Result updated',
     multiplier: mult,
   });
+  if (reward.items.length || reward.garments?.length || reward.finishes?.length) {
+    (user.personaRewardAt ??= {})[quizId] = now;
+  }
   return { ...result, reward };
 }
 

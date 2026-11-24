@@ -36,6 +36,10 @@ test('catalogue is complete and consistent', () => {
     // Fixtures (the Court's benches and lamps) belong to no shop section on purpose.
     const known = 'parts' in d ? d.theme === 'fixtures' || FURNITURE_SECTIONS.some((section) => section.id === d.theme) : Object.hasOwn(THEME_BY_ID, d.theme);
     assert.ok(known, `${d.id}: unknown theme ${d.theme}`);
+    if (d.source?.type === 'persona') {
+      assert.ok(PERSONA_BY_ID[d.source.id]?.outcomes[d.source.outcome], d.id + ': unknown personality outcome');
+      assert.equal(d.price, null, d.id);
+    }
     if (d.source?.type === 'quiz') {
       const quiz = QUIZ_BY_ID[d.source.id];
       const prize = 'parts' in d ? quiz?.rewardItem : quiz?.rewardMaterial;
@@ -69,6 +73,12 @@ test('trivia banks have playable questions and valid prize references', () => {
     assert.ok(Number.isInteger(quiz.draw) && quiz.draw > 0 && quiz.draw <= quiz.questions.length, `${quiz.id}: invalid draw count`);
     if (quiz.rewardItem !== undefined) assert.ok(Object.hasOwn(FURNITURE, quiz.rewardItem), `${quiz.id}: unknown prize ${quiz.rewardItem}`);
     if (quiz.rewardMaterial !== undefined) assert.ok(Object.hasOwn(MATERIALS, quiz.rewardMaterial), `${quiz.id}: unknown prize ${quiz.rewardMaterial}`);
+    assert.equal(quiz.bands.at(-1)?.min, 0, quiz.id + ': no minimum award');
+    quiz.bands.forEach((band, i) => {
+      assert.ok(Number.isFinite(band.min) && band.min >= 0 && band.min <= 1, quiz.id + ': invalid threshold');
+      assert.ok(!i || band.min < quiz.bands[i-1].min, quiz.id + ': thresholds must descend');
+      assert.ok(Number.isInteger(band.tokens) && band.tokens >= 0 && band.label.trim(), quiz.id + ': invalid award');
+    });
     for (const { q, options, answer } of quiz.questions) {
       assert.ok(options.length >= 2, `${quiz.id}: too few options for "${q}"`);
       assert.ok(Number.isInteger(answer) && answer >= 0 && answer < options.length, `${quiz.id}: invalid answer for "${q}"`);
@@ -251,24 +261,31 @@ test('memory game: server deals the cards and pays out on completion', () => {
 
 // ---------------------------------------------------------------- personality quizzes
 import { PERSONA_QUIZZES, PERSONA_BY_ID, scorePersona, starSign } from '../shared/personality';
-import { submitPersona } from '../server/activities';
+import { canAwardPersonaPrize, quizList, submitPersona } from '../server/activities';
 
 test('personality quizzes have unique IDs and reachable results', () => {
   assertUniqueIds('personality quiz', PERSONA_QUIZZES);
   for (const quiz of PERSONA_QUIZZES) {
-    if (quiz.kind === 'birthday') continue;
+    if (quiz.kind === 'birthday') {
+      const signs = Array.from({ length: 12 }, (_, i) => starSign(i+1, 15));
+      assert.deepEqual(Object.keys(quiz.outcomes).sort(), signs.sort(), quiz.id);
+      continue;
+    }
     const keys = new Set(quiz.kind === 'axes' ? quiz.axes!.flat() : Object.keys(quiz.outcomes));
     const reached = new Set<string>();
     for (const q of quiz.questions) {
       assert.ok(q.options.length >= 2 && q.options.length <= 5, `${quiz.id}: 2–5 options`);
       for (const o of q.options) for (const [k, v] of Object.entries(o.s)) {
         assert.ok(keys.has(k), `${quiz.id}: option scores unknown key ${k}`);
+        assert.ok(Number.isFinite(v), quiz.id + ': invalid score for ' + k);
         if (v > 0) reached.add(k);
       }
     }
     for (const k of keys) assert.ok(reached.has(k), `${quiz.id}: ${k} can be scored`);
     if (quiz.kind === 'axes') {
-      assert.equal(Object.keys(quiz.outcomes).length, 16);
+      const combinations = quiz.axes!.reduce<string[]>((prefixes, pair) =>
+        prefixes.flatMap(prefix => pair.map(letter => prefix + letter)), ['']);
+      assert.deepEqual(Object.keys(quiz.outcomes).sort(), combinations.sort(), quiz.id);
       // Odd number of questions per axis means no ties.
       for (const [a, b] of quiz.axes!) {
         const n = quiz.questions.filter((q) => q.options.some((o) => a in o.s || b in o.s)).length;
@@ -293,6 +310,45 @@ test('four letters builds a type from each axis', () => {
   assert.equal(scorePersona(quiz, quiz.questions.map(() => 1)).outcome, 'INFP');
   assert.throws(() => scorePersona(quiz, [0, 1]), /every question/);
   assert.throws(() => scorePersona(quiz, quiz.questions.map(() => 7)), /options/);
+});
+
+test('new quiz definitions play through the shared menu, scorer and economy', () => {
+  const u = user(0);
+  const quiz = QUIZ_BY_ID['bakers-dozen'];
+  const menu = quizList().find(entry => entry.id === quiz.id)!;
+  assert.equal(menu.questionCount, 4);
+  assert.ok(!('questions' in menu));
+  const session = startQuiz('baker', quiz.id);
+  session.questions.forEach((q, i) => {
+    assert.deepEqual(Object.keys(q).sort(), ['options', 'q']);
+    const key = quiz.questions.find(original => original.q === q.q)!;
+    const correct = q.options.indexOf(key.options[key.answer]);
+    assert.throws(() => answerQuiz(u, 'baker', session.sessionId, i, -1));
+    const res = answerQuiz(u, 'baker', session.sessionId, i, correct);
+    if (res.done) assert.equal(res.reward?.tokens, 45);
+  });
+  assert.equal(u.tokens, 45);
+  assert.equal(submitPersona(u, 'market-day', [0, 2, 1]).outcome, 'host');
+  assert.equal(submitPersona(u, 'market-day', [1, 0, 2]).outcome, 'maker');
+  assert.equal(u.traits?.['market-day'], 'maker');
+});
+
+test('keepsakes survive retakes, with a seven-day interval between new prizes', () => {
+  const u = user(0), quiz = PERSONA_BY_ID['four-letters'];
+  const answers = (letters: string) => quiz.questions.map(q =>
+    q.options.findIndex(o => Object.keys(o.s).some(letter => letters.includes(letter))));
+  const week = 7 * 24 * 60 * 60 * 1000;
+  const take = (letters: string, time: number) => submitPersona(u, quiz.id, answers(letters), undefined, undefined, time);
+  assert.deepEqual(take('INFJ', 0).reward.items, ['paper-lantern-lamp']);
+  assert.deepEqual(take('ISTJ', week - 1).reward.items, []);
+  assert.equal(u.traits?.[quiz.id], 'ISTJ');
+  assert.deepEqual(take('ISTJ', week).reward.items, ['card-index-cabinet']);
+  assert.deepEqual(take('INFJ', 2 * week).reward.items, []);
+  assert.equal(u.personaRewardAt?.[quiz.id], week);
+  assert.equal(u.inventory['paper-lantern-lamp'], 1);
+  assert.equal(u.inventory['card-index-cabinet'], 1);
+  assert.ok(canAwardPersonaPrize(undefined, true, 0));
+  assert.ok(!canAwardPersonaPrize(0, true, week * 100));
 });
 
 test('star signs, including the cusps', () => {
