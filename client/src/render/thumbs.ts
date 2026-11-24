@@ -10,7 +10,7 @@ let renderer: THREE.WebGLRenderer | null = null;
 const scene = new THREE.Scene();
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 50);
 const cache = new Map<string, string>();
-const queue: { id: string; resolve: (url: string) => void }[] = [];
+const queue: { id: string; resolve: (url: string) => void; signal?: AbortSignal }[] = [];
 let busy = false;
 
 function setup() {
@@ -54,6 +54,7 @@ function pump() {
     const start = performance.now();
     while (queue.length && performance.now() - start < 12) {
       const job = queue.shift()!;
+      if (job.signal?.aborted) { job.resolve(''); continue; }
       let url = cache.get(job.id);
       if (!url) { url = render(job.id); cache.set(job.id, url); }
       job.resolve(url);
@@ -63,16 +64,41 @@ function pump() {
   requestAnimationFrame(step);
 }
 
-export function thumbnail(id: string): Promise<string> {
+export function thumbnail(id: string, signal?: AbortSignal): Promise<string> {
   const hit = cache.get(id);
   if (hit) return Promise.resolve(hit);
-  return new Promise((resolve) => { queue.push({ id, resolve }); pump(); });
+  return new Promise((resolve) => { queue.push({ id, resolve, signal }); pump(); });
 }
 
 /** Fill an <img> with an item thumbnail as soon as it's ready. */
-export function thumbInto(img: HTMLImageElement, id: string) {
+export function thumbInto(img: HTMLImageElement, id: string, signal?: AbortSignal) {
   img.alt = FURNITURE[id]?.name ?? id;
-  thumbnail(id).then((url) => { img.src = url; img.classList.add('ready'); });
+  thumbnail(id, signal).then((url) => {
+    if (!url || signal?.aborted) return;
+    img.src = url;
+    img.classList.add('ready');
+  });
+}
+
+/** Only queue catalogue models within a row of the scrollable modal. */
+export function observeThumbnails(root: HTMLElement) {
+  const controller = new AbortController();
+  const observer = new IntersectionObserver((entries) => {
+    if (controller.signal.aborted) return;
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue;
+      const img = entry.target as HTMLImageElement;
+      observer.unobserve(img);
+      thumbInto(img, img.dataset.furniture!, controller.signal);
+    }
+  }, { root, rootMargin: '160px 0px' });
+  // At the top, the first card can start in the next frame, before observer delivery.
+  const first = root.scrollTop === 0 ? root.querySelector('.shop-card img[data-furniture]') : null;
+  for (const img of root.querySelectorAll<HTMLImageElement>('img[data-furniture]')) {
+    if (img === first) thumbInto(img, img.dataset.furniture!, controller.signal);
+    else observer.observe(img);
+  }
+  return () => { observer.disconnect(); controller.abort(); };
 }
 
 const swatches = new Map<string, string>();

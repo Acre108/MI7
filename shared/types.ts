@@ -5,6 +5,7 @@
 export type Rot = 0 | 1 | 2 | 3;
 export type Access = 'open' | 'friends' | 'locked';
 export type ThemeId = 'cabin' | 'seaside' | 'garden' | 'studio';
+export type FurnitureSectionId = ThemeId | 'keepsakes';
 export type RoomKind = 'apartment' | 'public';
 
 // ---------------------------------------------------------------- avatars
@@ -131,7 +132,7 @@ export interface FurnitureDef {
   id: string;
   name: string;
   desc: string;
-  theme: ThemeId;
+  theme: FurnitureSectionId;
   kind: 'floor' | 'wall';
   /** Floor: [width x, depth z] in tiles. Wall: [width in slots, height in rows]. */
   size: [number, number];

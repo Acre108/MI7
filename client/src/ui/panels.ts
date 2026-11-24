@@ -1,8 +1,8 @@
 // Side panels (directory, friends, guestbook) and the catalogue / play modals.
 
-import { FURNITURE, FURNITURE_LIST, MATERIALS, MATERIALS_LIST, THEMES } from '../../../shared/catalogue';
+import { FURNITURE, FURNITURE_SECTIONS, furnitureInSection, MATERIALS, MATERIALS_LIST, THEMES } from '../../../shared/catalogue';
 import { GUESTBOOK_MAX } from '../../../shared/protocol';
-import type { DirectoryEntry, GuestbookPost, QuizMeta, Reward, ThemeId } from '../../../shared/types';
+import type { DirectoryEntry, FurnitureSectionId, GuestbookPost, QuizMeta, Reward, ThemeDef, UserProfile } from '../../../shared/types';
 import { app } from '../app';
 import { sfx } from '../audio';
 import { openMemory } from '../games/memory';
@@ -10,7 +10,7 @@ import { openQuiz } from '../games/quiz';
 import { openPersona } from '../games/persona';
 import { outcomeLabel, PERSONA_FIRST_REWARD, PERSONA_QUIZZES } from '../../../shared/personality';
 import { net } from '../net';
-import { swatch, thumbInto } from '../render/thumbs';
+import { observeThumbnails, swatch, thumbInto } from '../render/thumbs';
 import { state } from '../state';
 import { btn, h, icon, modal, timeAgo, toast } from './dom';
 import { openReport } from './hud';
@@ -171,14 +171,32 @@ function renderGuestbook(body: HTMLElement) {
 }
 
 // ---------------------------------------------------------------- catalogue
-export function openCatalogue(tab: ThemeId | 'materials' = 'cabin') {
+function catalogueThumb(id: string, small = false) {
+  return h('img', { class: small ? 'thumb small' : 'thumb', alt: FURNITURE[id].name, dataset: { furniture: id } });
+}
+
+function setProgress(theme: ThemeDef, profile: UserProfile) {
+  const have = theme.items.filter((id) => profile.collection.includes(id)).length;
+  const bonus = FURNITURE[theme.bonus];
+  const claimed = profile.bonuses.includes(theme.id);
+  return h('div', { class: 'set-progress', style: { '--theme': theme.colour } },
+    catalogueThumb(bonus.id, true),
+    h('div', { class: 'grow' },
+      h('b', null, `${theme.name} set — ${have}/${theme.items.length} collected`),
+      h('small', { class: 'muted-text' }, claimed ? `Complete! You unlocked the ${bonus.name}.` : `${theme.blurb} Collect them all to unlock the ${bonus.name}.`),
+      h('div', { class: 'bar' }, h('span', { style: { width: `${(have / theme.items.length) * 100}%` } }))));
+}
+
+export function openCatalogue(tab: FurnitureSectionId | 'materials' = 'cabin') {
   const body = h('div', { class: 'catalogue' });
-  const m = modal('Catalogue', body, { wide: true });
-  let active: ThemeId | 'materials' = tab;
+  let active = tab;
+  let stopThumbnails: (() => void) | undefined;
+  const m = modal('Catalogue', body, { wide: true, onClose: () => { off(); stopThumbnails?.(); } });
   const draw = () => {
+    stopThumbnails?.();
     const p = state.profile!;
     const tabs = h('div', { class: 'tabs big' },
-      ...THEMES.map((t) => h('button', { class: `tab ${active === t.id ? 'on' : ''}`, style: { '--theme': t.colour } as any, onclick: () => { sfx.click(); active = t.id; draw(); } }, t.name)),
+      ...FURNITURE_SECTIONS.map((t) => h('button', { class: `tab ${active === t.id ? 'on' : ''}`, style: { '--theme': t.colour }, onclick: () => { sfx.click(); active = t.id; draw(); } }, t.name)),
       h('button', { class: `tab ${active === 'materials' ? 'on' : ''}`, onclick: () => { sfx.click(); active = 'materials'; draw(); } }, 'Floors & walls'));
     let content: HTMLElement;
     if (active === 'materials') {
@@ -189,43 +207,30 @@ export function openCatalogue(tab: ThemeId | 'materials' = 'cabin') {
           h('b', null, mat.name), h('small', { class: 'muted-text' }, `${mat.surface === 'floor' ? 'Floor' : 'Wall'} · ${THEMES.find((t) => t.id === mat.theme)!.name}`),
           owned ? h('span', { class: 'chip small friend' }, 'Owned')
             : mat.price === null ? h('span', { class: 'chip small earn' }, mat.source?.label ?? 'Earned')
-              : buyButton(mat.id, 'material', mat.price, draw));
+              : buyButton(mat.id, 'material', mat.price));
       }));
     } else {
-      const theme = THEMES.find((t) => t.id === active)!;
-      const have = theme.items.filter((id) => p.collection.includes(id)).length;
-      const bonus = FURNITURE[theme.bonus];
-      const bonusImg = h('img', { class: 'thumb small' }) as HTMLImageElement;
-      thumbInto(bonusImg, theme.bonus);
-      const claimed = p.bonuses.includes(theme.id);
+      const section = FURNITURE_SECTIONS.find((s) => s.id === active)!;
       content = h('div', { class: 'stack' },
-        h('div', { class: 'set-progress', style: { '--theme': theme.colour } as any },
-          bonusImg,
-          h('div', { class: 'grow' },
-            h('b', null, `${theme.name} set — ${have}/${theme.items.length} collected`),
-            h('small', { class: 'muted-text' }, claimed ? `Complete! You unlocked the ${bonus.name}.` : `${theme.blurb} Collect them all to unlock the ${bonus.name}.`),
-            h('div', { class: 'bar' }, h('span', { style: { width: `${(have / theme.items.length) * 100}%` } })))),
-        h('div', { class: 'grid shop-grid' }, ...FURNITURE_LIST.filter((f) => f.theme === theme.id).map((f) => {
-          const img = h('img', { class: 'thumb' }) as HTMLImageElement;
-          thumbInto(img, f.id);
+        section.set && setProgress(section.set, p),
+        h('div', { class: 'grid shop-grid' }, ...furnitureInSection(section.id).map((f) => {
           const count = p.inventory[f.id] ?? 0;
           const everOwned = p.collection.includes(f.id);
-          const action = f.price !== null ? buyButton(f.id, 'item', f.price, draw)
+          const action = f.price !== null ? buyButton(f.id, 'item', f.price)
             : h('span', { class: `chip small earn ${everOwned ? 'got' : ''}` }, everOwned ? 'Collected' : f.source?.label ?? 'Earned');
           return h('div', { class: `shop-card ${everOwned ? 'collected' : ''}`, title: f.desc },
-            img, h('b', null, f.name), h('small', { class: 'muted-text desc' }, f.desc),
+            catalogueThumb(f.id), h('b', null, f.name), h('small', { class: 'muted-text desc' }, f.desc),
             h('div', { class: 'row tight between' }, h('small', { class: 'muted-text' }, count ? `You have ${count}` : f.kind === 'wall' ? 'Wall item' : `${f.size[0]}×${f.size[1]}${f.small ? ' · fits on tables' : ''}`), action));
         })));
     }
     body.replaceChildren(tabs, content);
+    stopThumbnails = observeThumbnails(m.el);
   };
   draw();
   const off = state.on('profile', draw);
-  const origClose = m.close;
-  m.close = () => { off(); origClose(); };
 }
 
-function buyButton(id: string, kind: 'item' | 'material', price: number, after: () => void) {
+function buyButton(id: string, kind: 'item' | 'material', price: number) {
   const afford = (state.profile?.tokens ?? 0) >= price;
   return btn([icon('pebble', 16), String(price)], async () => {
     try {
@@ -233,7 +238,6 @@ function buyButton(id: string, kind: 'item' | 'material', price: number, after: 
       sfx.coin();
       const name = kind === 'item' ? FURNITURE[id].name : MATERIALS[id].name;
       toast(`${name} is yours — find it in Decorate`, 'good');
-      after();
     } catch (e) { toast((e as Error).message, 'warn'); }
   }, `small ${afford ? 'primary' : 'ghost'}`, { title: afford ? 'Buy' : 'Not enough pebbles yet — try a quiz or a game' });
 }

@@ -109,7 +109,9 @@ The SQLite store (`server/store.ts`) has `users` (with a JSON `data` column for 
 
 ## Adding furniture
 
-Add an entry to `FURNITURE_LIST` in `shared/catalogue.ts`:
+Add the item to its theme file in `shared/furniture/`. Import the shapes and palette it uses from `./parts`. For example, a shelf-sized teapot fits in `cabin.ts`.
+
+The Keepsakes tab lists quiz and minigame furniture prizes alongside their original theme listings. For an earned piece that belongs only on this shelf, use `theme: 'keepsakes'` and supply its reward source. Shelf membership is independent of set completion. Keep item IDs stable because rooms and inventories store them.
 
 ```ts
 {
@@ -186,7 +188,7 @@ The **About you** tab has fifteen quizzes with no right answers. Each result app
 
 1. Add the id to `ThemeId` in `shared/types.ts`.
 2. Add a `ThemeDef` to `THEMES` in `shared/catalogue.ts` with a name, colour, blurb, the set's `items` and a `bonus` item, which should have `price: null` and `source: { type: 'set', … }`.
-3. Add the furniture (and optionally materials and a quiz) with `theme: 'your-id'`.
+3. Add the theme file to the furniture imports and list in `shared/catalogue.ts`. Define its furniture (and optionally materials and a quiz) with `theme: 'your-id'`.
 
 The catalogue tab, set progress bar and bonus grant (`checkSets` in `server/economy.ts`) all pick it up from there.
 
@@ -196,7 +198,7 @@ Follow `server/activities.ts` (Tide Pool Pairs). Keep the game's state on the se
 
 ## What's in this version, and what isn't
 
-In: accounts, a starter flat and furniture, full decorating (grid snapping, rotation, collision, one level of stacking, wall items, floor and wall materials, undo), live presence, movement and chat for any number of players in a room, emotes and sitting, guestbooks, friends, a directory, access settings, the safety tools above, four trivia quizzes, fifteen personality quizzes, one minigame, a 40-item and 12-material catalogue across four themes with set bonuses, and phone support (tap to walk, pinch to zoom, touch-sized controls).
+In: accounts, a starter flat and furniture, full decorating (grid snapping, rotation, collision, one level of stacking, wall items, floor and wall materials, undo), live presence, movement and chat for any number of players in a room, emotes and sitting, guestbooks, friends, a directory, access settings, the safety tools above, four trivia quizzes, fifteen personality quizzes, one minigame, a 41-item and 12-material catalogue across four themes with set bonuses, and phone support (tap to walk, pinch to zoom, touch-sized controls).
 
 Not yet:
 

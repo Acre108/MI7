@@ -3,23 +3,44 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FURNITURE, FURNITURE_LIST, MATERIALS_LIST, THEMES } from '../shared/catalogue';
+import { FURNITURE, FURNITURE_LIST, FURNITURE_SECTIONS, furnitureInSection, MATERIALS, MATERIALS_LIST, STARTER_INVENTORY, STARTER_MATERIALS, THEMES, THEME_BY_ID } from '../shared/catalogue';
 import { filterText } from '../shared/filter';
 import { findPath } from '../shared/pathfinding';
 import { blockedTiles, cells, checkFloor, checkWall, localToWorld, relocateChildren, seatAt, worldToLocal } from '../shared/placement';
 import { defaultApartmentLayout, SHAPES } from '../shared/rooms';
 import type { RoomLayout, Rot } from '../shared/types';
-import { answerQuiz, flipMemory, startMemory, startQuiz } from '../server/activities';
+import { answerQuiz, flipMemory, MEMORY, startMemory, startQuiz } from '../server/activities';
+import { QUIZZES, QUIZ_BY_ID } from '../server/data/quizzes';
 import { buy, checkSets, diminishing } from '../server/economy';
 import type { UserData } from '../server/store';
 
 const shape = SHAPES.apartment;
 const empty = (): RoomLayout => ({ floor: 'oak-planks', wall: 'buttermilk-plaster', items: [], wallItems: [] });
 
+function assertUniqueIds(kind: string, definitions: { id: string }[]) {
+  const seen = new Set<string>();
+  for (const { id } of definitions) {
+    assert.ok(!seen.has(id), `Duplicate ${kind} ID: ${id}`);
+    seen.add(id);
+  }
+}
+
 test('catalogue is complete and consistent', () => {
-  assert.equal(FURNITURE_LIST.length, 40);
-  assert.equal(MATERIALS_LIST.length, 12);
-  assert.equal(THEMES.length, 4);
+  assertUniqueIds('furniture', FURNITURE_LIST);
+  assertUniqueIds('material', MATERIALS_LIST);
+  assertUniqueIds('theme', THEMES);
+  assertUniqueIds('furniture section', FURNITURE_SECTIONS);
+  for (const id of Object.keys(STARTER_INVENTORY)) assert.ok(Object.hasOwn(FURNITURE, id), `Unknown starter item: ${id}`);
+  for (const id of STARTER_MATERIALS) assert.ok(Object.hasOwn(MATERIALS, id), `Unknown starter material: ${id}`);
+  for (const d of [...FURNITURE_LIST, ...MATERIALS_LIST]) {
+    const known = 'parts' in d ? FURNITURE_SECTIONS.some((section) => section.id === d.theme) : Object.hasOwn(THEME_BY_ID, d.theme);
+    assert.ok(known, `${d.id}: unknown theme ${d.theme}`);
+    if (d.source?.type === 'quiz') {
+      const quiz = QUIZ_BY_ID[d.source.id];
+      const prize = 'parts' in d ? quiz?.rewardItem : quiz?.rewardMaterial;
+      assert.equal(prize, d.id, `${d.id}: missing prize from quiz ${d.source.id}`);
+    }
+  }
   for (const t of THEMES) {
     assert.ok(FURNITURE[t.bonus], `bonus ${t.bonus} exists`);
     for (const id of t.items) assert.equal(FURNITURE[id]?.theme, t.id, `${id} belongs to ${t.id}`);
@@ -28,6 +49,29 @@ test('catalogue is complete and consistent', () => {
     assert.ok(d.parts.length > 0, `${d.id} has parts`);
     if (d.small) assert.deepEqual(d.size, [1, 1], `${d.id} small items are 1x1`);
     if (d.price === null) assert.ok(d.source, `${d.id} unpurchasable items say where they come from`);
+  }
+});
+
+test('catalogue shelves and set membership are independent', () => {
+  const cabin = furnitureInSection('cabin');
+  assert.ok(cabin.includes(FURNITURE['spindle-chair']));
+  assert.ok(!THEME_BY_ID.cabin.items.includes('spindle-chair'));
+  assert.ok(cabin.includes(FURNITURE['wood-stove']));
+  assert.ok(furnitureInSection('keepsakes').includes(FURNITURE['wood-stove']));
+  assert.equal(FURNITURE_SECTIONS.find((s) => s.id === 'keepsakes')?.set, undefined);
+});
+
+test('trivia banks have playable questions and valid prize references', () => {
+  assertUniqueIds('trivia quiz', QUIZZES);
+  for (const quiz of QUIZZES) {
+    assert.ok(Object.hasOwn(THEME_BY_ID, quiz.theme), `${quiz.id}: unknown theme ${quiz.theme}`);
+    assert.ok(Number.isInteger(quiz.draw) && quiz.draw > 0 && quiz.draw <= quiz.questions.length, `${quiz.id}: invalid draw count`);
+    if (quiz.rewardItem !== undefined) assert.ok(Object.hasOwn(FURNITURE, quiz.rewardItem), `${quiz.id}: unknown prize ${quiz.rewardItem}`);
+    if (quiz.rewardMaterial !== undefined) assert.ok(Object.hasOwn(MATERIALS, quiz.rewardMaterial), `${quiz.id}: unknown prize ${quiz.rewardMaterial}`);
+    for (const { q, options, answer } of quiz.questions) {
+      assert.ok(options.length >= 2, `${quiz.id}: too few options for "${q}"`);
+      assert.ok(Number.isInteger(answer) && answer >= 0 && answer < options.length, `${quiz.id}: invalid answer for "${q}"`);
+    }
   }
 });
 
@@ -175,6 +219,7 @@ test('quiz is scored on the server, in order, without leaking answers', () => {
 });
 
 test('memory game: server deals the cards and pays out on completion', () => {
+  assert.ok(Object.hasOwn(FURNITURE, MEMORY.exclusive), `Unknown memory prize: ${MEMORY.exclusive}`);
   const u = user(0);
   const s = startMemory('u2');
   // Learn every face by flipping cards in pairs (each pair counts as a move).
@@ -207,9 +252,8 @@ test('memory game: server deals the cards and pays out on completion', () => {
 import { PERSONA_QUIZZES, PERSONA_BY_ID, scorePersona, starSign } from '../shared/personality';
 import { submitPersona } from '../server/activities';
 
-test('fifteen personality quizzes, all well-formed and every result reachable', () => {
-  assert.equal(PERSONA_QUIZZES.length, 15);
-  assert.equal(new Set(PERSONA_QUIZZES.map((q) => q.id)).size, 15, 'unique ids');
+test('personality quizzes have unique IDs and reachable results', () => {
+  assertUniqueIds('personality quiz', PERSONA_QUIZZES);
   for (const quiz of PERSONA_QUIZZES) {
     if (quiz.kind === 'birthday') continue;
     const keys = new Set(quiz.kind === 'axes' ? quiz.axes!.flat() : Object.keys(quiz.outcomes));
