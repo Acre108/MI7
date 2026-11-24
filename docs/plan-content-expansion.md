@@ -59,6 +59,8 @@ Pets are owned creatures that live in a room and wander it on their own. They do
 
 **Acceptance check.** Author one pet, buy it, place it, and watch it wander for several minutes without walking through furniture, leaving the floor, or blocking the door. Two visitors in the room see it at the same tile. Move a sofa onto its path and it re-plans. Leave and re-enter the room, and it is still there. Rooms saved before pets existed load unchanged, and a fourth pet is rejected.
 
+**Pet verification.** The Clover Rabbit costs 65 pebbles in Catalogue > Pets. Owners choose its home tile or return it to inventory in Decorate > Pets. It favours the Knitted Rug. A two-player production-client check verified the thumbnail, purchase, placement, matching server-timed movement in the visitor's apartment view, and removal on pickup. A five-minute simulated walk checked furniture and doorway clearance, including an edit across an active route. SQLite-backed handler tests cover old rooms, greetings, the three-pet cap, inventory counts, and re-entry after the apartment unloads.
+
 ## 6. Trivia and personality quizzes
 
 1. Split trivia into one server-side definition file per quiz. Keep public menu metadata and question delivery flowing through the existing quiz handlers. Split personality definitions by quiz, retaining the shared scorer and current quiz and outcome IDs.

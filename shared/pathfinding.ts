@@ -1,6 +1,6 @@
 // A* over the tile grid with 8-way movement and no corner cutting.
 
-import { isFloorTile } from './rooms';
+import { isFloorTile, wallBetween } from './rooms';
 import type { RoomShape } from './types';
 
 const DIRS: [number, number, number][] = [
@@ -65,6 +65,10 @@ export function findPath(
       if (!passable(nx, nz)) continue;
       // Diagonals need both side tiles clear, so avatars never clip corners.
       if (dx && dz && (!passable(x + dx, z) || !passable(x, z + dz))) continue;
+      // Interior walls: no stepping through them, even diagonally past their ends.
+      if (dx && dz
+        ? wallBetween(shape, x, z, x + dx, z) || wallBetween(shape, x, z, x, z + dz) || wallBetween(shape, x + dx, z, nx, nz) || wallBetween(shape, x, z + dz, nx, nz)
+        : wallBetween(shape, x, z, nx, nz)) continue;
       const ni = idx(nx, nz);
       if (closed.has(ni)) continue;
       const ng = g.get(i)! + cost;

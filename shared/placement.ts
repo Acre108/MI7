@@ -2,7 +2,7 @@
 // the server runs exactly the same checks before it accepts any change.
 
 import { FURNITURE } from './catalogue';
-import { DOOR_ROWS, isFloorTile, wallById } from './rooms';
+import { DOOR_ROWS, isFloorTile, wallBetween, wallById } from './rooms';
 import type { FurnitureDef, PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot } from './types';
 
 export type Check = { ok: true } | { ok: false; reason: string };
@@ -116,7 +116,14 @@ export function checkFloor(shape: RoomShape, layout: RoomLayout, c: FloorCandida
   }
 
   const door = shape.door;
-  for (const [x, z] of cells(def, c.x, c.z, c.rot)) {
+  const footprint = cells(def, c.x, c.z, c.rot);
+  const inFootprint = new Set(footprint.map(([x, z]) => `${x},${z}`));
+  for (const [x, z] of footprint) {
+    // Nothing straddles an interior wall.
+    if ((inFootprint.has(`${x + 1},${z}`) && wallBetween(shape, x, z, x + 1, z)) ||
+        (inFootprint.has(`${x},${z + 1}`) && wallBetween(shape, x, z, x, z + 1))) return fail('A wall is in the way');
+  }
+  for (const [x, z] of footprint) {
     if (!isFloorTile(shape, x, z)) return fail('Outside the room');
     if (x === door.x && z === door.z) return fail('Keep the doorway clear');
     for (const other of itemsAt(layout, x, z, ignore)) {

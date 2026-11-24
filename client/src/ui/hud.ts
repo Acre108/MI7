@@ -1,6 +1,7 @@
 // The in-game HUD: room card, pebble counter, dock, chat (log + speech bubbles),
 // view controls, the decorate drawer and the item toolbar.
 
+import { PETS } from '../../../shared/pets';
 import { FINISH_LIST, fitsFurniture } from '../../../shared/finishes';
 import { finishPicker } from './finishPicker';
 import { FURNITURE, MATERIALS_LIST } from '../../../shared/catalogue';
@@ -8,7 +9,7 @@ import { CHAT_MAX } from '../../../shared/protocol';
 import type { Access, ChatMessage } from '../../../shared/types';
 import { app } from '../app';
 import { isMuted, onAudioSettings, settings, sfx, updateSettings, type WeatherDetail } from '../audio';
-import { COURT_ID } from '../../../shared/rooms';
+import { areaAt, COURT_ID } from '../../../shared/rooms';
 import { forecastLine, WEATHER_LABEL, type WeatherKind } from '../../../shared/weather';
 import { net } from '../net';
 import { observeThumbnails, thumbInto } from '../render/thumbs';
@@ -55,11 +56,24 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   state.on('weather', refreshWeather);
   setInterval(refreshWeather, 30000);
 
+  // In a location with several rooms, the card also says which one you're in.
+  const ownerLine = () => {
+    const r = state.room!, shape = state.shape;
+    if (r.ownerId) return r.ownerId === state.you ? 'Your apartment' : `${r.ownerName}'s apartment`;
+    const kind = shape?.outdoor ? 'Shared garden' : 'Shared house';
+    const tile = shape?.areas ? app.world.avatarTile(state.you) : null;
+    const area = tile && shape ? areaAt(shape, tile[0], tile[1]) : null;
+    return area ? `${kind} · ${area.name}` : kind;
+  };
+  setInterval(() => {
+    if (state.room && state.shape?.areas) { const line = ownerLine(); if (roomOwner.textContent !== line) roomOwner.textContent = line; }
+  }, 400);
+
   const refreshRoom = () => {
     const r = state.room;
     if (!r) return;
     roomName.textContent = r.name;
-    roomOwner.textContent = !r.ownerId ? 'Shared garden' : r.ownerId === state.you ? 'Your apartment' : `${r.ownerName}'s apartment`;
+    roomOwner.textContent = ownerLine();
     access.textContent = { open: 'Open', friends: 'Friends only', locked: 'Locked' }[r.access];
     access.className = `chip access-${r.access}`;
     access.style.display = r.ownerId ? '' : 'none';
@@ -160,7 +174,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
 
   // ---------------------------------------------------------------- decorate drawer + toolbar
   const drawer = h('aside', { class: 'card drawer', 'aria-label': 'Decorate' });
-  let drawerTab: 'items' | 'floor' | 'wall' = 'items';
+  let drawerTab: 'items' | 'floor' | 'wall' | 'pets' = 'items';
   const toolbar = h('div', { class: 'item-toolbar card' });
   const placingHint = h('div', { class: 'placing-hint card' });
 
@@ -171,12 +185,22 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     drawer.classList.add('open');
     const p = state.profile!;
     const tabs = h('div', { class: 'tabs' },
-      ...(['items', 'floor', 'wall'] as const).map((t) => h('button', {
+      ...(['items', 'floor', 'wall', 'pets'] as const).map((t) => h('button', {
         class: `tab ${drawerTab === t ? 'on' : ''}`, onclick: () => { sfx.click(); drawerTab = t; renderDrawer(); },
-      }, { items: 'Furniture', floor: 'Floor', wall: 'Walls' }[t])));
+      }, { items: 'Furniture', floor: 'Floor', wall: 'Walls', pets: 'Pets' }[t])));
     let body: HTMLElement;
-    if (drawerTab === 'items') {
-      const owned = Object.entries(p.inventory).filter(([, n]) => n > 0);
+    if (drawerTab === 'pets') {
+      const homes = state.room?.layout.pets ?? [];
+      body = h('div', { class: 'stack' },
+        ...Array.from(PETS.values()).filter(pet => p.inventory[pet.id]).map(pet =>
+          btn(`Place ${pet.name} (${p.inventory[pet.id]} available)`, () => app.ctrl.startPlacing(pet.id), 'small')),
+        ...homes.map(pet => btn(`Store ${PETS.get(pet.def)?.name} at home tile (${pet.x + 1}, ${pet.z + 1})`, async () => {
+          try { await net.request('pet.pickup', { uid: pet.uid }); }
+          catch (error) { toast((error as Error).message, 'warn'); }
+        }, 'small ghost')),
+        btn('Browse pets', () => openCatalogue('pets'), 'small'));
+    } else if (drawerTab === 'items') {
+      const owned = Object.entries(p.inventory).filter(([id, n]) => n > 0 && !PETS.has(id));
       body = owned.length
         ? h('div', { class: 'grid inv-grid' }, ...owned.map(([id, n]) => {
           const img = h('img', { class: 'thumb', draggable: false }) as HTMLImageElement;
@@ -203,7 +227,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
         btn([icon('undo', 18), 'Undo'], () => app.ctrl.undo(), 'small ghost', { disabled: !app.ctrl.canUndo, title: 'Undo (Ctrl+Z)' }),
         btn([icon('check', 18), 'Done'], () => state.setMode('walk'), 'small primary')),
       tabs, h('div', { class: 'drawer-body' }, body),
-      h('div', { class: 'hint' }, 'Click an item to place it. Click placed items to move, turn or store them. Small things can stand on tables.'),
+      h('div', { class: 'hint' }, drawerTab === 'pets' ? 'Choose a pet, then click an open floor tile for its home. Up to three pets can live here.' : 'Click an item to place it. Click placed items to move, turn or store them. Small things can stand on tables.'),
     );
     if (drawerTab !== 'items') stopDrawerThumbnails = observeThumbnails(drawer.querySelector<HTMLElement>('.drawer-body')!);
   }
@@ -213,7 +237,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     if (state.mode === 'edit' && c.placing) {
       const def = FURNITURE[c.placing.def];
       placingHint.replaceChildren(...[
-        h('span', null, h('b', null, def?.name ?? ''), def?.kind === 'wall' ? ' — point at a wall' : ' — click a green spot'),
+        h('span', null, h('b', null, def?.name ?? PETS.get(c.placing.def)?.name ?? ''), def?.kind === 'wall' ? ' — point at a wall' : ' — click a green spot'),
         def?.kind === 'floor' ? btn([icon('turn', 18), 'Turn'], () => c.rotate(), 'small', { title: 'Rotate (R)' }) : null,
         btn('Cancel', () => c.cancelPlacing(), 'small ghost', { title: 'Esc' })].filter((x): x is HTMLElement => !!x));
       placingHint.classList.add('show');
@@ -252,7 +276,9 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     for (const o of state.occupants.values()) addTag(o.userId, o.name);
     log.replaceChildren();
     addLine({ id: 'sys', userId: '', name: '', ts: Date.now(), system: true,
-      text: state.isOwner ? 'Welcome home.' : !state.room!.ownerId ? `You stepped out into ${state.room!.name}.` : `You knocked and came into ${state.room!.name}.` });
+      text: state.isOwner ? 'Welcome home.'
+        : !state.room!.ownerId ? `You ${state.shape?.outdoor ? 'stepped out into' : 'wandered into'} ${state.room!.name}.`
+        : `You knocked and came into ${state.room!.name}.` });
   });
   state.on('meta', refreshRoom);
   state.on('join', (o) => {

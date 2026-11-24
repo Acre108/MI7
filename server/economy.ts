@@ -1,6 +1,7 @@
 // Tokens, inventory and set bonuses. All grants happen here, on the server.
 
 import { FURNITURE, MATERIALS, THEMES } from '../shared/catalogue';
+import { PETS } from '../shared/pets';
 import { FINISH_LIST } from '../shared/finishes';
 import { GARMENTS } from '../shared/clothing';
 import type { Reward, UserProfile } from '../shared/types';
@@ -69,7 +70,15 @@ export function grant(d: UserData, r: { tokens: number; items?: string[]; materi
   return { tokens, items, materials, garments, finishes, bonusItems, label: r.label, multiplier: r.multiplier ?? 1 };
 }
 
-export function buy(d: UserData, id: string, kind: 'item' | 'material'): string | null {
+export function buy(d: UserData, id: string, kind: 'item' | 'material' | 'pet'): string | null {
+  if (kind === 'pet') {
+    const pet = PETS.get(id);
+    if (!pet) return 'Unknown pet';
+    if (d.tokens < pet.price) return 'Not enough pebbles';
+    d.tokens -= pet.price;
+    addItem(d, id);
+    return null;
+  }
   if (kind === 'item') {
     const def = FURNITURE[id];
     if (!def) return 'Unknown item';

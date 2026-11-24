@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { FINISHES } from '../../../shared/finishes';
 import { FURNITURE } from '../../../shared/catalogue';
 import type { FurnitureDef, Part } from '../../../shared/types';
@@ -40,7 +41,23 @@ function geometryFor(p: Part): { geo: THREE.BufferGeometry; scale: THREE.Vector3
   const [w, h, d] = p.size;
   const seg = p.seg ?? 0;
   switch (p.s) {
+    case 'gable': {
+      let geo = geoCache.get('gable');
+      if (!geo) {
+        const triangle = new THREE.Shape();
+        triangle.moveTo(-0.5, -0.5); triangle.lineTo(0.5, -0.5); triangle.lineTo(0, 0.5); triangle.closePath();
+        geo = new THREE.ExtrudeGeometry(triangle, { depth: 1, bevelEnabled: false });
+        geo.translate(0, 0, -0.5);
+        geoCache.set('gable', geo);
+      }
+      return { geo, scale: new THREE.Vector3(w, h, d) };
+    }
     case 'box': {
+      if (p.r === 0) {
+        let geo = geoCache.get('box');
+        if (!geo) { geo = new THREE.BoxGeometry(); geoCache.set('box', geo); }
+        return { geo, scale: new THREE.Vector3(w, h, d) };
+      }
       const r = Math.max(0.001, Math.min(p.r ?? 0.06, Math.min(w, h, d) / 2 - 0.001));
       const key = `box|${w}|${h}|${d}|${r}`;
       let geo = geoCache.get(key);
@@ -144,21 +161,62 @@ export interface BuildOptions {
 
 const blobMat = new THREE.MeshBasicMaterial({ color: '#5a3a28', transparent: true, opacity: 0.22, depthWrite: false, alphaMap: null as any });
 
+const paintedMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+const buildingMeshes = new Map<string, THREE.Group>();
+
+function paintedBuilding(def: FurnitureDef) {
+  const cached = buildingMeshes.get(def.id);
+  if (cached) return cached.clone();
+  const body = new THREE.Group();
+  const pieces = def.parts.map(part => {
+    const mesh = buildPart(part, paintedMaterial);
+    mesh.updateMatrix();
+    const geometry = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
+    geometry.applyMatrix4(mesh.matrix);
+    const color = new THREE.Color(part.c);
+    const colors = new Float32Array(geometry.attributes.position.count * 3);
+    for (let i = 0; i < colors.length; i += 3) color.toArray(colors, i);
+    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    if (part.lettering) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 768; canvas.height = 80;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = part.c; ctx.fillRect(0, 0, 768, 80);
+      ctx.fillStyle = '#fff5d9'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.font = 'bold 54px Georgia, serif'; ctx.fillText(part.lettering, 384, 44, 716);
+      const texture = new THREE.CanvasTexture(canvas);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(part.size[0], part.size[1]), new THREE.MeshStandardMaterial({ map: texture }));
+      sign.position.copy(mesh.position); sign.position.z += part.size[2] / 2 + 0.007;
+      body.add(sign);
+    }
+    return geometry;
+  });
+  body.add(new THREE.Mesh(mergeGeometries(pieces)!, paintedMaterial));
+  for (const geometry of pieces) geometry.dispose();
+  buildingMeshes.set(def.id, body);
+  return body.clone();
+}
+
 /** Model centred on its footprint, front facing +z, sitting on y = 0. */
 export function buildFurniture(def: FurnitureDef, opts: BuildOptions = {}): THREE.Group {
   const g = new THREE.Group();
   g.name = def.id;
   // Small table-top things are drawn a touch oversized so they stay chunky and readable.
-  const body = new THREE.Group();
+  const batched = def.batchParts && !opts.ghost;
+  const body = batched ? paintedBuilding(def) : new THREE.Group();
   if (def.small) body.scale.setScalar(SMALL_SCALE);
   g.add(body);
-  for (const p of def.parts) {
+  for (const p of batched ? [] : def.parts) {
     const mesh = buildPart(p, opts.ghost ?? finishMaterial(opts.finish, p.role));
     if (opts.shadows && !opts.ghost) {
       mesh.castShadow = !def.rug && p.t !== 'glow';
       mesh.receiveShadow = true;
     }
     body.add(mesh);
+  }
+  if (def.batchParts && opts.shadows) {
+    for (const mesh of body.children) { mesh.castShadow = true; mesh.receiveShadow = true; }
   }
   if (opts.contact && def.kind === 'floor' && !def.rug && !opts.ghost) {
     if (!blobMat.alphaMap) { blobMat.alphaMap = blobTexture(); blobMat.needsUpdate = true; }

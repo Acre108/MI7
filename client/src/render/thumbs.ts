@@ -3,6 +3,8 @@
 
 import * as THREE from 'three';
 import { FURNITURE } from '../../../shared/catalogue';
+import { PETS } from '../../../shared/pets';
+import { petModel } from './pets';
 import { buildFurniture } from './models';
 import { materialCanvas } from './textures';
 
@@ -28,16 +30,16 @@ function setup() {
 function render(id: string): string {
   if (!renderer) setup();
   const def = FURNITURE[id];
-  if (!def) return '';
-  const model = buildFurniture(def, { noHalo: true });
-  if (def.kind === 'wall') model.rotation.y = -Math.PI / 5;
+  if (!def && !PETS.has(id)) return '';
+  const model = PETS.has(id) ? petModel(id) : buildFurniture(def, { noHalo: true });
+  if (def?.kind === 'wall') model.rotation.y = -Math.PI / 5;
   scene.add(model);
   const box = new THREE.Box3().setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
   const centre = box.getCenter(new THREE.Vector3());
   const r = Math.max(size.x, size.y, size.z) * 0.72 + 0.05;
   camera.left = -r; camera.right = r; camera.top = r; camera.bottom = -r;
-  const dir = def.kind === 'wall' ? new THREE.Vector3(0.2, 0.25, 1) : new THREE.Vector3(1, 0.85, 1);
+  const dir = def?.kind === 'wall' ? new THREE.Vector3(0.2, 0.25, 1) : new THREE.Vector3(1, 0.85, 1);
   camera.position.copy(centre).addScaledVector(dir.normalize(), 20);
   camera.lookAt(centre);
   camera.updateProjectionMatrix();
@@ -76,7 +78,7 @@ export function thumbnail(id: string, signal?: AbortSignal, kind: 'material' | '
 
 /** Fill an <img> with an item thumbnail as soon as it's ready. */
 export function thumbInto(img: HTMLImageElement, id: string, signal?: AbortSignal, kind: 'material' | 'furniture' = 'furniture') {
-  if (kind === 'furniture') img.alt = FURNITURE[id]?.name ?? id;
+  if (kind === 'furniture') img.alt = FURNITURE[id]?.name ?? PETS.get(id)?.name ?? id;
   thumbnail(id, signal, kind).then((url) => {
     if (!url || signal?.aborted) return;
     img.src = url;

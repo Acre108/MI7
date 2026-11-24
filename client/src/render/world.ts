@@ -7,7 +7,8 @@ import { positionAlong } from '../../../shared/pathfinding';
 import { footprintCentre, dims } from '../../../shared/placement';
 import { WALK_SPEED } from '../../../shared/protocol';
 import { DOOR_ROWS, isFloorTile, WALL_ROW_HEIGHT } from '../../../shared/rooms';
-import type { AvatarLook, FurnitureDef, Occupant, PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot, WallSegment } from '../../../shared/types';
+import type { AvatarLook, FurnitureDef, Occupant, Partition, PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot, WallSegment } from '../../../shared/types';
+import { PetView } from './pets';
 import { AvatarModel } from './avatar';
 import { buildFurniture, ghostMaterial, materialFor } from './models';
 import { edgeTexture, facadeTexture, groundTexture, materialTexture } from './textures';
@@ -23,6 +24,7 @@ export interface PickResult {
   itemPoint: THREE.Vector3 | null;
   wallItem: PlacedWallItem | null;
   wall: { id: string; along: number; y: number } | null;
+  pet?: string;
   avatar: string | null;
 }
 
@@ -39,6 +41,7 @@ interface AvatarView {
 
 export class World {
   renderer: THREE.WebGLRenderer;
+  pets = new PetView();
   scene = new THREE.Scene();
   camera: THREE.OrthographicCamera;
   private clock = new THREE.Clock();
@@ -65,6 +68,11 @@ export class World {
   private avatars = new Map<string, AvatarView>();
   private raycaster = new THREE.Raycaster();
   private target = new THREE.Vector3();
+  /** The ground point the camera is looking at this frame (target plus pan). */
+  private focus = new THREE.Vector3();
+  /** See-through copies of materials, for tall outdoor items between the camera and the view. */
+  private fadeMats = new Map<THREE.Material, THREE.Material>();
+  private localAvatar = '';
   private pan = new THREE.Vector2();
   private az = Math.PI / 4;
   private azTarget = Math.PI / 4;
@@ -77,6 +85,9 @@ export class World {
   private ghost: THREE.Group | null = null;
   private ghostMat = ghostMaterial();
   private wallCut = new Map<string, number>();
+  /** Interior walls, each with how far up it stands (1 full, stub when cut) and a short hold. */
+  private partitionViews: { p: Partition; g: THREE.Group; cut: number; hold: number }[] = [];
+  private partitionFaceMat = new THREE.MeshStandardMaterial({ roughness: 0.92, side: THREE.DoubleSide });
   private hiddenUid: string | null = null;
   onFrame: ((dt: number) => void)[] = [];
 
@@ -91,7 +102,7 @@ export class World {
     container.appendChild(this.renderer.domElement);
 
     this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
-    this.scene.add(this.roomGroup, this.itemGroup, this.avatarGroup);
+    this.scene.add(this.pets.group, this.roomGroup, this.itemGroup, this.avatarGroup);
 
     // Soft sky-and-floor fill plus one warm low sun for gentle floor shadows.
     this.hemi = new THREE.HemisphereLight('#fff6e8', '#d9bfa3', 1.9);
@@ -146,12 +157,17 @@ export class World {
     const right = new THREE.Vector3(Math.cos(this.az), 0, -Math.sin(this.az));
     const fwd = new THREE.Vector3(-Math.sin(this.az), 0, -Math.cos(this.az));
     t.addScaledVector(right, this.pan.x).addScaledVector(fwd, this.pan.y);
+    if (this.shape?.followPlayer) {
+      t.x = THREE.MathUtils.clamp(t.x, 0, this.shape.width);
+      t.z = THREE.MathUtils.clamp(t.z, 0, this.shape.depth);
+    }
     this.camera.position.set(
       t.x + Math.sin(this.az) * Math.cos(ELEVATION) * dist,
       t.y + Math.sin(ELEVATION) * dist,
       t.z + Math.cos(this.az) * Math.cos(ELEVATION) * dist,
     );
     this.camera.lookAt(t);
+    this.focus.copy(t);
     this.camera.updateProjectionMatrix();
   }
 
@@ -161,7 +177,7 @@ export class World {
   }
 
   zoomBy(f: number) {
-    this.zoomTarget = THREE.MathUtils.clamp(this.zoomTarget * f, 0.7, 2.6);
+    this.zoomTarget = THREE.MathUtils.clamp(this.zoomTarget * f, this.shape?.followPlayer ? 0.3 : 0.7, 2.6);
   }
 
   panBy(dxPx: number, dyPx: number) {
@@ -169,14 +185,16 @@ export class World {
     const unitsPerPx = (this.camera.top - this.camera.bottom) / h;
     this.pan.x -= dxPx * unitsPerPx;
     this.pan.y -= (dyPx * unitsPerPx) / Math.sin(ELEVATION) * 0.6;
-    const lim = 4 + (this.zoom - 1) * 4;
+    const lim = this.shape?.followPlayer ? Math.hypot(this.shape.width, this.shape.depth) : this.zoom * 4;
     this.pan.clampScalar(-lim, lim);
   }
 
   resetPan() { this.pan.set(0, 0); }
 
   // ------------------------------------------------------------ room
-  setRoom(shape: RoomShape, layout: RoomLayout) {
+  setRoom(shape: RoomShape, layout: RoomLayout, localAvatar = '') {
+    this.localAvatar = localAvatar;
+    if (!shape.followPlayer) this.zoomTarget = Math.max(0.7, this.zoomTarget);
     this.shape = shape;
     this.roomGroup.clear();
     this.wallFaces = [];
@@ -184,6 +202,7 @@ export class World {
     this.wallPick.clear();
     this.wallCut.clear();
     this.target.set(shape.width / 2, 0.8, shape.depth / 2);
+    if (shape.followPlayer) this.target.set(shape.door.x + 0.5, 0.8, shape.door.z + 0.5);
     this.pan.set(0, 0);
 
     const W = shape.width, D = shape.depth, H = shape.wallRows * WALL_ROW_HEIGHT;
@@ -223,10 +242,20 @@ export class World {
         this.roomGroup.add(hedge);
       }
     } else {
-      this.floorMesh = new THREE.Mesh(this.tileRuns(shape, (x, z) => isFloorTile(shape, x, z)), this.floorMat);
+      // Rooms within the location can have their own floors; the rest uses the layout's.
+      const floored = (shape.areas ?? []).filter((a) => a.floor);
+      const inArea = (a: { x: number; z: number; w: number; d: number }, x: number, z: number) => x >= a.x && x < a.x + a.w && z >= a.z && z < a.z + a.d;
+      for (const a of floored) {
+        const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, map: materialTexture(a.floor!) });
+        const mesh = new THREE.Mesh(this.tileRuns(shape, (x, z) => isFloorTile(shape, x, z) && inArea(a, x, z)), mat);
+        mesh.receiveShadow = true;
+        this.roomGroup.add(mesh);
+      }
+      this.floorMesh = new THREE.Mesh(this.tileRuns(shape, (x, z) => isFloorTile(shape, x, z) && !floored.some((a) => inArea(a, x, z))), this.floorMat);
       this.floorMesh.receiveShadow = true;
       this.roomGroup.add(this.floorMesh);
     }
+    this.buildPartitions(shape, H);
 
     // Walls, each in its own group so it can be cut away when it faces the camera.
     const capMat = new THREE.MeshStandardMaterial({ color: '#f3e6d2', roughness: 0.9 });
@@ -297,6 +326,52 @@ export class World {
   sheltered(id: string): boolean {
     const t = this.avatarTile(id);
     return !t || this.weather.isCovered(t[0], t[1]);
+  }
+
+  /** Interior walls: wallpaper on both faces, a lintel over each doorway, one group each
+   *  so it can drop to a stub while it hides someone (see updatePartitions). */
+  private buildPartitions(shape: RoomShape, H: number) {
+    this.partitionViews = [];
+    const T = WALL_T * 0.8;
+    const capMat = new THREE.MeshStandardMaterial({ color: '#f3e6d2', roughness: 0.9 });
+    const trim = new THREE.MeshStandardMaterial({ color: '#dca46a', roughness: 0.8 });
+    const doorTop = DOOR_ROWS * WALL_ROW_HEIGHT;
+    for (const p of shape.partitions ?? []) {
+      const g = new THREE.Group();
+      const pieces: [number, number, number, number][] = []; // along0, along1, y0, y1
+      let start = 0;
+      for (let i = 0; i <= p.length; i++) {
+        if (i < p.length && !p.doors.includes(i)) continue;
+        if (i > start) pieces.push([start, i, 0, H]);
+        if (i < p.length) pieces.push([i, i + 1, doorTop, H]);
+        start = i + 1;
+      }
+      for (const [a0, a1, y0, y1] of pieces) {
+        const len = a1 - a0, hh = y1 - y0;
+        const box = new THREE.Mesh(new RoundedBoxGeometry(len, hh, T, 2, 0.03), capMat);
+        this.placeOnWall(box, p, a0 + len / 2, y0 + hh / 2, 0);
+        box.castShadow = true; box.receiveShadow = true;
+        g.add(box);
+        for (const side of [1, -1]) {
+          const face = this.wallFace(a0, a1, y0, y1);
+          face.material = this.partitionFaceMat;
+          this.placeOnWall(face, p, 0, 0, side * (T / 2 + 0.003));
+          face.receiveShadow = true;
+          g.add(face);
+        }
+      }
+      // A wooden frame round each doorway.
+      for (const d of p.doors) {
+        for (const [along, w, y, h] of [[d + 0.04, 0.08, doorTop / 2, doorTop], [d + 0.96, 0.08, doorTop / 2, doorTop], [d + 0.5, 1.0, doorTop, 0.1]]) {
+          const post = new THREE.Mesh(new RoundedBoxGeometry(w, h, T + 0.06, 2, 0.02), trim);
+          this.placeOnWall(post, p, along, y, 0);
+          post.castShadow = true;
+          g.add(post);
+        }
+      }
+      this.roomGroup.add(g);
+      this.partitionViews.push({ p, g, cut: 1, hold: 0 });
+    }
   }
 
   /** Flat geometry covering the tiles where `include` is true, merged into row runs. */
@@ -392,6 +467,7 @@ export class World {
     // Outdoors the walls are the building's brick facade, whatever the layout says.
     const wt = this.shape?.outdoor ? facadeTexture() : materialTexture(layout.wall);
     if (this.wallFaceMat.map !== wt) { this.wallFaceMat.map = wt; this.wallFaceMat.needsUpdate = true; }
+    if (this.partitionFaceMat.map !== wt) { this.partitionFaceMat.map = wt; this.partitionFaceMat.needsUpdate = true; }
 
     // Floor items: rebuild only what changed.
     const seen = new Set<string>();
@@ -613,6 +689,7 @@ export class World {
       if (isFloorTile(this.shape, tx, tz)) out.tile = [tx, tz];
     }
     if (opts.avatars) {
+      out.pet = this.raycaster.intersectObjects(this.pets.group.children, true)[0]?.object.userData.pet;
       const boxes = [...this.avatars.entries()].map(([id, av]) => { av.model.hitbox.userData.avatar = id; return av.model.hitbox; });
       const hit = this.raycaster.intersectObjects(boxes, false)[0];
       if (hit) out.avatar = hit.object.userData.avatar;
@@ -640,6 +717,8 @@ export class World {
   }
 
   private objectShown(obj: THREE.Object3D) {
+    // Faded occluders let clicks through to whatever is behind them.
+    if (obj.userData.faded) return false;
     if (!obj.userData.wallItem) return true;
     return (this.wallCut.get(obj.userData.wall) ?? 1) > 0.5;
   }
@@ -670,6 +749,83 @@ export class World {
     }
   }
 
+  /** An interior wall drops to a stub while it stands between the camera and anyone in the
+   *  room, and stands back up a moment after they've moved on. The camera is orthographic,
+   *  so each check is one parallel ray from a character's feet, waist or head towards it. */
+  private updatePartitions(dt: number) {
+    if (!this.partitionViews.length || !this.shape) return;
+    const H = this.shape.wallRows * WALL_ROW_HEIGHT;
+    const doorTop = DOOR_ROWS * WALL_ROW_HEIGHT;
+    const ce = Math.cos(ELEVATION);
+    const dx = Math.sin(this.az) * ce, dy = Math.sin(ELEVATION), dz = Math.cos(this.az) * ce;
+    for (const v of this.partitionViews) {
+      const { p } = v;
+      const dn = p.axis === 'x' ? dz : dx; // ray direction across the wall
+      let hides = false;
+      if (Math.abs(dn) > 1e-4) {
+        check: for (const av of this.avatars.values()) {
+          const ax = av.x + 0.5, az = av.z + 0.5;
+          const t = p.axis === 'x' ? (p.z - az) / dn : (p.x - ax) / dn;
+          if (t <= 0) continue; // the wall is behind them, not between them and the camera
+          for (const y of [0.3, 0.9, 1.5]) {
+            const hy = y + t * dy;
+            if (hy > H) continue; // the ray clears the top of the wall
+            const along = p.axis === 'x' ? ax + t * dx - p.x : az + t * dz - p.z;
+            if (along < -0.1 || along > p.length + 0.1) continue;
+            const slot = Math.floor(along), frac = along - slot;
+            if (p.doors.includes(slot) && hy < doorTop - 0.05 && frac > 0.1 && frac < 0.9) continue; // seen through a doorway
+            hides = true;
+            break check;
+          }
+        }
+      }
+      v.hold = hides ? 0.5 : Math.max(0, v.hold - dt);
+      const want = v.hold > 0 ? 0 : 1;
+      v.cut += (want - v.cut) * Math.min(1, dt * 10);
+      v.g.scale.y = Math.max(0.12 / H, v.cut);
+    }
+  }
+
+  /** Outdoors, tall things (houses, trees, lamp posts) aren't walls, so they can't drop to a
+   *  stub. Instead, any that stand between the camera and the view fade to see-through, so
+   *  every one of the four views stays readable. Flats keep their furniture solid. */
+  private updateOccluders() {
+    const outdoor = !!this.shape?.outdoor;
+    const dx = Math.sin(this.az), dz = Math.cos(this.az); // ground direction towards the camera
+    for (const obj of this.items.values()) {
+      const def = FURNITURE[obj.userData.def];
+      let want = false;
+      if (outdoor && def && !def.rug && def.height >= 1.8) {
+        const front = (obj.position.x - this.focus.x) * dx + (obj.position.z - this.focus.z) * dz;
+        want = front > 1 + Math.max(def.size[0], def.size[1]) / 2;
+      }
+      if (want !== !!obj.userData.faded) this.setFaded(obj, want);
+    }
+  }
+
+  private setFaded(obj: THREE.Object3D, on: boolean) {
+    obj.userData.faded = on;
+    obj.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || mesh.userData.noPick) return;
+      if (on) {
+        mesh.userData.solidMat = mesh.material;
+        const base = mesh.material as THREE.Material;
+        let faded = this.fadeMats.get(base);
+        if (!faded) {
+          faded = base.clone();
+          faded.transparent = true;
+          faded.opacity = 0.28;
+          this.fadeMats.set(base, faded);
+        }
+        mesh.material = faded;
+      } else if (mesh.userData.solidMat) {
+        mesh.material = mesh.userData.solidMat;
+        delete mesh.userData.solidMat;
+      }
+    });
+  }
+
   private frame() {
     const dt = Math.min(0.05, this.clock.getDelta());
     const t = this.clock.elapsedTime;
@@ -679,8 +835,18 @@ export class World {
     this.az += (this.azTarget - this.az) * Math.min(1, dt * 9);
     if (Math.abs(this.azTarget - this.az) < 0.0005) this.az = this.azTarget;
     this.zoom += (this.zoomTarget - this.zoom) * Math.min(1, dt * 10);
+    if (this.shape?.followPlayer) {
+      const av = this.avatars.get(this.localAvatar);
+      if (av) {
+        const overview = 1 - THREE.MathUtils.smoothstep(this.zoom, 0.3, 0.8);
+        this.target.x = THREE.MathUtils.lerp(av.x + 0.5, this.shape.width / 2, overview);
+        this.target.z = THREE.MathUtils.lerp(av.z + 0.5, this.shape.depth / 2, overview);
+      }
+    }
     this.updateCamera();
     this.updateWallVisibility();
+    this.updateOccluders();
+    this.updatePartitions(dt);
 
     // Pop-in for newly placed items.
     for (const obj of [...this.items.values(), ...this.wallItems.values()]) {
@@ -708,6 +874,7 @@ export class World {
       av.model.update(dt, t);
       this.syncAvatar(av);
     }
+    this.pets.frame(Date.now() + this.serverOffset);
     this.weather.update(dt, Date.now() + this.serverOffset, now, t);
     // Draw order: nearer avatars on top for overlapping bubbles is handled by DOM; nothing to sort here.
     for (const fn of this.onFrame) fn(dt);

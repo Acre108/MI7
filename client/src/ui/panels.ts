@@ -1,5 +1,6 @@
 // Side panels (directory, friends, guestbook) and the catalogue / play modals.
 
+import { PETS } from '../../../shared/pets';
 import { FURNITURE, FURNITURE_SECTIONS, furnitureInSection, MATERIALS, MATERIALS_LIST, THEMES } from '../../../shared/catalogue';
 import { GUESTBOOK_MAX } from '../../../shared/protocol';
 import type { DirectoryEntry, FurnitureSectionId, GuestbookPost, QuizMeta, Reward, ThemeDef, UserProfile } from '../../../shared/types';
@@ -53,6 +54,12 @@ function openPanel(name: PanelName) {
 }
 
 // ---------------------------------------------------------------- directory
+const PUBLIC_BLURBS: Record<string, string> = {
+  'court': 'The shared garden · everyone welcome',
+  'willow-lane': 'Shops, market square and pond walk',
+  'lantern-house': 'Hall, café, library and music room',
+};
+
 function renderDirectory(body: HTMLElement) {
   let entries: DirectoryEntry[] = [];
   let filter: 'all' | 'friends' | 'busy' = 'all';
@@ -71,11 +78,11 @@ function renderDirectory(body: HTMLElement) {
         h('div', { class: 'grow' },
           h('div', { class: 'row tight' }, h('b', null, e.name),
             e.isFriend ? h('span', { class: 'chip small friend' }, 'Friend') : null,
-            e.ownerId ? null : h('span', { class: 'chip small public' }, 'Outdoors')),
+            e.ownerId ? null : h('span', { class: 'chip small public' }, e.outdoor ? 'Outdoors' : 'Shared')),
           e.ownerId
             ? h('small', { class: 'muted-text' }, mine ? 'Your place' : `${e.ownerName}${e.ownerOnline ? ' · home' : ''}`, ' · ',
               e.access === 'open' ? 'Open' : e.access === 'friends' ? 'Friends only' : 'Locked')
-            : h('small', { class: 'muted-text' }, 'The shared garden · everyone welcome')),
+            : h('small', { class: 'muted-text' }, PUBLIC_BLURBS[e.roomId] ?? 'A shared space · everyone welcome')),
         h('span', { class: `occ ${e.occupants ? 'busy' : ''}`, title: 'People inside' }, icon('users', 16), String(e.occupants)),
         here ? h('span', { class: 'chip small' }, 'Here') : btn('Visit', async () => { if (await app.goTo(e.roomId)) closePanel(); }, 'small primary', { disabled: e.access === 'locked' && !mine }));
     }) : [h('p', { class: 'empty' }, filter === 'friends' ? 'No friends’ apartments yet — add someone from their player card.' : 'Nobody matches that search.')]));
@@ -176,7 +183,7 @@ function renderGuestbook(body: HTMLElement) {
 
 // ---------------------------------------------------------------- catalogue
 function catalogueThumb(id: string, small = false) {
-  return h('img', { class: small ? 'thumb small' : 'thumb', alt: FURNITURE[id].name, dataset: { furniture: id } });
+  return h('img', { class: small ? 'thumb small' : 'thumb', alt: FURNITURE[id]?.name ?? PETS.get(id)?.name ?? id, dataset: { furniture: id } });
 }
 
 function setProgress(theme: ThemeDef, profile: UserProfile) {
@@ -191,7 +198,7 @@ function setProgress(theme: ThemeDef, profile: UserProfile) {
       h('div', { class: 'bar' }, h('span', { style: { width: `${(have / theme.items.length) * 100}%` } }))));
 }
 
-export function openCatalogue(tab: FurnitureSectionId | 'materials' = 'cabin') {
+export function openCatalogue(tab: FurnitureSectionId | 'pets' | 'materials' = 'cabin') {
   const body = h('div', { class: 'catalogue' });
   let active = tab;
   let stopThumbnails: (() => void) | undefined;
@@ -200,10 +207,15 @@ export function openCatalogue(tab: FurnitureSectionId | 'materials' = 'cabin') {
     stopThumbnails?.();
     const p = state.profile!;
     const tabs = h('div', { class: 'tabs big' },
+      h('button', { class: `tab ${active === 'pets' ? 'on' : ''}`, onclick: () => { active = 'pets'; draw(); } }, 'Pets'),
       ...FURNITURE_SECTIONS.map((t) => h('button', { class: `tab ${active === t.id ? 'on' : ''}`, style: { '--theme': t.colour }, onclick: () => { sfx.click(); active = t.id; draw(); } }, t.name)),
       h('button', { class: `tab ${active === 'materials' ? 'on' : ''}`, onclick: () => { sfx.click(); active = 'materials'; draw(); } }, 'Floors & walls'));
     let content: HTMLElement;
-    if (active === 'materials') {
+    if (active === 'pets') {
+      content = h('div', { class: 'grid shop-grid' }, ...Array.from(PETS.values(), pet =>
+        h('div', { class: 'shop-card' }, catalogueThumb(pet.id), h('b', null, pet.name),
+          h('small', { class: 'muted-text' }, pet.desc), buyButton(pet.id, 'pet', pet.price))));
+    } else if (active === 'materials') {
       content = h('div', { class: 'grid shop-grid' }, ...MATERIALS_LIST.map((mat) => {
         const owned = p.materials.includes(mat.id);
         return h('div', { class: `shop-card ${owned ? 'owned' : ''}` },
@@ -234,13 +246,13 @@ export function openCatalogue(tab: FurnitureSectionId | 'materials' = 'cabin') {
   const off = state.on('profile', draw);
 }
 
-function buyButton(id: string, kind: 'item' | 'material', price: number) {
+function buyButton(id: string, kind: 'item' | 'material' | 'pet', price: number) {
   const afford = (state.profile?.tokens ?? 0) >= price;
   return btn([icon('pebble', 16), String(price)], async () => {
     try {
       await net.request('shop.buy', { id, kind });
       sfx.coin();
-      const name = kind === 'item' ? FURNITURE[id].name : MATERIALS[id].name;
+      const name = kind === 'pet' ? PETS.get(id)!.name : kind === 'item' ? FURNITURE[id].name : MATERIALS[id].name;
       toast(`${name} is yours — find it in Decorate`, 'good');
     } catch (e) { toast((e as Error).message, 'warn'); }
   }, `small ${afford ? 'primary' : 'ghost'}`, { title: afford ? 'Buy' : 'Not enough pebbles yet — try a quiz or a game' });

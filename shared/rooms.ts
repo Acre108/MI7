@@ -2,6 +2,8 @@
 // L-shaped flat is a new entry here (plus a RoomRecord with kind 'public').
 
 import type { RoomLayout, RoomShape, Rot, WallSegment } from './types';
+import { villageLayout, villageShape } from './village';
+import { lanternHouseLayout, lanternHouseShape } from './lanternHouse';
 
 export const WALL_ROW_HEIGHT = 0.5;
 export const DOOR_ROWS = 4; // door opening is 1 slot wide and 2.0 units tall
@@ -27,6 +29,8 @@ const COURT_GROUND = [
 export const COURT_ID = 'court';
 
 export const SHAPES: Record<string, RoomShape> = {
+  [villageShape.id]: villageShape,
+  [lanternHouseShape.id]: lanternHouseShape,
   apartment: {
     id: 'apartment',
     name: 'Studio apartment',
@@ -95,6 +99,36 @@ export function isFloorTile(shape: RoomShape, x: number, z: number): boolean {
   return shape.mask[z]?.[x] === '#';
 }
 
+// Interior walls block the tile edges they run along, except at their doorways.
+const edgeCache = new WeakMap<RoomShape, Set<string>>();
+function partitionEdges(shape: RoomShape): Set<string> {
+  let edges = edgeCache.get(shape);
+  if (edges) return edges;
+  edges = new Set();
+  for (const p of shape.partitions ?? []) {
+    for (let i = 0; i < p.length; i++) {
+      if (p.doors.includes(i)) continue;
+      // An x-axis wall on line z separates tile (x, z - 1) from (x, z); a z-axis wall on
+      // line x separates (x - 1, z) from (x, z).
+      const [a, b] = p.axis === 'x' ? [`${p.x + i},${p.z - 1}`, `${p.x + i},${p.z}`] : [`${p.x - 1},${p.z + i}`, `${p.x},${p.z + i}`];
+      edges.add(`${a}|${b}`); edges.add(`${b}|${a}`);
+    }
+  }
+  edgeCache.set(shape, edges);
+  return edges;
+}
+
+/** Is there an interior wall between two side-by-side tiles? */
+export function wallBetween(shape: RoomShape, x: number, z: number, nx: number, nz: number): boolean {
+  if (!shape.partitions?.length) return false;
+  return partitionEdges(shape).has(`${x},${z}|${nx},${nz}`);
+}
+
+/** The named room (area) a tile is in, if the location has any. */
+export function areaAt(shape: RoomShape, x: number, z: number) {
+  return shape.areas?.find((a) => x >= a.x && x < a.x + a.w && z >= a.z && z < a.z + a.d) ?? null;
+}
+
 export function wallById(shape: RoomShape, id: string): WallSegment | undefined {
   return shape.walls.find((w) => w.id === id);
 }
@@ -139,6 +173,14 @@ export function courtLayout(): RoomLayout {
       .concat([6, 10].map((u) => ({ uid: `win-w${u}`, def: 'facade-window', wall: 'w', u, v: 4 }))),
   };
 }
+
+/** Every shared space the server seeds on first start, by shape id. Adding a location
+ *  here is all it takes for the server to create it and the tests to check it. */
+export const PUBLIC_LAYOUTS: Record<string, () => RoomLayout> = {
+  [COURT_ID]: courtLayout,
+  [villageShape.id]: villageLayout,
+  [lanternHouseShape.id]: lanternHouseLayout,
+};
 
 /** Items used by defaultApartmentLayout (removed from a new player's inventory). */
 export function layoutItemCounts(layout: RoomLayout): Record<string, number> {

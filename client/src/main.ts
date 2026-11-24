@@ -33,7 +33,13 @@ function handle(ev: ServerEvent) {
       break;
     case 'profile': state.setProfile(ev.profile); break;
     case 'room.layout':
-      if (state.room?.id === ev.roomId) { state.room.layout = ev.layout; state.emit('layout', ev.layout); }
+      if (state.room?.id === ev.roomId) { state.room.layout = ev.layout; state.emit('layout', ev.layout); app.world?.pets.sync(ev.pets); }
+      break;
+    case 'pet.move': case 'pet.idle':
+      if (ev.roomId === state.room?.id) app.world?.pets.update(ev.motion);
+      break;
+    case 'pet.greet':
+      if (ev.roomId === state.room?.id) app.world?.pets.greet(ev.uid);
       break;
     case 'room.meta':
       if (state.room?.id === ev.room.id) { state.room = { ...ev.room }; state.emit('meta', state.room); }
@@ -97,7 +103,7 @@ function startGame() {
 
   state.on('room', (room) => {
     world.clearAvatars();
-    world.setRoom(state.shape!, room.layout);
+    world.setRoom(state.shape!, room.layout, state.you);
     for (const o of state.occupants.values()) world.addAvatar(o, app.serverOffset);
   });
   state.on('layout', (l) => world.setLayout(l));

@@ -1,6 +1,7 @@
 // Turns pointer input into intents: walking, sitting, and (in edit mode) the
 // ghost preview, placement, moving, rotating, storing and undo.
 
+import { PETS, PET_LIMIT } from '../../shared/pets';
 import { FURNITURE } from '../../shared/catalogue';
 import { blockedTiles, cells, checkFloor, checkWall, childrenOf, dims, seatAt } from '../../shared/placement';
 import { WALL_ROW_HEIGHT } from '../../shared/rooms';
@@ -15,6 +16,7 @@ type FloorTarget = { x: number; z: number; rot: Rot; parent?: string };
 type WallTarget = { wall: string; u: number; v: number };
 
 type Placing =
+  | { kind: 'pet'; def: string; target?: { x: number; z: number }; ok?: boolean; moving?: never }
   | { kind: 'floor'; def: string; rot: Rot; moving?: string; target?: FloorTarget; ok?: boolean }
   | { kind: 'wall'; def: string; moving?: string; target?: WallTarget; ok?: boolean };
 
@@ -128,7 +130,7 @@ export class Controller {
     if (state.mode === 'walk') {
       const p = this.world.pick(x, y, { items: true, avatars: true });
       const seat = p.item && FURNITURE[p.item.def]?.seat;
-      this.canvas.style.cursor = p.avatar || seat ? 'pointer' : '';
+      this.canvas.style.cursor = p.avatar || seat || p.pet ? 'pointer' : '';
       const blocked = p.tile && blockedTiles(state.shape, state.room.layout).has(`${p.tile[0]},${p.tile[1]}`);
       this.world.showMarker(p.avatar ? null : seat && p.itemPoint ? [Math.floor(p.itemPoint.x), Math.floor(p.itemPoint.z)] : blocked ? null : p.tile, seat ? '#ffe39a' : '#ffffff');
       return;
@@ -142,6 +144,14 @@ export class Controller {
     this.canvas.style.cursor = 'crosshair';
     const shape = state.shape, layout = state.room.layout;
     const pl = this.placing;
+    if (pl.kind === 'pet') {
+      const tile = this.world.pick(x, y).tile;
+      pl.target = tile ? { x: tile[0], z: tile[1] } : undefined;
+      pl.ok = !!tile && (layout.pets?.length ?? 0) < PET_LIMIT &&
+        !(tile[0] === shape.door.x && tile[1] === shape.door.z) && !blockedTiles(shape, layout).has(tile.join(','));
+      this.world.showMarker(tile, pl.ok ? '#a3ef9d' : '#ef9d93');
+      return;
+    }
     const def = FURNITURE[pl.def];
     if (pl.kind === 'floor') {
       const p = this.world.pick(x, y, { items: true });
@@ -192,6 +202,16 @@ export class Controller {
         const seat = seatAt(state.room.layout, tile[0], tile[1]) ? tile : cells(FURNITURE[p.item.def], p.item.x, p.item.z, p.item.rot)[0];
         return this.walk(seat, true);
       }
+      if (p.pet && (!p.item || FURNITURE[p.item.def]?.rug) && !p.wallItem) {
+        const pet = state.room.layout.pets?.find(it => it.uid === p.pet);
+        if (pet) {
+          try {
+            await net.request('pet.greet', { uid: pet.uid });
+            toast(`${PETS.get(pet.def)?.name} lives with ${state.room?.ownerName}`);
+          } catch (e) { toast((e as Error).message, 'warn'); }
+          return;
+        }
+      }
       if (p.tile) this.walk(p.tile, false);
       return;
     }
@@ -217,6 +237,12 @@ export class Controller {
 
   // ------------------------------------------------------------ placing
   startPlacing(defId: string) {
+    if (PETS.has(defId) && state.isOwner && state.mode === 'edit') {
+      this.reset();
+      this.placing = { kind: 'pet', def: defId };
+      this.onChange();
+      return;
+    }
     const def = FURNITURE[defId];
     if (!def || !state.isOwner) return;
     if (state.mode !== 'edit') state.setMode('edit');
@@ -250,6 +276,7 @@ export class Controller {
   cancelPlacing() {
     if (!this.placing) return false;
     const moving = this.placing.moving;
+    this.world.showMarker(null);
     this.placing = null;
     this.world.showGhost(null);
     this.world.setItemHidden(null);
@@ -292,7 +319,10 @@ export class Controller {
     if (!pl || !pl.target) return;
     if (!pl.ok) { sfx.nope(); return; }
     await this.op(async () => {
-      if (pl.kind === 'floor') {
+      if (pl.kind === 'pet') {
+        await net.request('pet.place', { def: pl.def, ...pl.target! });
+        this.cancelPlacing();
+      } else if (pl.kind === 'floor') {
         const t = pl.target as FloorTarget;
         if (pl.moving) {
           const it = state.room!.layout.items.find((i) => i.uid === pl.moving)!;

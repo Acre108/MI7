@@ -8,6 +8,7 @@ import { filterText } from '../shared/filter';
 import { findPath } from '../shared/pathfinding';
 import { blockedTiles, cells, checkFloor, checkWall, localToWorld, relocateChildren, seatAt, worldToLocal } from '../shared/placement';
 import { defaultApartmentLayout, SHAPES } from '../shared/rooms';
+import { villageLayout, villageShape } from '../shared/village';
 import type { RoomLayout, Rot } from '../shared/types';
 import { answerQuiz, flipMemory, MEMORY, startMemory, startQuiz } from '../server/activities';
 import { QUIZZES, QUIZ_BY_ID } from '../server/data/quizzes';
@@ -15,6 +16,25 @@ import { buy, checkSets, diminishing } from '../server/economy';
 import type { UserData } from '../server/store';
 
 const shape = SHAPES.apartment;
+test('Willow Lane fixtures fit and its pavements, square and pond walk connect to the gate', () => {
+  const layout = villageLayout();
+  const placed: RoomLayout = { ...layout, items: [] };
+  for (const item of layout.items) {
+    const check = checkFloor(villageShape, placed, item);
+    assert.ok(check.ok, `${item.uid}: ${!check.ok && check.reason}`);
+    placed.items.push(item);
+  }
+  const blocked = blockedTiles(villageShape, layout);
+  const gate: [number, number] = [villageShape.door.x, villageShape.door.z];
+  for (const [z, row] of villageShape.mask!.entries()) {
+    assert.equal(row.length, villageShape.width);
+    for (let x = 0; x < row.length; x++) {
+      if (row[x] === '#' && !blocked.has(`${x},${z}`)) assert.ok(findPath(villageShape, blocked, gate, [x, z]), `unreachable ${x},${z}`);
+    }
+  }
+  assert.equal(findPath(villageShape, blocked, gate, [38, 14]), null);
+  assert.equal(findPath(villageShape, blocked, gate, [47, 8])?.length, 47);
+});
 const empty = (): RoomLayout => ({ floor: 'oak-planks', wall: 'buttermilk-plaster', items: [], wallItems: [] });
 
 function assertUniqueIds(kind: string, definitions: { id: string }[]) {
@@ -506,4 +526,74 @@ test('the Court is a valid outdoor room: fixed pieces fit and every tile is reac
   assert.ok(reachable > 150, `plenty of room to wander (${reachable} tiles)`);
   // The pond and the beds are not walkable.
   assert.equal(findPath(court, blocked, door, [13, 9]), null, 'nobody walks on the pond');
+});
+
+// ---------------------------------------------------------------- rotation (see AGENTS.md)
+test('rooms have walls only where they can cut away', () => {
+  // The renderer hides a wall facing the camera by its axis alone, assuming the room lies
+  // on its +z (x-axis wall) or +x (z-axis wall) side. Anywhere else, a wall would block
+  // the view in two of the four rotations instead of dropping to a stub.
+  for (const shape of Object.values(SHAPES)) {
+    for (const w of shape.walls) {
+      if (w.axis === 'x') assert.equal(w.z, 0, `${shape.id}: wall ${w.id} must sit on the north edge (z = 0)`);
+      else assert.equal(w.x, 0, `${shape.id}: wall ${w.id} must sit on the west edge (x = 0)`);
+      const end = w.axis === 'x' ? w.x + w.length : w.z + w.length;
+      assert.ok(end <= (w.axis === 'x' ? shape.width : shape.depth), `${shape.id}: wall ${w.id} runs off the room`);
+    }
+    assert.ok(shape.walls.some((w) => w.id === shape.door.wall), `${shape.id}: the door is on a real wall`);
+    if (shape.outdoor) {
+      assert.equal(shape.ground?.length, shape.depth, `${shape.id}: one ground row per tile row`);
+      for (const row of shape.ground!) assert.equal(row.length, shape.width, `${shape.id}: ground rows span the width`);
+    }
+  }
+});
+
+// ---------------------------------------------------------------- the Lantern House (interior walls)
+import { lanternHouseLayout, lanternHouseShape } from '../shared/lanternHouse';
+import { areaAt, wallBetween } from '../shared/rooms';
+
+test('interior walls block walking except at their doorways', () => {
+  const house = lanternHouseShape;
+  const none = new Set<string>();
+  assert.ok(wallBetween(house, 7, 1, 8, 1), 'the middle wall separates hall from café');
+  assert.ok(!wallBetween(house, 7, 3, 8, 3), 'except at its doorway');
+  assert.ok(wallBetween(house, 1, 6, 1, 7) && !wallBetween(house, 4, 6, 4, 7), 'the cross wall, and its doorway');
+  // Hall to café goes through the doorway at z = 3, never through the wall.
+  const path = findPath(house, none, [1, 1], [10, 1])!;
+  assert.ok(path, 'hall reaches café');
+  let prev: [number, number] = [1, 1];
+  for (const step of path) {
+    const [x, z] = prev, [nx, nz] = step;
+    assert.ok(!wallBetween(house, x, z, nx, z) && !wallBetween(house, nx, z, nx, nz) && !wallBetween(house, x, z, x, nz) && !wallBetween(house, x, nz, nx, nz), `step ${prev} → ${step} goes through a wall`);
+    prev = step;
+  }
+  assert.ok(path.some(([x, z]) => z === 3 && (x === 7 || x === 8)), 'it uses the doorway');
+  // Furniture can't straddle an interior wall.
+  const empty = { floor: 'oak-planks', wall: 'sage-limewash', items: [], wallItems: [] };
+  assert.equal(checkFloor(house, empty, { def: 'oval-table', x: 7, z: 1, rot: 0 }).ok, false);
+  assert.equal(checkFloor(house, empty, { def: 'oval-table', x: 1, z: 6, rot: 1 }).ok, false);
+  assert.ok(checkFloor(house, empty, { def: 'oval-table', x: 5, z: 1, rot: 0 }).ok, 'beside a wall is fine');
+  assert.equal(areaAt(house, 10, 9)?.name, 'Music room');
+});
+
+test('the Lantern House layout fits and every tile can be reached from the front door', () => {
+  const house = lanternHouseShape;
+  const layout = lanternHouseLayout();
+  const placed = { ...layout, items: [] as typeof layout.items };
+  for (const it of layout.items) {
+    const check = checkFloor(house, placed, it);
+    assert.ok(check.ok, `${it.uid}: ${!check.ok && check.reason}`);
+    placed.items.push(it);
+  }
+  for (const it of layout.wallItems) {
+    const check = checkWall(house, layout, it, it.uid);
+    assert.ok(check.ok, `${it.uid}: ${!check.ok && check.reason}`);
+  }
+  for (const a of house.areas!) assert.ok(MATERIALS[a.floor!], `${a.id}: floor ${a.floor} exists`);
+  const blocked = blockedTiles(house, layout);
+  const door: [number, number] = [house.door.x, house.door.z];
+  for (let z = 0; z < house.depth; z++) for (let x = 0; x < house.width; x++) {
+    if (blocked.has(`${x},${z}`) || (x === door[0] && z === door[1])) continue;
+    assert.ok(findPath(house, blocked, door, [x, z]), `tile ${x},${z} is reachable from the front door`);
+  }
 });

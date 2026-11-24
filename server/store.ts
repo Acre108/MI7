@@ -102,6 +102,18 @@ export class Store {
   deleteSession(token: string) { this.db.prepare('DELETE FROM sessions WHERE token = ?').run(token); }
 
   // ------------------------------------------------------------ rooms
+  savePetTransfer(id: string, data: UserData, room: RoomRecord) {
+    this.db.exec('BEGIN');
+    try {
+      this.saveUserData(id, data);
+      this.saveRoom(room);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   saveRoom(room: RoomRecord) {
     this.db.prepare('INSERT INTO rooms (id, owner_id, kind, data) VALUES (?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data')
       .run(room.id, room.ownerId, room.kind, JSON.stringify(room));

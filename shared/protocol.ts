@@ -5,11 +5,13 @@ import type {
   Access, AvatarLook, ChatMessage, DirectoryEntry, FriendEntry, GuestbookPost, Occupant,
   PlacedItem, PlacedWallItem, QuizMeta, QuizQuestionPublic, Reward, RoomRecord, Rot, UserProfile,
 } from './types';
+import type { PetMotion, PlacedPet } from './pets';
 import type { WeatherState } from './weather';
 
 export interface RoomSnapshot {
   room: RoomRecord;
   occupants: Occupant[];
+  pets: PetMotion[];
   you: string;
   serverTime: number;
   /** The block's weather; flats hear it muffled, outdoor rooms see it. */
@@ -35,7 +37,10 @@ export interface Requests {
   'edit.finish': [{ uid: string; finish: string | null }, { ok: true }];
   'edit.material': [{ surface: 'floor' | 'wall'; material: string }, { ok: true }];
 
-  'shop.buy': [{ id: string; kind: 'item' | 'material' }, UserProfile];
+  'pet.place': [{ def: string; x: number; z: number }, PlacedPet];
+  'pet.pickup': [{ uid: string }, { ok: true }];
+  'pet.greet': [{ uid: string }, { ok: true }];
+  'shop.buy': [{ id: string; kind: 'item' | 'material' | 'pet' }, UserProfile];
 
   'quiz.list': [{}, QuizMeta[]];
   'quiz.start': [{ quizId: string }, { sessionId: string; questions: QuizQuestionPublic[] }];
@@ -81,7 +86,9 @@ export type ServerMessage =
 export type ServerEvent =
   | { t: 'welcome'; profile: UserProfile; blocked: string[]; serverTime: number }
   | { t: 'profile'; profile: UserProfile }
-  | { t: 'room.layout'; roomId: string; layout: RoomRecord['layout'] }
+  | { t: 'room.layout'; roomId: string; layout: RoomRecord['layout']; pets: PetMotion[] }
+  | { t: 'pet.move' | 'pet.idle'; roomId: string; motion: PetMotion }
+  | { t: 'pet.greet'; roomId: string; uid: string }
   | { t: 'room.meta'; room: RoomRecord }
   | { t: 'presence.join'; occupant: Occupant }
   | { t: 'presence.leave'; userId: string }

@@ -5,9 +5,10 @@ import { seasideFurniture, seasideMaterials } from './furniture/seaside';
 import { gardenFurniture, gardenMaterials } from './furniture/garden';
 import { studioFurniture, studioMaterials } from './furniture/studio';
 import { courtFurniture } from './furniture/court';
+import { villageFurniture } from './furniture/village';
 
 export { PAL } from './furniture/parts';
-export const FURNITURE_LIST: FurnitureDef[] = [...cabinFurniture, ...seasideFurniture, ...gardenFurniture, ...studioFurniture, ...courtFurniture, ...keepsakeFurniture];
+export const FURNITURE_LIST: FurnitureDef[] = [...cabinFurniture, ...seasideFurniture, ...gardenFurniture, ...studioFurniture, ...courtFurniture, ...villageFurniture, ...keepsakeFurniture];
 export const FURNITURE: Record<string, FurnitureDef> = Object.fromEntries(FURNITURE_LIST.map((d) => [d.id, d]));
 
 // ---------------------------------------------------------------- materials

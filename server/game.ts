@@ -9,7 +9,9 @@ import {
   blockedTiles, checkFloor, checkWall, childrenOf, newUid, relocateChildren, seatAt,
 } from '../shared/placement';
 import { CHAT_MAX, GUESTBOOK_MAX, WALK_SPEED, type Op, type Requests, type RoomSnapshot, type ServerEvent } from '../shared/protocol';
-import { COURT_ID, courtLayout, SHAPES } from '../shared/rooms';
+import { PETS, PET_LIMIT } from '../shared/pets';
+import { petObstacles, RoomPets } from './pets';
+import { isFloorTile, PUBLIC_LAYOUTS, SHAPES } from '../shared/rooms';
 import { weatherAt, weatherMix, weatherSlotAt, type WeatherOptions } from '../shared/weather';
 import { FINISHES, fitsFurniture, validGarmentFinishes } from '../shared/finishes';
 import { ownsLook, validLook } from '../shared/avatar';
@@ -40,6 +42,7 @@ interface LiveOccupant {
 }
 
 interface LiveRoom {
+  pets: RoomPets;
   record: RoomRecord;
   shape: RoomShape;
   occupants: Map<string, LiveOccupant>;
@@ -62,8 +65,12 @@ export class Game {
   private nextStrike = 0;
 
   constructor(private store: Store, private weather: WeatherOptions = { seed: 'pebble-court' }) {
-    this.ensureCourt();
+    for (const [id, layout] of Object.entries(PUBLIC_LAYOUTS)) this.ensurePublicRoom(id, layout);
     this.onTick.push((now) => this.weatherTick(now));
+    this.onTick.push((now, rooms) => {
+      for (const r of rooms.values()) if (r.occupants.size) r.pets.update(r.shape, r.record.layout, now, false, motion =>
+        this.broadcast(r, { t: motion.path.length ? 'pet.move' : 'pet.idle', roomId: r.record.id, motion }));
+    });
     this.ticker = setInterval(() => {
       const now = Date.now();
       for (const fn of this.onTick) {
@@ -75,12 +82,11 @@ export class Game {
 
   stop() { clearInterval(this.ticker); }
 
-  /** The shared garden exists from the first start; its layout is fixed. */
-  private ensureCourt() {
-    if (this.store.room(COURT_ID)) return;
+  private ensurePublicRoom(id: string, layout: () => RoomRecord['layout']) {
+    if (this.store.room(id)) return;
     this.store.saveRoom({
-      id: COURT_ID, kind: 'public', ownerId: null, ownerName: 'Everyone', name: 'The Court',
-      shape: 'court', access: 'open', layout: courtLayout(), createdAt: Date.now(),
+      id, kind: 'public', ownerId: null, ownerName: 'Everyone', name: SHAPES[id].name,
+      shape: id, access: 'open', layout: layout(), createdAt: Date.now(),
     });
   }
 
@@ -169,7 +175,8 @@ export class Game {
     if (!record) return null;
     const shape = SHAPES[record.shape];
     if (!shape) return null;
-    room = { record, shape, occupants: new Map() };
+    room = { record, shape, occupants: new Map(), pets: new RoomPets() };
+    room.pets.update(shape, record.layout, Date.now(), true, () => {});
     this.rooms.set(id, room);
     return room;
   }
@@ -230,7 +237,7 @@ export class Game {
     if (!room) err('That room does not exist');
     const blockedReason = this.accessError(c, room!);
     if (blockedReason) err(blockedReason);
-    this.leaveRoom(c);
+    if (c.roomId !== roomId) this.leaveRoom(c);
     const r = room!;
     const door = r.shape.door;
     const occ: LiveOccupant = { userId: c.user.id, from: [door.x, door.z], path: [], start: Date.now(), facing: 0, state: 'stand' };
@@ -242,12 +249,13 @@ export class Game {
     c.roomId = r.record.id;
     this.broadcast(r, { t: 'presence.join', occupant: this.occupantView(r, occ) }, (o) => o !== c);
     const visible = [...r.occupants.values()].map((o) => this.occupantView(r, o));
-    return { room: r.record, occupants: visible, you: c.user.id, serverTime: Date.now(), weather: weatherAt(Date.now(), this.weather) };
+    return { room: r.record, pets: [...r.pets.motions.values()], occupants: visible, you: c.user.id, serverTime: Date.now(), weather: weatherAt(Date.now(), this.weather) };
   }
 
-  private saveLayout(room: LiveRoom) {
-    this.store.saveRoom(room.record);
-    this.broadcast(room, { t: 'room.layout', roomId: room.record.id, layout: room.record.layout });
+  private saveLayout(room: LiveRoom, persisted = false) {
+    if (!persisted) this.store.saveRoom(room.record);
+    room.pets.update(room.shape, room.record.layout, Date.now(), true, () => {});
+    this.broadcast(room, { t: 'room.layout', roomId: room.record.id, layout: room.record.layout, pets: [...room.pets.motions.values()] });
     // Anyone sitting on furniture that moved stands up.
     for (const o of room.occupants.values()) {
       if (o.state !== 'sit') continue;
@@ -257,6 +265,17 @@ export class Game {
         this.broadcast(room, { t: 'avatar.emote', userId: o.userId, kind: 'stand' });
       }
     }
+  }
+
+  private transferPet(c: Client, room: LiveRoom, pets: NonNullable<RoomRecord['layout']['pets']>, def: string, pickup: boolean) {
+    const data = structuredClone(c.user.data);
+    if (pickup) addItem(data, def); else takeItem(data, def);
+    const record = { ...room.record, layout: { ...room.record.layout, pets } };
+    this.store.savePetTransfer(c.user.id, data, record);
+    c.user.data = data;
+    room.record = record;
+    this.saveLayout(room, true);
+    this.send(c, { t: 'profile', profile: toProfile(c.user) });
   }
 
   private checkFinish(c: Client, defId: string, id: string) {
@@ -291,6 +310,7 @@ export class Game {
         occupants: this.rooms.get(r.id)?.occupants.size ?? 0,
         isFriend: !!r.ownerId && friends.has(r.ownerId),
         ownerOnline: !!r.ownerId && this.clients.has(r.ownerId),
+        outdoor: !!SHAPES[r.shape]?.outdoor,
       }));
       // Shared spaces (no owner) are pinned to the top.
       return out.sort((a, b) => Number(!b.ownerId) - Number(!a.ownerId) || b.occupants - a.occupants || Number(b.isFriend) - Number(a.isFriend) || a.name.localeCompare(b.name));
@@ -480,8 +500,32 @@ export class Game {
     },
 
     // ---------------------------------------------------------- economy
+    'pet.place': (c, { def, x, z }) => {
+      const r = this.ownRoom(c), homes = r.record.layout.pets ?? [];
+      if (r.record.kind !== 'apartment' || !PETS.has(def)) return err('Choose an apartment pet');
+      if (homes.length >= PET_LIMIT) return err('Three pets already live here');
+      if (!Number.isInteger(x) || !Number.isInteger(z) || !isFloorTile(r.shape, x, z) ||
+          petObstacles(r.shape, r.record.layout).has(x + ',' + z)) return err('Choose an open floor tile away from the door');
+      if (!c.user.data.inventory[def]) return err('You do not own that pet');
+      const pet = { uid: newUid(), def, x, z };
+      this.transferPet(c, r, [...homes, pet], def, false);
+      return pet;
+    },
+    'pet.pickup': (c, { uid }) => {
+      const r = this.ownRoom(c), homes = r.record.layout.pets ?? [];
+      const pet = homes.find(p => p.uid === uid);
+      if (!pet) return err('That pet has gone');
+      this.transferPet(c, r, homes.filter(p => p.uid !== uid), pet.def, true);
+      return { ok: true };
+    },
+    'pet.greet': (c, { uid }) => {
+      const r = this.currentRoom(c);
+      if (!r.pets.motions.has(uid)) return err('That pet has gone');
+      this.broadcast(r, { t: 'pet.greet', uid, roomId: r.record.id });
+      return { ok: true };
+    },
     'shop.buy': (c, { id, kind }) => {
-      const problem = buy(c.user.data, String(id), kind === 'material' ? 'material' : 'item');
+      const problem = buy(c.user.data, String(id), kind);
       if (problem) err(problem);
       this.saveUser(c);
       return toProfile(c.user);

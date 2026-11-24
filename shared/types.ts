@@ -43,6 +43,8 @@ export interface WallSegment {
 }
 
 export interface RoomShape {
+  /** Keep the local avatar in view along larger walking routes. */
+  followPlayer?: boolean;
   id: string;
   name: string;
   width: number; // tiles along x
@@ -62,6 +64,33 @@ export interface RoomShape {
   /** Outdoor surfaces, one string per z row: g grass, c cobbles, s gravel, w water,
    *  b planting bed. Walkability still comes from `mask`. */
   ground?: string[];
+  /** Interior walls between rooms of one location. Unlike `walls` they can stand anywhere,
+   *  block walking except at their doorways, and drop to a stub while they hide anyone. */
+  partitions?: Partition[];
+  /** Named rooms within the location, each optionally with its own floor material. */
+  areas?: RoomArea[];
+}
+
+/** An interior wall on the grid line at (x, z), running `length` tiles along `axis`.
+ *  `doors` lists the slots along it (0 = first tile) that are open doorways. */
+export interface Partition {
+  id: string;
+  x: number;
+  z: number;
+  axis: 'x' | 'z';
+  length: number;
+  doors: number[];
+}
+
+export interface RoomArea {
+  id: string;
+  name: string;
+  /** Tile rectangle: x, z of the first tile, w × d tiles. */
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  floor?: string;
 }
 
 // ---------------------------------------------------------------- layouts
@@ -89,6 +118,7 @@ export interface PlacedWallItem {
 }
 
 export interface RoomLayout {
+  pets?: import('./pets').PlacedPet[];
   floor: string; // material id
   wall: string; // material id
   items: PlacedItem[];
@@ -109,7 +139,7 @@ export interface RoomRecord {
 
 // ---------------------------------------------------------------- catalogue
 
-export type PartShape = 'box' | 'cyl' | 'sphere' | 'cone' | 'torus' | 'capsule';
+export type PartShape = 'box' | 'cyl' | 'sphere' | 'cone' | 'torus' | 'capsule' | 'gable';
 export type PartTexture =
   | 'plain' | 'wood' | 'fabric' | 'weave' | 'knit' | 'stripe' | 'band' | 'plaid' | 'terrazzo' | 'glow' | 'leaf' | 'paper' | 'squiggle' | 'dip-dye';
 
@@ -119,6 +149,8 @@ export type PartTexture =
 export type PartRole = 'fabric' | 'wood' | 'metal' | 'hard' | 'glass';
 
 export interface Part {
+  /** Painted lettering on the +z face of a flat architectural panel. */
+  lettering?: string;
   role?: PartRole;
   s: PartShape;
   size: [number, number, number];
@@ -144,6 +176,8 @@ export type ItemSource = { id: string; label: string } & (
 );
 
 export interface FurnitureDef {
+  /** Fixed, opaque architecture with solid colours can use one draw per building. */
+  batchParts?: boolean;
   id: string;
   name: string;
   desc: string;
@@ -262,6 +296,8 @@ export interface DirectoryEntry {
   occupants: number;
   isFriend: boolean;
   ownerOnline: boolean;
+  /** Shared spaces: open to the sky (the Court, Willow Lane) or indoors (the Lantern House). */
+  outdoor?: boolean;
 }
 
 export interface FriendEntry {

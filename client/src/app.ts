@@ -21,6 +21,7 @@ export const app = {
       if (this.world) this.world.serverOffset = this.serverOffset;
       if (snap.weather) state.setWeather(snap.weather);
       state.setRoom(snap.room, snap.occupants);
+      this.world?.pets.sync(snap.pets);
       return true;
     } catch (e) {
       toast((e as Error).message, 'warn');
