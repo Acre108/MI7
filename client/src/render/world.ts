@@ -9,8 +9,9 @@ import { WALK_SPEED } from '../../../shared/protocol';
 import { DOOR_ROWS, isFloorTile, WALL_ROW_HEIGHT } from '../../../shared/rooms';
 import type { AvatarLook, FurnitureDef, Occupant, PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot, WallSegment } from '../../../shared/types';
 import { AvatarModel } from './avatar';
-import { buildFurniture, ghostMaterial } from './models';
-import { edgeTexture, materialTexture } from './textures';
+import { buildFurniture, ghostMaterial, materialFor } from './models';
+import { edgeTexture, facadeTexture, groundTexture, materialTexture } from './textures';
+import { outdoorMaterial, WeatherView } from './weather';
 
 const WALL_T = 0.22;
 const ELEVATION = THREE.MathUtils.degToRad(33);
@@ -45,6 +46,12 @@ export class World {
   private itemGroup = new THREE.Group();
   private avatarGroup = new THREE.Group();
   private sun: THREE.DirectionalLight;
+  private hemi: THREE.HemisphereLight;
+  /** Sky, rain, snow and lightning; also read by the ambience. */
+  weather: WeatherView;
+  /** Server clock minus local clock, so the weather lines up for everyone. */
+  serverOffset = 0;
+  private waterTex: THREE.Texture | null = null;
   private shape: RoomShape | null = null;
   private layout: RoomLayout | null = null;
   private floorMesh: THREE.Mesh | null = null;
@@ -87,7 +94,8 @@ export class World {
     this.scene.add(this.roomGroup, this.itemGroup, this.avatarGroup);
 
     // Soft sky-and-floor fill plus one warm low sun for gentle floor shadows.
-    this.scene.add(new THREE.HemisphereLight('#fff6e8', '#d9bfa3', 1.9));
+    this.hemi = new THREE.HemisphereLight('#fff6e8', '#d9bfa3', 1.9);
+    this.scene.add(this.hemi);
     this.sun = new THREE.DirectionalLight('#fff0d6', 2.1);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
@@ -95,6 +103,8 @@ export class World {
     this.sun.shadow.normalBias = 0.03;
     this.sun.shadow.radius = 3;
     this.scene.add(this.sun, this.sun.target);
+    // The canvas is transparent, so the sky is the stage's own background.
+    this.weather = new WeatherView(this.scene, this.hemi, this.sun, container);
 
     const markerGeo = new RoundedBoxGeometry(0.9, 0.02, 0.9, 2, 0.008);
     this.marker = new THREE.Mesh(markerGeo, new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.4, depthWrite: false }));
@@ -178,35 +188,45 @@ export class World {
 
     const W = shape.width, D = shape.depth, H = shape.wallRows * WALL_ROW_HEIGHT;
 
-    // A chunky diorama base under the floor.
-    const base = new THREE.Mesh(new RoundedBoxGeometry(W + WALL_T + 0.3, 0.5, D + WALL_T + 0.3, 3, 0.12), new THREE.MeshStandardMaterial({ color: '#ead6bb', roughness: 0.9 }));
-    base.position.set(W / 2 - WALL_T / 2 + 0.075, -0.25 - 0.001, D / 2 - WALL_T / 2 + 0.075);
+    // A chunky diorama base under the floor. Outdoors it reaches further, to hold the hedge.
+    const ex = shape.outdoor ? 0.7 : 0;
+    const base = new THREE.Mesh(new RoundedBoxGeometry(W + WALL_T + 0.3 + ex, 0.5, D + WALL_T + 0.3 + ex, 3, 0.12),
+      new THREE.MeshStandardMaterial({ color: shape.outdoor ? '#cdb594' : '#ead6bb', roughness: 0.9 }));
+    base.position.set(W / 2 - WALL_T / 2 + 0.075 + ex / 2, -0.25 - 0.001, D / 2 - WALL_T / 2 + 0.075 + ex / 2);
     base.receiveShadow = true;
     this.roomGroup.add(base);
 
     // Floor tiles (supports masked shapes): one textured plane per row run.
-    const floorGeo = new THREE.BufferGeometry();
-    const pos: number[] = [], uv: number[] = [], idx: number[] = [];
-    for (let z = 0; z < D; z++) {
-      let x = 0;
-      while (x < W) {
-        if (!isFloorTile(shape, x, z)) { x++; continue; }
-        let x1 = x;
-        while (x1 < W && isFloorTile(shape, x1, z)) x1++;
-        const i = pos.length / 3;
-        pos.push(x, 0, z, x1, 0, z, x1, 0, z + 1, x, 0, z + 1);
-        uv.push(x / 2, -z / 2, x1 / 2, -z / 2, x1 / 2, -(z + 1) / 2, x / 2, -(z + 1) / 2);
-        idx.push(i, i + 2, i + 1, i, i + 3, i + 2);
-        x = x1;
+    this.waterTex = null;
+    if (shape.ground) {
+      // Outdoors: one mesh per surface (grass, cobbles, gravel, beds, pond).
+      for (const kind of new Set(shape.ground.join(''))) {
+        const geo = this.tileRuns(shape, (x, z) => shape.ground![z]?.[x] === kind);
+        let mat: THREE.Material;
+        if (kind === 'w') {
+          this.waterTex = groundTexture('w');
+          mat = new THREE.MeshStandardMaterial({ map: this.waterTex, roughness: 0.12, metalness: 0.05 });
+        } else mat = outdoorMaterial(new THREE.MeshStandardMaterial({ map: groundTexture(kind), roughness: 0.95 }));
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.y = kind === 'b' ? 0.03 : kind === 'w' ? 0.004 : 0;
+        mesh.receiveShadow = true;
+        this.roomGroup.add(mesh);
       }
+      this.floorMesh = null;
+      // A low hedge along the open edges.
+      const hedgeMat = outdoorMaterial(materialFor({ c: '#80aa66', t: 'leaf' }), true);
+      for (const [w, d, x, z] of [[W + 0.5, 0.42, W / 2 + 0.25, D + 0.27], [0.42, D, W + 0.27, D / 2]]) {
+        const hedge = new THREE.Mesh(new RoundedBoxGeometry(w, 0.55, d, 3, 0.16), hedgeMat);
+        hedge.position.set(x, 0.275, z);
+        hedge.castShadow = true; hedge.receiveShadow = true;
+        hedge.userData.noPick = true;
+        this.roomGroup.add(hedge);
+      }
+    } else {
+      this.floorMesh = new THREE.Mesh(this.tileRuns(shape, (x, z) => isFloorTile(shape, x, z)), this.floorMat);
+      this.floorMesh.receiveShadow = true;
+      this.roomGroup.add(this.floorMesh);
     }
-    floorGeo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    floorGeo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-    floorGeo.setIndex(idx);
-    floorGeo.computeVertexNormals();
-    this.floorMesh = new THREE.Mesh(floorGeo, this.floorMat);
-    this.floorMesh.receiveShadow = true;
-    this.roomGroup.add(this.floorMesh);
 
     // Walls, each in its own group so it can be cut away when it faces the camera.
     const capMat = new THREE.MeshStandardMaterial({ color: '#f3e6d2', roughness: 0.9 });
@@ -264,8 +284,44 @@ export class World {
     sc.updateProjectionMatrix();
 
     this.buildGrid(shape);
+    this.buildingRoom = true;
     this.setLayout(layout);
+    this.buildingRoom = false;
+    this.weather.setRoom(shape, layout, this.allItems(), this.waterTex);
     this.updateCamera();
+  }
+
+  private allItems() { return [...this.items.values(), ...this.wallItems.values()]; }
+
+  /** Is the player's own tile sheltered (under a canopy, the eaves, or indoors)? */
+  sheltered(id: string): boolean {
+    const t = this.avatarTile(id);
+    return !t || this.weather.isCovered(t[0], t[1]);
+  }
+
+  /** Flat geometry covering the tiles where `include` is true, merged into row runs. */
+  private tileRuns(shape: RoomShape, include: (x: number, z: number) => boolean): THREE.BufferGeometry {
+    const W = shape.width, D = shape.depth;
+    const geo = new THREE.BufferGeometry();
+    const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+    for (let z = 0; z < D; z++) {
+      let x = 0;
+      while (x < W) {
+        if (!include(x, z)) { x++; continue; }
+        let x1 = x;
+        while (x1 < W && include(x1, z)) x1++;
+        const i = pos.length / 3;
+        pos.push(x, 0, z, x1, 0, z, x1, 0, z + 1, x, 0, z + 1);
+        uv.push(x / 2, -z / 2, x1 / 2, -z / 2, x1 / 2, -(z + 1) / 2, x / 2, -(z + 1) / 2);
+        idx.push(i, i + 2, i + 1, i, i + 3, i + 2);
+        x = x1;
+      }
+    }
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    return geo;
   }
 
   private placeOnWall(obj: THREE.Object3D, wall: WallSegment, along: number, y: number, out: number) {
@@ -333,21 +389,23 @@ export class World {
     // Materials
     const ft = materialTexture(layout.floor);
     if (this.floorMat.map !== ft) { this.floorMat.map = ft; this.floorMat.needsUpdate = true; }
-    const wt = materialTexture(layout.wall);
+    // Outdoors the walls are the building's brick facade, whatever the layout says.
+    const wt = this.shape?.outdoor ? facadeTexture() : materialTexture(layout.wall);
     if (this.wallFaceMat.map !== wt) { this.wallFaceMat.map = wt; this.wallFaceMat.needsUpdate = true; }
 
     // Floor items: rebuild only what changed.
     const seen = new Set<string>();
     for (const it of layout.items) {
       seen.add(it.uid);
-      const key = `${it.def}|${it.x}|${it.z}|${it.rot}|${it.parent ?? ''}`;
+      const key = `${it.def}|${it.x}|${it.z}|${it.rot}|${it.parent ?? ''}|${it.finish ?? ''}`;
       let obj = this.items.get(it.uid);
       if (obj && obj.userData.key === key) continue;
       const def = FURNITURE[it.def];
       if (!def) continue;
-      if (!obj || obj.userData.def !== it.def) {
+      if (!obj || obj.userData.def !== it.def || obj.userData.finish !== it.finish) {
         if (obj) this.itemGroup.remove(obj);
-        obj = buildFurniture(def, { shadows: true, contact: !it.parent });
+        obj = buildFurniture(def, { shadows: true, contact: !it.parent, finish: it.finish });
+        obj.userData.finish = it.finish;
         obj.userData.def = it.def;
         obj.userData.pop = 1;
         this.itemGroup.add(obj);
@@ -364,21 +422,24 @@ export class World {
     const seenW = new Set<string>();
     for (const it of layout.wallItems) {
       seenW.add(it.uid);
-      const key = `${it.def}|${it.wall}|${it.u}|${it.v}`;
+      const key = `${it.def}|${it.wall}|${it.u}|${it.v}|${it.finish ?? ''}`;
       let obj = this.wallItems.get(it.uid);
       if (obj && obj.userData.key === key) continue;
       const def = FURNITURE[it.def];
       const wall = this.shape?.walls.find((w) => w.id === it.wall);
       if (!def || !wall) continue;
       if (obj) this.itemGroup.remove(obj);
-      obj = buildFurniture(def, { shadows: true });
+      obj = buildFurniture(def, { shadows: true, finish: it.finish });
       obj.userData = { key, uid: it.uid, wallItem: true, wall: it.wall, pop: 1 };
       this.placeWallObject(obj, def, wall, it.u, it.v);
       this.itemGroup.add(obj);
       this.wallItems.set(it.uid, obj);
     }
     for (const [uid, obj] of this.wallItems) if (!seenW.has(uid)) { this.itemGroup.remove(obj); this.wallItems.delete(uid); }
+    // During setRoom the weather view still has the previous room; it catches up there.
+    if (!this.buildingRoom) this.weather.setLayout(layout, this.allItems());
   }
+  private buildingRoom = false;
 
   private surfaceHeight(parentUid: string, layout: RoomLayout) {
     const p = layout.items.find((i) => i.uid === parentUid);
@@ -647,6 +708,7 @@ export class World {
       av.model.update(dt, t);
       this.syncAvatar(av);
     }
+    this.weather.update(dt, Date.now() + this.serverOffset, now, t);
     // Draw order: nearer avatars on top for overlapping bubbles is handled by DOM; nothing to sort here.
     for (const fn of this.onFrame) fn(dt);
     this.renderer.render(this.scene, this.camera);

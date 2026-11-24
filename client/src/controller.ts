@@ -4,7 +4,7 @@
 import { FURNITURE } from '../../shared/catalogue';
 import { blockedTiles, cells, checkFloor, checkWall, childrenOf, dims, seatAt } from '../../shared/placement';
 import { WALL_ROW_HEIGHT } from '../../shared/rooms';
-import type { PlacedItem, Rot } from '../../shared/types';
+import type { PlacedItem, PlacedWallItem, Rot } from '../../shared/types';
 import { sfx } from './audio';
 import { net } from './net';
 import type { World } from './render/world';
@@ -21,10 +21,11 @@ type Placing =
 type Undo =
   | { t: 'placed'; uid: string }
   | { t: 'moved'; uid: string; x: number; z: number; rot: Rot; parent?: string }
-  | { t: 'picked'; uid: string; item: Omit<PlacedItem, 'uid'>; children: Omit<PlacedItem, 'uid' | 'parent'>[] }
+  | { t: 'picked'; uid: string; item: Omit<PlacedItem, 'uid'>; children: Omit<PlacedItem, 'parent'>[] }
   | { t: 'wallPlaced'; uid: string }
   | { t: 'wallMoved'; uid: string; wall: string; u: number; v: number }
-  | { t: 'wallPicked'; uid: string; item: { def: string; wall: string; u: number; v: number } }
+  | { t: 'wallPicked'; uid: string; item: Omit<PlacedWallItem, 'uid'> }
+  | { t: 'finish'; uid: string; prev: string | null }
   | { t: 'material'; surface: 'floor' | 'wall'; prev: string };
 
 export class Controller {
@@ -338,16 +339,26 @@ export class Controller {
         const it = layout.wallItems.find((w) => w.uid === sel.uid);
         if (!it) return;
         await net.request('edit.wallPickup', { uid: it.uid });
-        this.push({ t: 'wallPicked', uid: it.uid, item: { def: it.def, wall: it.wall, u: it.u, v: it.v } });
+        this.push({ t: 'wallPicked', uid: it.uid, item: { finish: it.finish, def: it.def, wall: it.wall, u: it.u, v: it.v } });
       } else {
         const it = layout.items.find((i) => i.uid === sel.uid);
         if (!it) return;
-        const children = childrenOf(layout, it.uid).map(({ def, x, z, rot }) => ({ def, x, z, rot }));
+        const children = childrenOf(layout, it.uid).map(({ uid, finish, def, x, z, rot }) => ({ uid, finish, def, x, z, rot }));
         await net.request('edit.pickup', { uid: it.uid });
-        this.push({ t: 'picked', uid: it.uid, item: { def: it.def, x: it.x, z: it.z, rot: it.rot, parent: it.parent }, children });
+        this.push({ t: 'picked', uid: it.uid, item: { finish: it.finish, def: it.def, x: it.x, z: it.z, rot: it.rot, parent: it.parent }, children });
       }
       sfx.lift();
       this.select(null);
+    });
+  }
+
+  async applyFinish(id: string | null) {
+    const item = this.selected && this.findAny(this.selected.uid);
+    if (!item || (item.finish ?? null) === id) return;
+    const prev = item.finish ?? null;
+    await this.op(async () => {
+      await net.request('edit.finish', { uid: item.uid, finish: id });
+      this.push({ t: 'finish', uid: item.uid, prev });
     });
   }
 
@@ -374,6 +385,7 @@ export class Controller {
   }
 
   async undo() {
+    if (this.busy) return;
     const u = this.undoStack.pop();
     if (!u) return;
     this.cancelPlacing();
@@ -385,7 +397,10 @@ export class Controller {
         case 'picked': {
           const placed = await net.request('edit.place', { ...u.item });
           this.remap(u.uid, placed.uid);
-          for (const ch of u.children) await net.request('edit.place', { ...ch, parent: placed.uid }).catch(() => {});
+          for (const { uid, ...child } of u.children) {
+            const restored = await net.request('edit.place', { ...child, parent: placed.uid });
+            this.remap(uid, restored.uid);
+          }
           break;
         }
         case 'wallPlaced': await net.request('edit.wallPickup', { uid: u.uid }); break;
@@ -395,6 +410,7 @@ export class Controller {
           this.remap(u.uid, placed.uid);
           break;
         }
+        case 'finish': await net.request('edit.finish', { uid: u.uid, finish: u.prev }); break;
         case 'material': await net.request('edit.material', { surface: u.surface, material: u.prev }); break;
       }
       sfx.pop();

@@ -1,18 +1,26 @@
 // The in-game HUD: room card, pebble counter, dock, chat (log + speech bubbles),
 // view controls, the decorate drawer and the item toolbar.
 
+import { FINISH_LIST, fitsFurniture } from '../../../shared/finishes';
+import { finishPicker } from './finishPicker';
 import { FURNITURE, MATERIALS_LIST } from '../../../shared/catalogue';
 import { CHAT_MAX } from '../../../shared/protocol';
 import type { Access, ChatMessage } from '../../../shared/types';
 import { app } from '../app';
-import { isMuted, setMuted, sfx } from '../audio';
+import { isMuted, onAudioSettings, settings, sfx, updateSettings, type WeatherDetail } from '../audio';
+import { COURT_ID } from '../../../shared/rooms';
+import { forecastLine, WEATHER_LABEL, type WeatherKind } from '../../../shared/weather';
 import { net } from '../net';
-import { swatch, thumbInto } from '../render/thumbs';
+import { observeThumbnails, thumbInto } from '../render/thumbs';
 import { state } from '../state';
 import { openAvatarEditor } from './avatarEditor';
-import { btn, confirmBox, h, icon, modal, toast } from './dom';
+import { btn, confirmBox, h, icon, modal, NO_AUTOFILL, toast } from './dom';
 import { openCatalogue, openPlay, togglePanel } from './panels';
 import { outcomeLabel, PERSONA_QUIZZES } from '../../../shared/personality';
+
+const WEATHER_ICON = {
+  clear: 'sun', cloudy: 'cloud', breezy: 'wind', drizzle: 'drizzle', rain: 'rain', storm: 'storm', fog: 'fog', snow: 'snow',
+} as const satisfies Record<WeatherKind, string>;
 
 let overlay: HTMLElement;
 const bubbles = new Map<string, HTMLElement>(); // userId → stack element
@@ -25,29 +33,47 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   const roomName = h('div', { class: 'room-name' });
   const roomOwner = h('div', { class: 'room-owner' });
   const access = h('span', { class: 'chip' });
+  const weatherChip = h('span', { class: 'chip weather-chip' });
   const settingsBtn = btn(icon('gear', 18), () => openRoomSettings(), 'icon-btn ghost small', { 'aria-label': 'Room settings', title: 'Room settings' });
   const roomCard = h('div', { class: 'card room-card' },
     h('div', { class: 'brand' }, h('span', { class: 'brand-dot' }), 'Pebble Court'),
     h('div', { class: 'row tight' }, roomName, settingsBtn),
-    h('div', { class: 'row tight' }, roomOwner, access));
+    h('div', { class: 'row tight' }, roomOwner, access, weatherChip));
+
+  // The weather chip: an icon and a word, with a forecast on hover.
+  const refreshWeather = () => {
+    const w = state.weather;
+    if (!w) { weatherChip.style.display = 'none'; return; }
+    const now = Date.now() + app.serverOffset;
+    const shownKind = now >= w.until ? w.next : w.kind;
+    const outdoor = !!state.shape?.outdoor;
+    weatherChip.style.display = '';
+    weatherChip.replaceChildren(icon(WEATHER_ICON[shownKind], 14),
+      h('span', null, outdoor ? WEATHER_LABEL[shownKind] : `${WEATHER_LABEL[shownKind]} outside`));
+    weatherChip.title = forecastLine(w, now);
+  };
+  state.on('weather', refreshWeather);
+  setInterval(refreshWeather, 30000);
 
   const refreshRoom = () => {
     const r = state.room;
     if (!r) return;
     roomName.textContent = r.name;
-    roomOwner.textContent = r.ownerId === state.you ? 'Your apartment' : `${r.ownerName}'s apartment`;
+    roomOwner.textContent = !r.ownerId ? 'Shared garden' : r.ownerId === state.you ? 'Your apartment' : `${r.ownerName}'s apartment`;
     access.textContent = { open: 'Open', friends: 'Friends only', locked: 'Locked' }[r.access];
     access.className = `chip access-${r.access}`;
+    access.style.display = r.ownerId ? '' : 'none';
+    refreshWeather();
     settingsBtn.style.display = state.isOwner ? '' : 'none';
     editBtn.style.display = state.isOwner ? '' : 'none';
   };
 
   // ---------------------------------------------------------------- top right: pebbles + account
-  const pebbles = h('span', { class: 'pebble-count' }, '0');
-  const soundBtn = btn(icon(isMuted() ? 'mute' : 'sound', 20), () => {
-    setMuted(!isMuted());
-    soundBtn.replaceChildren(icon(isMuted() ? 'mute' : 'sound', 20));
-  }, 'icon-btn', { 'aria-label': 'Sound on or off', title: 'Sound' });
+  // Start from the profile we already have; later changes arrive as profile events.
+  const pebbles = h('span', { class: 'pebble-count' }, (state.profile?.tokens ?? 0).toLocaleString());
+  const soundBtn = btn(icon(isMuted() ? 'mute' : 'sound', 20), () => openSoundSettings(), 'icon-btn',
+    { 'aria-label': 'Sound and weather settings', title: 'Sound and weather' });
+  onAudioSettings(() => soundBtn.replaceChildren(icon(isMuted() ? 'mute' : 'sound', 20)));
   const top = h('div', { class: 'top-right' },
     h('button', { class: 'card pebbles', title: 'Your pebbles — earn more in Play', onclick: () => { sfx.click(); openPlay(); } }, icon('pebble', 20), pebbles),
     btn(icon('shirt', 20), () => openAvatarEditor(), 'icon-btn', { 'aria-label': 'Change your look', title: 'Your look' }),
@@ -64,13 +90,14 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     }
     lastTokens = p.tokens;
     pebbles.textContent = p.tokens.toLocaleString();
-    if (state.mode === 'edit') renderDrawer();
+    if (state.mode === 'edit') { renderDrawer(); renderToolbar(); }
   });
 
   // ---------------------------------------------------------------- dock
   const editBtn = btn([icon('brush'), h('span', null, 'Decorate')], () => state.setMode(state.mode === 'edit' ? 'walk' : 'edit'), 'dock-btn accent');
   const dock = h('nav', { class: 'dock', 'aria-label': 'Main' },
     btn([icon('home'), h('span', null, 'Home')], () => { if (state.room?.id !== state.profile?.apartmentId) app.goHome(); else app.world.resetPan(); }, 'dock-btn'),
+    btn([icon('tree'), h('span', null, 'Outside')], () => { if (state.room?.id !== COURT_ID) app.goTo(COURT_ID); else app.world.resetPan(); }, 'dock-btn'),
     btn([icon('door'), h('span', null, 'Visit')], () => togglePanel('directory'), 'dock-btn'),
     btn([icon('pin'), h('span', null, 'Guestbook')], () => togglePanel('guestbook'), 'dock-btn'),
     editBtn,
@@ -81,7 +108,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   // ---------------------------------------------------------------- chat
   const log = h('div', { class: 'chat-log', role: 'log', 'aria-label': 'Chat' });
   const logWrap = h('div', { class: 'card chat-panel' }, log);
-  const input = h('input', { class: 'chat-input', maxLength: CHAT_MAX, placeholder: 'Say something nice…', 'aria-label': 'Chat message', enterKeyHint: 'send' }) as HTMLInputElement;
+  const input = h('input', { ...NO_AUTOFILL, name: 'chat-message', class: 'chat-input', maxLength: CHAT_MAX, placeholder: 'Say something nice…', 'aria-label': 'Chat message', enterKeyHint: 'send' }) as HTMLInputElement;
   const send = async () => {
     const text = input.value.trim();
     if (!text) return;
@@ -137,7 +164,9 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   const toolbar = h('div', { class: 'item-toolbar card' });
   const placingHint = h('div', { class: 'placing-hint card' });
 
+  let stopDrawerThumbnails: (() => void) | undefined;
   function renderDrawer() {
+    stopDrawerThumbnails?.();
     if (state.mode !== 'edit') { drawer.classList.remove('open'); return; }
     drawer.classList.add('open');
     const p = state.profile!;
@@ -165,7 +194,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
         return h('button', {
           class: `tile mat ${current === m.id ? 'on' : ''} ${owns ? '' : 'locked'}`, title: m.name,
           onclick: () => owns ? app.ctrl.applyMaterial(surface, m.id).then(renderDrawer) : openCatalogue('materials'),
-        }, h('img', { class: 'swatch', src: swatch(m.id), alt: '' }), h('span', { class: 'tile-name' }, m.name),
+        }, h('img', { class: 'swatch', dataset: { material: m.id }, alt: '' }), h('span', { class: 'tile-name' }, m.name),
         owns ? null : h('span', { class: 'count' }, m.price === null ? 'Earn' : `${m.price}`));
       }));
     }
@@ -176,6 +205,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
       tabs, h('div', { class: 'drawer-body' }, body),
       h('div', { class: 'hint' }, 'Click an item to place it. Click placed items to move, turn or store them. Small things can stand on tables.'),
     );
+    if (drawerTab !== 'items') stopDrawerThumbnails = observeThumbnails(drawer.querySelector<HTMLElement>('.drawer-body')!);
   }
 
   function renderToolbar() {
@@ -197,6 +227,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
         h('span', { class: 'toolbar-name' }, def?.name ?? ''),
         btn([icon('move', 18), 'Move'], () => c.startMoving(), 'small'),
         c.selected.wall ? null : btn([icon('turn', 18), 'Turn'], () => c.rotate(), 'small', { title: 'R' }),
+        it && def ? finishPicker('Finish', FINISH_LIST.filter(f => state.profile!.finishes?.includes(f.id) && fitsFurniture(f, def)), it.finish, id => c.applyFinish(id)) : null,
         btn([icon('box', 18), 'Store'], () => c.pickupSelected(), 'small warn', { title: 'Delete' })].filter((x): x is HTMLElement => !!x));
       toolbar.classList.add('show');
     } else toolbar.classList.remove('show');
@@ -220,7 +251,8 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     tags.clear();
     for (const o of state.occupants.values()) addTag(o.userId, o.name);
     log.replaceChildren();
-    addLine({ id: 'sys', userId: '', name: '', text: state.isOwner ? 'Welcome home.' : `You knocked and came into ${state.room!.name}.`, ts: Date.now(), system: true });
+    addLine({ id: 'sys', userId: '', name: '', ts: Date.now(), system: true,
+      text: state.isOwner ? 'Welcome home.' : !state.room!.ownerId ? `You stepped out into ${state.room!.name}.` : `You knocked and came into ${state.room!.name}.` });
   });
   state.on('meta', refreshRoom);
   state.on('join', (o) => {
@@ -398,10 +430,38 @@ export function openReport(userId: string, name: string, message?: ChatMessage) 
   }, 'primary')));
 }
 
+/** Sound effects and weather ambience, each on/off with a volume, plus how much weather to draw. */
+function openSoundSettings() {
+  const row = (label: string, sub: string, on: boolean, vol: number, set: (on: boolean, vol: number) => void) => {
+    const box = h('input', { type: 'checkbox', checked: on }) as HTMLInputElement;
+    const slider = h('input', { type: 'range', min: 0, max: 100, value: Math.round(vol * 100), 'aria-label': `${label} volume`, class: 'grow' }) as HTMLInputElement;
+    const apply = () => { set(box.checked, Number(slider.value) / 100); slider.disabled = !box.checked; };
+    box.addEventListener('change', () => { apply(); sfx.click(); });
+    slider.addEventListener('input', apply);
+    slider.addEventListener('change', () => sfx.blip());
+    slider.disabled = !on;
+    return h('div', { class: 'field' },
+      h('label', { class: 'row tight toggle' }, box, h('span', null, h('b', null, label), ' ', h('small', { class: 'muted-text' }, sub))),
+      slider);
+  };
+  const details: [WeatherDetail, string][] = [['full', 'Full'], ['light', 'Light'], ['off', 'Off']];
+  const detailRow = h('div', { class: 'row wrap' }, ...details.map(([d, label]) => h('button', {
+    class: `chip-btn ${settings.detail === d ? 'on' : ''}`, dataset: { d },
+    onclick: () => { updateSettings({ detail: d }); sfx.click(); detailRow.querySelectorAll('.chip-btn').forEach((c) => c.classList.toggle('on', (c as HTMLElement).dataset.d === d)); },
+  }, label)));
+  const body = h('div', { class: 'stack' },
+    row('Sound effects', 'clicks, pops and chimes', settings.sfx, settings.sfxVolume, (sfxOn, v) => updateSettings({ sfx: sfxOn, sfxVolume: v })),
+    row('Weather ambience', 'rain, wind, birds and thunder', settings.ambience, settings.ambienceVolume, (on, v) => updateSettings({ ambience: on, ambienceVolume: v })),
+    h('div', { class: 'field' }, h('span', null, 'Weather detail'), detailRow,
+      h('small', { class: 'muted-text' }, 'Light draws less rain and snow. Off keeps the sky but skips particles, puddles and cloud shadows.')),
+  );
+  modal('Sound and weather', body);
+}
+
 function openRoomSettings() {
   const r = state.room;
   if (!r || !state.isOwner) return;
-  const name = h('input', { value: r.name, maxLength: 32, 'aria-label': 'Room name' }) as HTMLInputElement;
+  const name = h('input', { ...NO_AUTOFILL, name: 'room-name', value: r.name, maxLength: 32, 'aria-label': 'Room name' }) as HTMLInputElement;
   let access: Access = r.access;
   const opts: [Access, string, string][] = [
     ['open', 'Open', 'Anyone can drop by'],

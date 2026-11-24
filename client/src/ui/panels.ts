@@ -12,7 +12,7 @@ import { outcomeLabel, PERSONA_FIRST_REWARD, PERSONA_QUIZZES } from '../../../sh
 import { net } from '../net';
 import { observeThumbnails, swatch, thumbInto } from '../render/thumbs';
 import { state } from '../state';
-import { btn, h, icon, modal, timeAgo, toast } from './dom';
+import { btn, h, icon, modal, NO_AUTOFILL, timeAgo, toast } from './dom';
 import { openReport } from './hud';
 
 type PanelName = 'directory' | 'friends' | 'guestbook';
@@ -56,7 +56,7 @@ function openPanel(name: PanelName) {
 function renderDirectory(body: HTMLElement) {
   let entries: DirectoryEntry[] = [];
   let filter: 'all' | 'friends' | 'busy' = 'all';
-  const search = h('input', { placeholder: 'Search by name…', 'aria-label': 'Search apartments' }) as HTMLInputElement;
+  const search = h('input', { ...NO_AUTOFILL, name: 'apartment-search', placeholder: 'Search by name…', 'aria-label': 'Search apartments' }) as HTMLInputElement;
   const list = h('div', { class: 'list' });
   const tabs = h('div', { class: 'tabs' });
   const draw = () => {
@@ -69,9 +69,13 @@ function renderDirectory(body: HTMLElement) {
       const mine = e.ownerId === state.you;
       return h('div', { class: 'list-row' },
         h('div', { class: 'grow' },
-          h('div', { class: 'row tight' }, h('b', null, e.name), e.isFriend ? h('span', { class: 'chip small friend' }, 'Friend') : null),
-          h('small', { class: 'muted-text' }, mine ? 'Your place' : `${e.ownerName}${e.ownerOnline ? ' · home' : ''}`, ' · ',
-            e.access === 'open' ? 'Open' : e.access === 'friends' ? 'Friends only' : 'Locked')),
+          h('div', { class: 'row tight' }, h('b', null, e.name),
+            e.isFriend ? h('span', { class: 'chip small friend' }, 'Friend') : null,
+            e.ownerId ? null : h('span', { class: 'chip small public' }, 'Outdoors')),
+          e.ownerId
+            ? h('small', { class: 'muted-text' }, mine ? 'Your place' : `${e.ownerName}${e.ownerOnline ? ' · home' : ''}`, ' · ',
+              e.access === 'open' ? 'Open' : e.access === 'friends' ? 'Friends only' : 'Locked')
+            : h('small', { class: 'muted-text' }, 'The shared garden · everyone welcome')),
         h('span', { class: `occ ${e.occupants ? 'busy' : ''}`, title: 'People inside' }, icon('users', 16), String(e.occupants)),
         here ? h('span', { class: 'chip small' }, 'Here') : btn('Visit', async () => { if (await app.goTo(e.roomId)) closePanel(); }, 'small primary', { disabled: e.access === 'locked' && !mine }));
     }) : [h('p', { class: 'empty' }, filter === 'friends' ? 'No friends’ apartments yet — add someone from their player card.' : 'Nobody matches that search.')]));
@@ -87,7 +91,7 @@ function renderDirectory(body: HTMLElement) {
 
 // ---------------------------------------------------------------- friends
 function renderFriends(body: HTMLElement) {
-  const nameInput = h('input', { placeholder: 'Add a friend by name', maxLength: 16, 'aria-label': 'Friend name' }) as HTMLInputElement;
+  const nameInput = h('input', { ...NO_AUTOFILL, name: 'friend-name', placeholder: 'Add a friend by name', maxLength: 16, 'aria-label': 'Friend name' }) as HTMLInputElement;
   nameInput.addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') add(); });
   const list = h('div', { class: 'stack' });
   const add = async () => {
@@ -203,7 +207,7 @@ export function openCatalogue(tab: FurnitureSectionId | 'materials' = 'cabin') {
       content = h('div', { class: 'grid shop-grid' }, ...MATERIALS_LIST.map((mat) => {
         const owned = p.materials.includes(mat.id);
         return h('div', { class: `shop-card ${owned ? 'owned' : ''}` },
-          h('img', { class: 'swatch big', src: swatch(mat.id), alt: '' }),
+          h('img', { class: 'swatch big', dataset: { material: mat.id }, alt: '' }),
           h('b', null, mat.name), h('small', { class: 'muted-text' }, `${mat.surface === 'floor' ? 'Floor' : 'Wall'} · ${THEMES.find((t) => t.id === mat.theme)!.name}`),
           owned ? h('span', { class: 'chip small friend' }, 'Owned')
             : mat.price === null ? h('span', { class: 'chip small earn' }, mat.source?.label ?? 'Earned')

@@ -25,7 +25,7 @@ Open <http://localhost:5173>, create an account, and you'll land in your own fla
 | `npm test` | Rules and economy tests (`node:test` via tsx) |
 | `npm run typecheck` | TypeScript only |
 
-Environment variables: `PORT` (default 8787) and `DB_FILE` (default `data/pebble-court.db`). Delete the database file to start the block afresh.
+Environment variables: `PORT` (default 8787) and `DB_FILE` (default `data/pebble-court.db`). Delete the database file to start the block afresh. `WEATHER_SEED` gives a deployment its own sky (default `pebble-court`), and `WEATHER_HEMISPHERE=south` flips the seasons.
 
 **Showroom.** Open `/?showroom` (or `/?showroom&theme=seaside`, `&floor=terrazzo`, `&wall=fern-paper`) to see every catalogue item laid out in one room, with no server or account needed. It's the quickest way to check a new model.
 
@@ -34,6 +34,8 @@ Environment variables: `PORT` (default 8787) and `DB_FILE` (default `data/pebble
 - **Walk** by clicking or tapping a tile. Click a chair, stool, bench or bed to sit on it. Drag to pan, scroll or pinch to zoom, and press **Q**/**E** (or use the side buttons) to turn the view in 90° steps. A wall that would block the view drops down to a stub.
 - **Chat** with Enter. Messages appear as bubbles and in the chat log. The hand, note and chair buttons wave, dance and sit.
 - **Decorate** (your own flat only): pick something from the drawer, and the ghost turns green where it fits and red where it doesn't. Click to place it. Click placed items to **Move**, **Turn** (R) or **Store** them (Delete). Small things (lamps, vases, plants) can stand on tables, and the floor and wall tabs swap materials. **Ctrl+Z** undoes the last change, including stores and material swaps.
+- **Outside** takes you to **the Court**, the shared garden in the middle of the block. It has benches, a bandstand, a parasol table and a pond. Nobody can decorate it.
+- **Weather** is the same for the whole block and changes every 20 minutes or so: clear, cloudy, breezy, drizzle, rain, storms, fog, and snow in winter. Outdoors you see it and hear it. Rain wets the ground and leaves puddles, snow settles, and the bandstand, the parasol, the trees and the eaves keep you dry. In a flat you hear it muffled, and the chip by the room name says what it's doing outside. The speaker button sets the volume for sound effects and ambience separately, and how much weather to draw (Full, Light or Off).
 - **Visit** lists every flat, with who's in and who's a friend. **Friends** handles requests and has a "Join" button for friends who are out and about.
 - **Guestbook** is a pinboard per flat. Visitors pin notes and the owner can remove any of them.
 - **Play** has four trivia quizzes and *Tide Pool Pairs*, a 90-second memory game. Its **About you** tab has fifteen personality quizzes (below).
@@ -54,10 +56,11 @@ Environment variables: `PORT` (default 8787) and `DB_FILE` (default `data/pebble
 ## How it fits together
 
 ```
-shared/     data model, catalogue, placement rules, pathfinding, word filter, protocol
+shared/     data model, catalogue, placement rules, pathfinding, word filter, protocol, weather
 server/     Node HTTP + WebSocket server, SQLite store, game logic, quizzes & minigame
 client/     Vite + TypeScript + Three.js
-  src/render/   world (scene, camera, room), models, avatars, textures, thumbnails
+  src/render/   world (scene, camera, room), weather, models, avatars, textures, thumbnails
+  src/ambience.ts  synthesised rain, wind, birds and thunder
   src/ui/       HUD, panels, avatar editor, login, DOM helpers
   src/games/    quiz runner, memory game
   src/state.ts  client game state (plain data + events)
@@ -135,7 +138,9 @@ The Keepsakes tab lists quiz and minigame furniture prizes alongside their origi
 - Earn-only items need `price: null` and a `source` (`quiz`, `minigame` or `set`) so the catalogue can say where they come from.
 - If it belongs in a set, add its id to that theme's `items` in `THEMES`. Then open `/?showroom&theme=…` and run `npm test`. The tests check that small items are 1×1, that earn-only items say where they're earned, and so on.
 
-**Materials** go in `MATERIALS_LIST`. Give each a `pattern` (`planks`, `tile`, `hex`, `terrazzo`, `checker`, `plaster`, `logs`, `tartan`, `stripes` or `fern`) and two or three `colors`. A new pattern is one more `case` in `materialCanvas` in `client/src/render/textures.ts`.
+**Room materials** live alongside their furniture in `shared/furniture/`. Choose a surface pattern and supply its palette from `MATERIAL_PALETTE_SIZE`. For a new pattern, add its palette size and a matching drawing case in `materialCanvas`.
+
+**Finishes** live in `shared/finishes.ts`. A finish names its compatible part roles, colours, texture, sheen, and earning condition. Tag the relevant model parts with `role` so one piece can retain its wood legs or brass fittings when fabric gets a new finish. Fabric-compatible finishes also appear in Your look.
 
 ## Adding a quiz
 
@@ -198,7 +203,7 @@ Follow `server/activities.ts` (Tide Pool Pairs). Keep the game's state on the se
 
 ## What's in this version, and what isn't
 
-In: accounts, a starter flat and furniture, full decorating (grid snapping, rotation, collision, one level of stacking, wall items, floor and wall materials, undo), live presence, movement and chat for any number of players in a room, emotes and sitting, guestbooks, friends, a directory, access settings, the safety tools above, four trivia quizzes, fifteen personality quizzes, one minigame, a 41-item and 12-material catalogue across four themes with set bonuses, and phone support (tap to walk, pinch to zoom, touch-sized controls).
+In: accounts, a starter flat and furniture, full decorating (grid snapping, rotation, collision, one level of stacking, wall items, floor and wall materials, undo), live presence, movement and chat for any number of players in a room, emotes and sitting, guestbooks, friends, a directory, access settings, the safety tools above, four trivia quizzes, fifteen personality quizzes, one minigame, a 41-item and 13-material catalogue across four themes with set bonuses, and phone support (tap to walk, pinch to zoom, touch-sized controls).
 
 Not yet:
 

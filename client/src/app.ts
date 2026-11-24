@@ -18,6 +18,8 @@ export const app = {
     try {
       const snap = await net.request('room.enter', { roomId });
       this.serverOffset = snap.serverTime - Date.now();
+      if (this.world) this.world.serverOffset = this.serverOffset;
+      if (snap.weather) state.setWeather(snap.weather);
       state.setRoom(snap.room, snap.occupants);
       return true;
     } catch (e) {

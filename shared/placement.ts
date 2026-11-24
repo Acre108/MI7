@@ -183,6 +183,29 @@ export function blockedTiles(shape: RoomShape, layout: RoomLayout): Set<string> 
   return out;
 }
 
+/** Tiles that rain and snow don't reach outdoors: under a canopy item, or right
+ *  under the eaves of a wall (the first row of tiles along each wall). */
+export function coveredTiles(shape: RoomShape, layout: RoomLayout): Set<string> {
+  const out = new Set<string>();
+  for (const w of shape.walls) {
+    for (let i = 0; i < w.length; i++) {
+      const [x, z] = w.axis === 'x' ? [w.x + i, w.z] : [w.x, w.z + i];
+      if (isFloorTile(shape, x, z)) out.add(`${x},${z}`);
+    }
+  }
+  for (const it of layout.items) {
+    const def = FURNITURE[it.def];
+    if (!def?.canopy || it.parent) continue;
+    const [cx, cz] = footprintCentre(def, it.x, it.z, it.rot);
+    const [cw, cd] = it.rot % 2 === 0 ? def.canopy : [def.canopy[1], def.canopy[0]];
+    const x0 = Math.round(cx - cw / 2), z0 = Math.round(cz - cd / 2);
+    for (let x = x0; x < x0 + cw; x++) for (let z = z0; z < z0 + cd; z++) {
+      if (isFloorTile(shape, x, z)) out.add(`${x},${z}`);
+    }
+  }
+  return out;
+}
+
 /** If (x, z) is part of a seat, return how to sit there. */
 export function seatAt(layout: RoomLayout, x: number, z: number): { item: PlacedItem; y: number; facing: number } | null {
   for (const it of itemsAt(layout, x, z)) {

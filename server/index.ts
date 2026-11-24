@@ -19,7 +19,11 @@ const DIST = resolve('dist');
 const PROD = process.env.NODE_ENV === 'production';
 
 const store = new Store(DB_FILE);
-const game = new Game(store);
+// WEATHER_SEED gives a deployment its own sky; WEATHER_HEMISPHERE=south flips the seasons.
+const game = new Game(store, {
+  seed: process.env.WEATHER_SEED ?? 'pebble-court',
+  hemisphere: process.env.WEATHER_HEMISPHERE === 'south' ? 'south' : 'north',
+});
 
 // ---------------------------------------------------------------- accounts
 function hash(password: string, salt: string) {

@@ -5,7 +5,9 @@
 export type Rot = 0 | 1 | 2 | 3;
 export type Access = 'open' | 'friends' | 'locked';
 export type ThemeId = 'cabin' | 'seaside' | 'garden' | 'studio';
-export type FurnitureSectionId = ThemeId | 'keepsakes';
+/** 'fixtures' are the fixed pieces of shared spaces (the Court's benches and lamp
+ *  posts). They are never sold, listed or owned. */
+export type FurnitureSectionId = ThemeId | 'keepsakes' | 'fixtures';
 export type RoomKind = 'apartment' | 'public';
 
 // ---------------------------------------------------------------- avatars
@@ -15,6 +17,9 @@ export type TopStyle = import('./clothing').GarmentId<'top'>;
 export type BottomStyle = import('./clothing').GarmentId<'bottom'>;
 
 export interface AvatarLook {
+  topFinish?: string;
+  bottomFinish?: string;
+  neckFinish?: string;
   skin: string;
   hair: HairStyle;
   hairColor: string;
@@ -52,11 +57,17 @@ export interface RoomShape {
   door: { wall: string; u: number; x: number; z: number };
   /** Max avatars allowed at once. */
   capacity: number;
+  /** Open to the sky: weather falls here, and the sky and outdoor sound are on. */
+  outdoor?: boolean;
+  /** Outdoor surfaces, one string per z row: g grass, c cobbles, s gravel, w water,
+   *  b planting bed. Walkability still comes from `mask`. */
+  ground?: string[];
 }
 
 // ---------------------------------------------------------------- layouts
 
 export interface PlacedItem {
+  finish?: string;
   uid: string;
   def: string;
   /** Anchor = the footprint's minimum-x, minimum-z tile after rotation. */
@@ -68,6 +79,7 @@ export interface PlacedItem {
 }
 
 export interface PlacedWallItem {
+  finish?: string;
   uid: string;
   def: string;
   wall: string;
@@ -99,12 +111,15 @@ export interface RoomRecord {
 
 export type PartShape = 'box' | 'cyl' | 'sphere' | 'cone' | 'torus' | 'capsule';
 export type PartTexture =
-  | 'plain' | 'wood' | 'fabric' | 'weave' | 'knit' | 'stripe' | 'band' | 'plaid' | 'terrazzo' | 'glow' | 'leaf' | 'paper' | 'squiggle';
+  | 'plain' | 'wood' | 'fabric' | 'weave' | 'knit' | 'stripe' | 'band' | 'plaid' | 'terrazzo' | 'glow' | 'leaf' | 'paper' | 'squiggle' | 'dip-dye';
 
 /** One chunk of a code-built model. Units are tiles (1 tile = 1 world unit).
  *  `at` is [x, bottom-y, z] relative to the footprint centre at floor level;
  *  for wall items it is [along wall, bottom-y above the item's slot, out from wall]. */
+export type PartRole = 'fabric' | 'wood' | 'metal' | 'hard' | 'glass';
+
 export interface Part {
+  role?: PartRole;
   s: PartShape;
   size: [number, number, number];
   at: [number, number, number];
@@ -149,6 +164,9 @@ export interface FurnitureDef {
   rug?: boolean;
   /** Emits a warm glow (cosmetic). */
   light?: boolean;
+  /** Outdoors: the [width, depth] area (centred on the item, unrotated) that it keeps
+   *  rain and snow off. Can be bigger than the footprint, like a parasol. */
+  canopy?: [number, number];
   /** null = not sold in the catalogue (earned from a quiz, minigame or set). */
   price: number | null;
   source?: ItemSource;
@@ -163,7 +181,7 @@ export interface MaterialDef {
   price: number | null;
   source?: ItemSource;
   /** Procedural texture recipe (see client/src/render/textures.ts). */
-  pattern: string;
+  pattern: keyof typeof import('./finishes').MATERIAL_PALETTE_SIZE;
   colors: string[];
 }
 
@@ -180,6 +198,7 @@ export interface ThemeDef {
 // ---------------------------------------------------------------- live state
 
 export interface UserProfile {
+  finishes: string[];
   wardrobe: string[];
   id: string;
   username: string;
@@ -271,6 +290,7 @@ export interface QuizQuestionPublic {
 }
 
 export interface Reward {
+  finishes?: string[];
   garments?: string[];
   tokens: number;
   items: string[];

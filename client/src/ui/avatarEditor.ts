@@ -3,6 +3,8 @@
 import * as THREE from 'three';
 import { BOTTOM_STYLES, CLOTH_COLOURS, HAIR_COLOURS, HAIR_STYLES, SKIN_TONES, STYLE_LABELS, TOP_STYLES } from '../../../shared/avatar';
 import type { AvatarLook } from '../../../shared/types';
+import { FINISH_LIST } from '../../../shared/finishes';
+import { finishPicker } from './finishPicker';
 import { BOTTOMS, canWear, GARMENTS, NECKWEAR, TOPS } from '../../../shared/clothing';
 import { sfx } from '../audio';
 import { net } from '../net';
@@ -56,14 +58,23 @@ export function openAvatarEditor(firstTime = false) {
       onclick: () => { sfx.click(); Object.assign(look, { [g.slot]: g.id }); refresh(); },
     }, g.name, !available && g.availability !== 'free' ? ` · ${g.availability.label}` : '');
   };
+  const fabricFinishes = FINISH_LIST.filter(f => state.profile!.finishes?.includes(f.id) && f.roles.includes('fabric'));
+  const slotFinish = (slot: 'top' | 'bottom' | 'neck') => {
+    if (!look[slot] || !fabricFinishes.length) return [];
+    const key = `${slot}Finish` as const;
+    return [finishPicker(`${slot === 'neck' ? 'Neckwear' : slot === 'top' ? 'Top' : 'Bottom'} finish`, fabricFinishes, look[key], id => {
+      if (id === null) delete look[key]; else look[key] = id;
+      refresh();
+    })!];
+  };
   const draw = () => opts.replaceChildren(
     row('Skin', swatches('skin', SKIN_TONES)),
     row('Hair', chips('hair', HAIR_STYLES)), row('', swatches('hairColor', HAIR_COLOURS)),
-    row('Top', TOPS.map(garmentChip)), row('', swatches('topColor', CLOTH_COLOURS)),
-    row('Bottoms', BOTTOMS.map(garmentChip)), row('', swatches('bottomColor', CLOTH_COLOURS)),
+    row('Top', TOPS.map(garmentChip)), row('', swatches('topColor', CLOTH_COLOURS)), ...slotFinish('top'),
+    row('Bottoms', BOTTOMS.map(garmentChip)), row('', swatches('bottomColor', CLOTH_COLOURS)), ...slotFinish('bottom'),
     row('Neckwear', [h('button', { class: `chip-btn ${look.neck ? '' : 'on'}`, onclick: () => {
-      sfx.click(); delete look.neck; refresh();
-    } }, 'None'), ...NECKWEAR.map(garmentChip)]),
+      sfx.click(); delete look.neck; delete look.neckFinish; refresh();
+    } }, 'None'), ...NECKWEAR.map(garmentChip)]), ...slotFinish('neck'),
   );
   draw();
   const body = h('div', { class: 'avatar-editor' },

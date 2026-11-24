@@ -5,6 +5,7 @@ import '@fontsource/nunito/700.css';
 import '@fontsource/nunito/800.css';
 import './styles.css';
 import type { ServerEvent } from '../../shared/protocol';
+import { ambience } from './ambience';
 import { app } from './app';
 import { Controller } from './controller';
 import { net } from './net';
@@ -73,6 +74,14 @@ function handle(ev: ServerEvent) {
       break;
     case 'notice': toast(ev.text, ev.tone ?? 'info'); break;
     case 'reward': showReward(ev.reward); break;
+    case 'weather': state.setWeather(ev.weather); break;
+    case 'weather.strike': {
+      // Everyone outdoors sees the flash at the same moment; everyone hears the thunder.
+      const lag = Date.now() + app.serverOffset - ev.at;
+      app.world?.weather.strike(performance.now() - Math.max(0, lag));
+      ambience.thunder(ev.distance);
+      break;
+    }
   }
 }
 
@@ -97,6 +106,9 @@ function startGame() {
   state.on('move', (m) => world.moveAvatar(m.userId, m.from, m.path, m.startedAgo, m.sit));
   state.on('emote', (e) => world.emote(e.userId, e.kind));
   state.on('look', (l) => world.setLook(l.userId, l.avatar));
+  state.on('weather', (w) => world.weather.setWeather(w));
+  if (state.weather) world.weather.setWeather(state.weather);
+  world.onFrame.push((dt) => ambience.update(world.weather.fx, world.weather.isOutdoor, world.sheltered(state.you), dt));
 
   buildHud(hud, logout);
 }
@@ -139,7 +151,7 @@ net.onStatus = (s) => {
 
 // Read-only handle for debugging and automated tests. The server validates
 // everything, so exposing client state here grants nothing.
-(window as any).pebble = { app, state };
+(window as any).pebble = { app, state, ambience };
 
 const saved = getToken();
 if (new URLSearchParams(location.search).has('showroom')) import('./showroom').then((m) => m.startShowroom(root));

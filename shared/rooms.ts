@@ -1,10 +1,30 @@
 // Room shapes and default layouts. Shapes are data, so a lobby, a café or an
 // L-shaped flat is a new entry here (plus a RoomRecord with kind 'public').
 
-import type { RoomLayout, RoomShape, WallSegment } from './types';
+import type { RoomLayout, RoomShape, Rot, WallSegment } from './types';
 
 export const WALL_ROW_HEIGHT = 0.5;
 export const DOOR_ROWS = 4; // door opening is 1 slot wide and 2.0 units tall
+
+/** The Court's surfaces: g grass, c cobbles, s gravel, w pond, b planting bed. */
+const COURT_GROUND = [
+  'cccccccccccccccc',
+  'ccgggggggggggbbb',
+  'ccgggggggggggbbb',
+  'cccccccccccccggg',
+  'ccggggggcggggggg',
+  'ccggggggcggggggg',
+  'ccggggggcggggggg',
+  'ccssssssssssgggg',
+  'ccsssssssssgwwwg',
+  'ccsssssssssgwwwg',
+  'ccggggggcgggwwgg',
+  'bbggggggcggggggg',
+  'bbbgggggcgggggbb',
+  'bbbbggggcggggbbb',
+];
+
+export const COURT_ID = 'court';
 
 export const SHAPES: Record<string, RoomShape> = {
   apartment: {
@@ -19,6 +39,24 @@ export const SHAPES: Record<string, RoomShape> = {
     wallRows: 6,
     door: { wall: 'n', u: 2, x: 2, z: 0 },
     capacity: 12,
+  },
+  // The Court: a garden courtyard in the middle of the block, open to the sky.
+  // The north and west walls are the building's facade; the other edges are open.
+  court: {
+    id: 'court',
+    name: 'The Court',
+    width: 16,
+    depth: 14,
+    ground: COURT_GROUND,
+    mask: COURT_GROUND.map((row) => row.replace(/[gcs]/g, '#')),
+    walls: [
+      { id: 'n', x: 0, z: 0, axis: 'x', length: 16 },
+      { id: 'w', x: 0, z: 0, axis: 'z', length: 14 },
+    ],
+    wallRows: 7,
+    door: { wall: 'w', u: 3, x: 0, z: 3 },
+    capacity: 30,
+    outdoor: true,
   },
   // Example of a future shared space; not used by the first version, but the
   // placement, pathfinding and renderer all accept it already.
@@ -75,6 +113,30 @@ export function defaultApartmentLayout(): RoomLayout {
       { uid: 'fern1', def: 'potted-fern', x: 9, z: 0, rot: 0 },
     ],
     wallItems: [{ uid: 'print1', def: 'botanical-print', wall: 'w', u: 4, v: 3 }],
+  };
+}
+
+/** The Court's fixed layout, seeded the first time the server starts. */
+export function courtLayout(): RoomLayout {
+  const it = (uid: string, def: string, x: number, z: number, rot: Rot = 0) => ({ uid, def, x, z, rot });
+  return {
+    floor: 'oak-planks', // unused outdoors: the ground comes from the shape
+    wall: 'buttermilk-plaster', // unused outdoors: the facade has its own texture
+    items: [
+      it('tree1', 'court-tree', 3, 1), it('tree2', 'court-tree', 11, 1),
+      it('bench1', 'park-bench', 4, 1), it('bench2', 'park-bench', 8, 1),
+      it('bench3', 'park-bench', 12, 12, 2), it('bench4', 'park-bench', 3, 11, 2),
+      it('lamp1', 'lamp-post', 7, 4), it('lamp2', 'lamp-post', 9, 10), it('lamp3', 'lamp-post', 2, 6),
+      it('gazebo', 'gazebo', 3, 7),
+      it('ptable', 'parasol-table', 8, 8),
+      it('chair1', 'cafe-chair', 7, 8, 1), it('chair2', 'cafe-chair', 9, 8, 3),
+      it('chair3', 'cafe-chair', 8, 9, 2), it('chair4', 'cafe-chair', 8, 7, 0),
+      it('planter1', 'planter-box', 13, 3), it('planter2', 'planter-box', 5, 12),
+      it('birdbath', 'bird-bath', 13, 5),
+      it('lemon', 'lemon-tree', 14, 6),
+    ],
+    wallItems: [1, 5, 9, 13].map((u) => ({ uid: `win-n${u}`, def: 'facade-window', wall: 'n', u, v: 4 }))
+      .concat([6, 10].map((u) => ({ uid: `win-w${u}`, def: 'facade-window', wall: 'w', u, v: 4 }))),
   };
 }
 

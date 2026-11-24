@@ -1,30 +1,16 @@
 import type { FurnitureDef, FurnitureSectionId, MaterialDef, ThemeDef, ThemeId } from './types';
-import { cabinFurniture } from './furniture/cabin';
-import { seasideFurniture } from './furniture/seaside';
-import { gardenFurniture } from './furniture/garden';
-import { studioFurniture } from './furniture/studio';
+import { cabinFurniture, cabinMaterials } from './furniture/cabin';
+import { seasideFurniture, seasideMaterials } from './furniture/seaside';
+import { gardenFurniture, gardenMaterials } from './furniture/garden';
+import { studioFurniture, studioMaterials } from './furniture/studio';
+import { courtFurniture } from './furniture/court';
 
 export { PAL } from './furniture/parts';
-export const FURNITURE_LIST: FurnitureDef[] = [...cabinFurniture, ...seasideFurniture, ...gardenFurniture, ...studioFurniture];
+export const FURNITURE_LIST: FurnitureDef[] = [...cabinFurniture, ...seasideFurniture, ...gardenFurniture, ...studioFurniture, ...courtFurniture];
 export const FURNITURE: Record<string, FurnitureDef> = Object.fromEntries(FURNITURE_LIST.map((d) => [d.id, d]));
 
 // ---------------------------------------------------------------- materials
-export const MATERIALS_LIST: MaterialDef[] = [
-  // floors
-  { id: 'oak-planks', name: 'Honey Oak Planks', surface: 'floor', theme: 'cabin', price: 0, pattern: 'planks', colors: ['#dcab78', '#d3a06c', '#e3b685'] },
-  { id: 'sandstone-tile', name: 'Sandstone Tile', surface: 'floor', theme: 'seaside', price: 90, pattern: 'tile', colors: ['#ecd9b6', '#e3cba2', '#f2e3c6'] },
-  { id: 'driftwood-boards', name: 'Driftwood Boards', surface: 'floor', theme: 'seaside', price: 110, pattern: 'planks', colors: ['#dad2c4', '#d0c7b7', '#e4dccf'] },
-  { id: 'terracotta-tile', name: 'Terracotta Tile', surface: 'floor', theme: 'garden', price: 100, pattern: 'hex', colors: ['#d99a76', '#cf8a66', '#e3a986'] },
-  { id: 'terrazzo', name: 'Terrazzo', surface: 'floor', theme: 'studio', price: null, source: { type: 'quiz', id: 'design', label: 'Perfect score in Design Eye' }, pattern: 'terrazzo', colors: ['#f1e8dc', '#e59aa6', '#a8c79e', '#f6d88a', '#86bccb'] },
-  { id: 'checker-lino', name: 'Checker Lino', surface: 'floor', theme: 'studio', price: 90, pattern: 'checker', colors: ['#f4ead8', '#c8dbf3'] },
-  // walls
-  { id: 'buttermilk-plaster', name: 'Buttermilk Plaster', surface: 'wall', theme: 'studio', price: 0, pattern: 'plaster', colors: ['#f6e9cf', '#efdfc0'] },
-  { id: 'log-wall', name: 'Log Wall', surface: 'wall', theme: 'cabin', price: 120, pattern: 'logs', colors: ['#d39b67', '#bf8656', '#e0ae7c'] },
-  { id: 'tartan-paper', name: 'Tartan Paper', surface: 'wall', theme: 'cabin', price: 100, pattern: 'tartan', colors: ['#e7c9a8', '#c97b6a', '#9fb28f'] },
-  { id: 'hut-stripes', name: 'Beach Hut Stripes', surface: 'wall', theme: 'seaside', price: 90, pattern: 'stripes', colors: ['#f7f1e6', '#a9d0ea'] },
-  { id: 'fern-paper', name: 'Fern Wallpaper', surface: 'wall', theme: 'garden', price: 110, pattern: 'fern', colors: ['#eef0dc', '#8fb27c'] },
-  { id: 'sage-limewash', name: 'Sage Limewash', surface: 'wall', theme: 'garden', price: 80, pattern: 'plaster', colors: ['#c9d9bd', '#b9cdab'] },
-];
+export const MATERIALS_LIST: MaterialDef[] = [...cabinMaterials, ...seasideMaterials, ...gardenMaterials, ...studioMaterials];
 export const MATERIALS: Record<string, MaterialDef> = Object.fromEntries(MATERIALS_LIST.map((m) => [m.id, m]));
 
 // ---------------------------------------------------------------- themes & sets

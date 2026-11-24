@@ -1,0 +1,506 @@
+// Weather on screen: sky, light, fog, rain, snow, blown leaves, cloud shade,
+// wet ground and puddles, snow cover and lightning. The World owns one of these;
+// it reads the shared weather state and never changes it.
+
+import * as THREE from 'three';
+import { FURNITURE } from '../../../shared/catalogue';
+import { coveredTiles } from '../../../shared/placement';
+import { isFloorTile } from '../../../shared/rooms';
+import type { RoomLayout, RoomShape } from '../../../shared/types';
+import { blendFx, stepGround, weatherMix, type GroundState, type WeatherFx, type WeatherKind, type WeatherState } from '../../../shared/weather';
+import { settings, type WeatherDetail } from '../audio';
+import { cloudTexture, dotTexture, puddleTexture } from './textures';
+
+// ---------------------------------------------------------------- outdoor materials
+
+/** Shared by every outdoor material: snow cover, wetness, wind and time. */
+const U = {
+  uSnow: { value: 0 },
+  uWet: { value: 0 },
+  uWind: { value: 0 },
+  uTime: { value: 0 },
+  /** Sheltered tiles (one texel per tile): low surfaces there stay dry and clear of snow. */
+  uCover: { value: new THREE.DataTexture(new Uint8Array(4), 1, 1) as THREE.Texture },
+  uCoverSize: { value: new THREE.Vector2(1, 1) },
+};
+
+const NOISE = /* glsl */`
+float wxHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float wxNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(wxHash(i), wxHash(i + vec2(1, 0)), f.x), mix(wxHash(i + vec2(0, 1)), wxHash(i + vec2(1, 1)), f.x), f.y);
+}`;
+
+/** A copy of `base` that darkens and shines when wet, collects snow on upward faces
+ *  and, with `sway`, bends in the wind. Copies are cached, so the indoor originals
+ *  (and the catalogue thumbnails) never change. */
+const outdoorCache = new Map<string, THREE.Material>();
+export function outdoorMaterial(base: THREE.Material, sway = false): THREE.Material {
+  if (!(base instanceof THREE.MeshStandardMaterial) || base.userData.outdoor) return base;
+  // Lamps and windows glow; leave them alone.
+  if (base.emissiveIntensity > 0 && base.emissive.getHex() !== 0) return base;
+  const key = `${base.uuid}|${sway}`;
+  let m = outdoorCache.get(key);
+  if (m) return m;
+  const mat = base.clone();
+  mat.userData.outdoor = true;
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, U);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>\nuniform float uTime;\nuniform float uWind;\nvarying vec3 vWxPos;\nvarying float vWxUp;`)
+      .replace('#include <defaultnormal_vertex>', `#include <defaultnormal_vertex>\nvWxUp = normalize(mat3(modelMatrix) * objectNormal).y;`)
+      .replace('#include <project_vertex>', `
+        vec4 wxWorld = modelMatrix * vec4(transformed, 1.0);
+        ${sway ? `float wxH = max(0.0, wxWorld.y - 0.35);
+        float wxS = uWind * wxH * 0.045 * (sin(uTime * 2.1 + wxWorld.x * 0.8 + wxWorld.z * 0.6) + 0.5 * sin(uTime * 3.7 + wxWorld.z));
+        wxWorld.x += wxS; wxWorld.z += wxS * 0.5;` : ''}
+        vWxPos = wxWorld.xyz;
+        vec4 mvPosition = viewMatrix * wxWorld;
+        gl_Position = projectionMatrix * mvPosition;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\nuniform float uSnow;\nuniform float uWet;\nuniform sampler2D uCover;\nuniform vec2 uCoverSize;\nvarying vec3 vWxPos;\nvarying float vWxUp;\n${NOISE}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        float wxUp = clamp(vWxUp, 0.0, 1.0);
+        vec2 wxCuv = vWxPos.xz / uCoverSize;
+        float wxCover = (wxCuv.x >= 0.0 && wxCuv.y >= 0.0 && wxCuv.x <= 1.0 && wxCuv.y <= 1.0) ? texture2D(uCover, wxCuv).r : 0.0;
+        // Only low surfaces are sheltered: a parasol's own top still catches the snow.
+        float wxOpen = 1.0 - wxCover * (1.0 - smoothstep(0.9, 1.3, vWxPos.y));
+        float wxWet = uWet * wxOpen;
+        diffuseColor.rgb *= 1.0 - 0.3 * wxWet * wxUp;
+        float wxN = wxNoise(vWxPos.xz * 2.3) * 0.6 + wxNoise(vWxPos.xz * 7.0) * 0.4;
+        float wxSnow = smoothstep(0.5, 0.85, wxUp) * smoothstep(wxN - 0.15, wxN + 0.15, uSnow * wxOpen * 1.3 - 0.15);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.0), wxSnow);`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.3, wxWet * wxUp * (1.0 - wxSnow));
+        roughnessFactor = mix(roughnessFactor, 0.92, wxSnow);`);
+  };
+  mat.customProgramCacheKey = () => `wx|${sway}`;
+  outdoorCache.set(key, mat);
+  return mat;
+}
+
+/** Swap an item group's materials for outdoor copies (once). Leaf parts sway. */
+function weatherproof(group: THREE.Object3D) {
+  if (group.userData.weatherproof) return;
+  group.userData.weatherproof = true;
+  const def = FURNITURE[group.name];
+  const body = group.children[0];
+  body?.children.forEach((child, i) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const part = def?.parts[i];
+    mesh.material = outdoorMaterial(mesh.material as THREE.Material, part?.t === 'leaf');
+  });
+}
+
+// ---------------------------------------------------------------- looks per condition
+
+const SKY: Record<WeatherKind, [string, string]> = {
+  clear: ['#a9d6f0', '#ffe6c9'],
+  cloudy: ['#c3cfdb', '#efe6dc'],
+  breezy: ['#b2d7ee', '#f4ead8'],
+  drizzle: ['#adb9c7', '#dcdcda'],
+  rain: ['#8e9bad', '#c8cdd5'],
+  storm: ['#5f6a80', '#9a94a8'],
+  fog: ['#d8dcdf', '#ecebe7'],
+  snow: ['#dbe4ee', '#f6f7fa'],
+};
+
+const WIND_DIR = new THREE.Vector2(1, 0.45).normalize();
+const MAX = { full: { rain: 1400, snow: 700, leaves: 40, splash: 90 }, light: { rain: 500, snow: 260, leaves: 16, splash: 40 }, off: { rain: 0, snow: 0, leaves: 0, splash: 0 } };
+const TOP = 7.5;
+
+const reducedMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+export class WeatherView {
+  /** The blended weather this frame (also drives the ambience). */
+  fx: WeatherFx = blendFx({ clear: 1 });
+  ground: GroundState = { wet: 0, snow: 0 };
+  private state: WeatherState | null = null;
+  private outdoor = false;
+  private shape: RoomShape | null = null;
+  private covered = new Set<string>();
+  private group = new THREE.Group();
+  private fog = new THREE.Fog('#ffffff', 50, 1000);
+  private flashes: { t: number; peak: number }[] = [];
+  private flash = 0;
+  private lastSky = '';
+  private skyCheck = 0;
+  private rainbow = 0;
+  private detail: WeatherDetail = settings.detail;
+
+  // particles
+  private rain!: THREE.LineSegments;
+  private rainPos!: Float32Array;
+  private rainSpeed!: Float32Array;
+  private rainActive = 0;
+  private splash!: THREE.InstancedMesh;
+  private splashLife!: Float32Array;
+  private splashXZ!: Float32Array;
+  private splashNext = 0;
+  private snow!: THREE.Points;
+  private snowPos!: Float32Array;
+  private snowPhase!: Float32Array;
+  private snowActive = 0;
+  private leaves!: THREE.Points;
+  private leafPos!: Float32Array;
+  private leafActive = 0;
+  private puddles = new THREE.Group();
+  private puddleMat = new THREE.MeshStandardMaterial({ color: '#a7c1cf', roughness: 0.08, metalness: 0.1, transparent: true, depthWrite: false, opacity: 0 });
+  private shade: THREE.Mesh;
+  private shadeTex = cloudTexture();
+  private water: THREE.Texture | null = null;
+  private tmp = new THREE.Matrix4();
+
+  constructor(private scene: THREE.Scene, private hemi: THREE.HemisphereLight, private sun: THREE.DirectionalLight, private sky: HTMLElement) {
+    scene.add(this.group);
+    this.puddleMat.alphaMap = puddleTexture();
+    this.group.add(this.puddles);
+    const shadeMat = new THREE.MeshBasicMaterial({ color: '#3d3852', alphaMap: this.shadeTex, transparent: true, opacity: 0, depthWrite: false, fog: false });
+    this.shade = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), shadeMat);
+    this.shade.rotation.x = -Math.PI / 2;
+    this.shade.renderOrder = 3;
+    this.shade.userData.noPick = true;
+    this.group.add(this.shade);
+    this.buildParticles();
+    this.group.visible = false;
+  }
+
+  private buildParticles() {
+    for (const o of [this.rain, this.splash, this.snow, this.leaves]) if (o) { this.group.remove(o); o.geometry.dispose(); }
+    const max = MAX[this.detail === 'full' && reducedMotion() ? 'light' : this.detail];
+
+    this.rainPos = new Float32Array(max.rain * 6);
+    this.rainSpeed = new Float32Array(max.rain);
+    const rg = new THREE.BufferGeometry();
+    rg.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3).setUsage(THREE.DynamicDrawUsage));
+    this.rain = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: '#d4e4f0', transparent: true, opacity: 0.55, depthWrite: false }));
+    this.rain.frustumCulled = false;
+    this.rainActive = 0;
+
+    const ring = new THREE.RingGeometry(0.55, 1, 14);
+    ring.rotateX(-Math.PI / 2);
+    this.splash = new THREE.InstancedMesh(ring, new THREE.MeshBasicMaterial({ color: '#eef5fa', transparent: true, opacity: 0.5, depthWrite: false }), Math.max(1, max.splash));
+    this.splash.count = max.splash;
+    this.splashLife = new Float32Array(max.splash).fill(1);
+    this.splashXZ = new Float32Array(max.splash * 2);
+    this.tmp.makeScale(0, 0, 0);
+    for (let i = 0; i < max.splash; i++) this.splash.setMatrixAt(i, this.tmp);
+    this.splash.frustumCulled = false;
+
+    this.snowPos = new Float32Array(max.snow * 3);
+    this.snowPhase = new Float32Array(max.snow).map(() => Math.random() * Math.PI * 2);
+    const sg = new THREE.BufferGeometry();
+    sg.setAttribute('position', new THREE.BufferAttribute(this.snowPos, 3).setUsage(THREE.DynamicDrawUsage));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.snow = new THREE.Points(sg, new THREE.PointsMaterial({ size: 5 * dpr, sizeAttenuation: false, map: dotTexture(), transparent: true, depthWrite: false, color: '#ffffff' }));
+    this.snow.frustumCulled = false;
+    this.snowActive = 0;
+
+    this.leafPos = new Float32Array(max.leaves * 3);
+    const lg = new THREE.BufferGeometry();
+    lg.setAttribute('position', new THREE.BufferAttribute(this.leafPos, 3).setUsage(THREE.DynamicDrawUsage));
+    const palette = ['#e6a35c', '#9db67c', '#f2bcc4', '#d98b67', '#f4dc6b'].map((c) => new THREE.Color(c));
+    const cols = new Float32Array(max.leaves * 3);
+    for (let i = 0; i < max.leaves; i++) palette[i % palette.length].toArray(cols, i * 3);
+    lg.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+    this.leaves = new THREE.Points(lg, new THREE.PointsMaterial({ size: 6 * dpr, sizeAttenuation: false, vertexColors: true, map: dotTexture(), transparent: true, depthWrite: false }));
+    this.leaves.frustumCulled = false;
+    this.leafActive = 0;
+
+    this.group.add(this.rain, this.splash, this.snow, this.leaves);
+  }
+
+  // ------------------------------------------------------------ inputs
+  setWeather(w: WeatherState) {
+    this.state = w;
+    this.ground = { ...w.ground };
+    this.groundAt = w.at;
+  }
+  private groundAt = 0;
+
+  setRoom(shape: RoomShape, layout: RoomLayout, items: THREE.Object3D[], water: THREE.Texture | null) {
+    this.shape = shape;
+    this.outdoor = !!shape.outdoor;
+    this.water = water;
+    this.group.visible = this.outdoor;
+    this.scene.fog = this.outdoor ? this.fog : null;
+    this.shade.scale.set(shape.width + 6, shape.depth + 6, 1);
+    this.shade.position.set(shape.width / 2, 0.03, shape.depth / 2);
+    this.shadeTex.repeat.set((shape.width + 6) / 9, (shape.depth + 6) / 9);
+    this.lastSky = '';
+    if (!this.outdoor) { this.sky.style.background = ''; this.flashes = []; }
+    this.setLayout(layout, items);
+    // Fresh drops at random heights, so the room doesn't open on a sheet of rain.
+    this.rainActive = 0; this.snowActive = 0; this.leafActive = 0;
+  }
+
+  setLayout(layout: RoomLayout, items: THREE.Object3D[]) {
+    if (!this.shape || !this.outdoor) return;
+    this.covered = coveredTiles(this.shape, layout);
+    for (const g of items) weatherproof(g);
+    this.placePuddles();
+    this.updateCoverMap();
+  }
+
+  private updateCoverMap() {
+    const { width: w, depth: d } = this.shape!;
+    const data = new Uint8Array(w * d * 4);
+    for (const key of this.covered) {
+      const [x, z] = key.split(',').map(Number);
+      data[(z * w + x) * 4] = 255;
+    }
+    const tex = new THREE.DataTexture(data, w, d);
+    tex.magFilter = THREE.LinearFilter; // soft edges at the rim of a canopy
+    tex.needsUpdate = true;
+    U.uCover.value.dispose();
+    U.uCover.value = tex;
+    U.uCoverSize.value.set(w, d);
+  }
+
+  /** Is (x, z) sheltered from rain and snow? Indoors, everywhere is. */
+  isCovered(x: number, z: number) { return !this.outdoor || this.covered.has(`${x},${z}`); }
+  get isOutdoor() { return this.outdoor; }
+
+  /** A lightning strike happened at local time `at` (ms, performance clock). */
+  strike(at: number) {
+    if (!this.outdoor) return;
+    // Never more than two flashes in a second.
+    this.flashes.push({ t: at, peak: 1 });
+    if (Math.random() < 0.5) this.flashes.push({ t: at + 260 + Math.random() * 200, peak: 0.45 });
+  }
+
+  // ------------------------------------------------------------ per frame
+  update(dt: number, serverNow: number, perfNow: number, t: number) {
+    if (settings.detail !== this.detail) { this.detail = settings.detail; this.buildParticles(); }
+    const w = this.state;
+    const mix = w ? weatherMix(w, serverNow) : { clear: 1 };
+    const fx = this.fx = blendFx(mix);
+
+    // The ground keeps its own memory of the weather, indoors or out.
+    if (w) {
+      let gap = (serverNow - this.groundAt) / 1000;
+      this.groundAt = serverNow;
+      while (gap > 0) { const s = Math.min(gap, 5); this.ground = stepGround(this.ground, fx, s); gap -= s; }
+    }
+    U.uTime.value = t;
+    U.uWind.value = THREE.MathUtils.lerp(U.uWind.value, this.outdoor ? fx.wind : 0, Math.min(1, dt * 2));
+    U.uWet.value = this.outdoor ? this.ground.wet : 0;
+    U.uSnow.value = this.outdoor ? this.ground.snow : 0;
+
+    // Lightning: a soft lift of the light, capped well below full white.
+    this.flash = 0;
+    this.flashes = this.flashes.filter((f) => perfNow - f.t < 600);
+    for (const f of this.flashes) {
+      const age = perfNow - f.t;
+      if (age >= 0) this.flash += f.peak * Math.exp(-age / 70);
+    }
+    this.flash = Math.min(1, this.flash) * (reducedMotion() ? -0.5 : 1);
+
+    this.light(fx, dt);
+    if (!this.outdoor) return;
+    this.updateSky(mix, serverNow, perfNow);
+    this.fog.near = 48;
+    this.fog.far = 60 + 220 * (1 - Math.min(1, fx.fog)) ** 2 + 16;
+
+    // Drifting cloud shade: patchy when partly cloudy, gone under full overcast.
+    const patchy = Math.max(0, 4 * fx.cloud * (1 - fx.cloud)) * (1 - fx.fog);
+    const shadeMat = this.shade.material as THREE.MeshBasicMaterial;
+    shadeMat.opacity = this.detail === 'off' ? 0 : 0.2 * patchy;
+    const drift = dt * 0.012 * (0.3 + fx.wind) * (reducedMotion() ? 0.3 : 1);
+    this.shadeTex.offset.x -= WIND_DIR.x * drift;
+    this.shadeTex.offset.y += WIND_DIR.y * drift;
+    if (this.water) { this.water.offset.x += dt * 0.01; this.water.offset.y += dt * 0.004; }
+
+    this.puddleMat.opacity = 0.75 * THREE.MathUtils.smoothstep(this.ground.wet, 0.35, 1) * (1 - this.ground.snow);
+    this.puddles.visible = this.puddleMat.opacity > 0.01 && this.detail !== 'off';
+
+    this.updateRain(fx, dt);
+    this.updateSplashes(dt);
+    this.updateSnow(fx, dt, t);
+    this.updateLeaves(fx, dt, t);
+  }
+
+  private light(fx: WeatherFx, dt: number) {
+    const k = Math.min(1, dt * 3);
+    let hemi = 1.9, sun = 2.1, shadow = 1;
+    const hemiCol = new THREE.Color('#fff6e8');
+    const groundCol = new THREE.Color('#d9bfa3');
+    if (this.outdoor) {
+      hemi = 1.9 * (1 - 0.12 * fx.cloud) + this.flash * 0.38;
+      sun = 2.1 * (1 - 0.8 * fx.cloud) * (1 - 0.5 * fx.fog);
+      shadow = 1 - 0.8 * Math.max(fx.cloud, fx.fog);
+      hemiCol.lerp(new THREE.Color('#dfe6f0'), fx.cloud * 0.8);
+      groundCol.lerp(new THREE.Color('#eef2f6'), this.ground.snow * 0.7);
+    } else {
+      // Indoors the weather only shows as a dimmer sun through the windows.
+      sun = 2.1 * (1 - 0.25 * fx.cloud);
+    }
+    this.hemi.intensity += (hemi - this.hemi.intensity) * (Math.abs(this.flash) > 0.01 ? 1 : k);
+    this.sun.intensity += (sun - this.sun.intensity) * k;
+    this.sun.shadow.intensity += (shadow - this.sun.shadow.intensity) * k;
+    this.hemi.color.lerp(hemiCol, k);
+    this.hemi.groundColor.lerp(groundCol, k);
+  }
+
+  private updateSky(mix: Partial<Record<WeatherKind, number>>, serverNow: number, perfNow: number) {
+    if (perfNow < this.skyCheck && Math.abs(this.flash) < 0.01) return;
+    this.skyCheck = perfNow + 120;
+    const top = new THREE.Color(0, 0, 0), bottom = new THREE.Color(0, 0, 0);
+    for (const [k, wgt] of Object.entries(mix) as [WeatherKind, number][]) {
+      top.add(new THREE.Color(SKY[k][0]).multiplyScalar(wgt));
+      bottom.add(new THREE.Color(SKY[k][1]).multiplyScalar(wgt));
+    }
+    const white = new THREE.Color('#ffffff');
+    if (this.flash > 0) { top.lerp(white, this.flash * 0.18); bottom.lerp(white, this.flash * 0.18); }
+    if (this.flash < 0) { top.multiplyScalar(1 + this.flash * 0.15); bottom.multiplyScalar(1 + this.flash * 0.15); }
+    this.fog.color.copy(bottom);
+    // Rainbow: fades in over a minute after rain, out over the last minute.
+    const w = this.state;
+    let rb = 0;
+    if (w?.rainbowUntil && serverNow < w.rainbowUntil) rb = Math.min(1, (serverNow - w.since) / 60000, (w.rainbowUntil - serverNow) / 60000);
+    this.rainbow = Math.max(0, rb);
+    const a = (n: number) => (0.22 * this.rainbow * n).toFixed(3);
+    const bands = this.rainbow > 0.01
+      // A wide arc whose ends cross the open sky above the two facades.
+      ? `radial-gradient(circle at 50% 90%, transparent 79%, rgba(235,120,120,${a(1)}) 80%, rgba(245,190,110,${a(1)}) 81.5%, rgba(240,230,130,${a(1)}) 83%, rgba(140,210,140,${a(1)}) 84.5%, rgba(120,170,230,${a(1)}) 86%, rgba(170,140,220,${a(0.8)}) 87.5%, transparent 89%), `
+      : '';
+    const css = `${bands}linear-gradient(180deg, #${top.getHexString()} 0%, #${bottom.getHexString()} 85%)`;
+    if (css !== this.lastSky) { this.sky.style.background = css; this.lastSky = css; }
+  }
+
+  // ------------------------------------------------------------ particles
+  private slant(fx: WeatherFx) { return 0.15 + fx.wind * 0.55; }
+
+  /** A random landing spot in the open (not under a canopy), or null after a few tries. */
+  private openSpot(): [number, number] | null {
+    const s = this.shape!;
+    for (let i = 0; i < 6; i++) {
+      const x = Math.random() * s.width, z = Math.random() * s.depth;
+      if (!this.covered.has(`${Math.floor(x)},${Math.floor(z)}`)) return [x, z];
+    }
+    return null;
+  }
+
+  private spawnDrop(i: number, fx: WeatherFx, fresh: boolean) {
+    const p = this.rainPos, o = i * 6;
+    const speed = this.rainSpeed[i] = (fx.rain < 0.5 ? 6 : 9) + Math.random() * 3;
+    const spot = this.openSpot();
+    if (!spot) { p[o + 1] = p[o + 4] = -50; return; }
+    const y = fresh ? Math.random() * TOP : TOP + Math.random() * 1.5;
+    const fall = y / speed, sl = this.slant(fx) * speed;
+    p[o] = spot[0] - WIND_DIR.x * sl * fall; p[o + 1] = y; p[o + 2] = spot[1] - WIND_DIR.y * sl * fall;
+  }
+
+  private updateRain(fx: WeatherFx, dt: number) {
+    const max = this.rainSpeed.length;
+    const want = Math.round(max * Math.min(1, fx.rain));
+    for (let i = this.rainActive; i < want; i++) this.spawnDrop(i, fx, true);
+    this.rainActive = want;
+    this.rain.geometry.setDrawRange(0, want * 2);
+    if (!want) return;
+    const p = this.rainPos, sl = this.slant(fx);
+    const len = 0.22 + 0.28 * Math.min(1, fx.rain);
+    for (let i = 0; i < want; i++) {
+      const o = i * 6, v = this.rainSpeed[i];
+      if (p[o + 1] < -10) { if (Math.random() < 0.05) this.spawnDrop(i, fx, false); continue; }
+      p[o] += WIND_DIR.x * sl * v * dt;
+      p[o + 1] -= v * dt;
+      p[o + 2] += WIND_DIR.y * sl * v * dt;
+      if (p[o + 1] <= 0) {
+        if (Math.random() < 0.35) this.addSplash(p[o], p[o + 2]);
+        this.spawnDrop(i, fx, false);
+      }
+      // The streak's tail trails back up along its direction of travel.
+      p[o + 3] = p[o] - WIND_DIR.x * sl * len; p[o + 4] = p[o + 1] + len; p[o + 5] = p[o + 2] - WIND_DIR.y * sl * len;
+    }
+    (this.rain.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  private addSplash(x: number, z: number) {
+    const n = this.splashLife.length;
+    if (!n || !this.shape || x < 0 || z < 0 || x >= this.shape.width || z >= this.shape.depth) return;
+    const i = this.splashNext = (this.splashNext + 1) % n;
+    this.splashLife[i] = 0;
+    this.splashXZ[i * 2] = x; this.splashXZ[i * 2 + 1] = z;
+  }
+
+  private updateSplashes(dt: number) {
+    let dirty = false;
+    for (let i = 0; i < this.splashLife.length; i++) {
+      if (this.splashLife[i] >= 1) continue;
+      this.splashLife[i] = Math.min(1, this.splashLife[i] + dt / 0.35);
+      const life = this.splashLife[i];
+      const s = life >= 1 ? 0 : 0.04 + life * 0.14;
+      this.tmp.makeScale(s, 1, s).setPosition(this.splashXZ[i * 2], 0.025, this.splashXZ[i * 2 + 1]);
+      this.splash.setMatrixAt(i, this.tmp);
+      dirty = true;
+    }
+    if (dirty) this.splash.instanceMatrix.needsUpdate = true;
+  }
+
+  private updateSnow(fx: WeatherFx, dt: number, t: number) {
+    const max = this.snowPhase.length, s = this.shape!;
+    const want = Math.round(max * Math.min(1, fx.snow));
+    const p = this.snowPos;
+    for (let i = this.snowActive; i < want; i++) {
+      p[i * 3] = Math.random() * s.width; p[i * 3 + 1] = Math.random() * TOP; p[i * 3 + 2] = Math.random() * s.depth;
+    }
+    this.snowActive = want;
+    this.snow.geometry.setDrawRange(0, want);
+    if (!want) return;
+    const drift = 0.2 + fx.wind * 0.8;
+    for (let i = 0; i < want; i++) {
+      const o = i * 3, ph = this.snowPhase[i];
+      p[o + 1] -= (0.55 + (ph % 1) * 0.35) * dt;
+      p[o] += (WIND_DIR.x * drift + Math.sin(t * 1.3 + ph) * 0.25) * dt;
+      p[o + 2] += (WIND_DIR.y * drift + Math.cos(t * 1.1 + ph) * 0.2) * dt;
+      if (p[o + 1] <= 0 || p[o] > s.width + 1 || p[o + 2] > s.depth + 1) {
+        p[o] = Math.random() * s.width - 1; p[o + 1] = TOP + Math.random(); p[o + 2] = Math.random() * s.depth - 1;
+      }
+    }
+    (this.snow.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  private updateLeaves(fx: WeatherFx, dt: number, t: number) {
+    const max = this.leafPos.length / 3, s = this.shape!;
+    const want = Math.round(max * Math.min(1, fx.leaves));
+    const p = this.leafPos;
+    for (let i = this.leafActive; i < want; i++) {
+      p[i * 3] = Math.random() * s.width; p[i * 3 + 1] = 0.3 + Math.random() * 2; p[i * 3 + 2] = Math.random() * s.depth;
+    }
+    this.leafActive = want;
+    this.leaves.geometry.setDrawRange(0, want);
+    if (!want) return;
+    for (let i = 0; i < want; i++) {
+      const o = i * 3, v = 1.2 + (i % 5) * 0.35;
+      p[o] += WIND_DIR.x * v * dt;
+      p[o + 2] += WIND_DIR.y * v * dt + Math.sin(t * 2 + i) * 0.4 * dt;
+      p[o + 1] = Math.max(0.1, p[o + 1] + Math.sin(t * 3 + i * 1.7) * 0.6 * dt);
+      if (p[o] > s.width + 1 || p[o + 2] > s.depth + 1) { p[o] = -1; p[o + 1] = 0.3 + Math.random() * 2; p[o + 2] = Math.random() * s.depth; }
+    }
+    (this.leaves.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  /** Puddles on about a fifth of the open cobbles and gravel, the same spots every time. */
+  private placePuddles() {
+    this.puddles.clear();
+    const s = this.shape!;
+    if (!s.ground) return;
+    const geo = new THREE.PlaneGeometry(0.95, 0.75);
+    geo.rotateX(-Math.PI / 2);
+    for (let z = 0; z < s.depth; z++) for (let x = 0; x < s.width; x++) {
+      const g = s.ground[z]?.[x];
+      if ((g !== 'c' && g !== 's') || !isFloorTile(s, x, z) || this.covered.has(`${x},${z}`)) continue;
+      const h = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
+      if (h > 0.2) continue;
+      const m = new THREE.Mesh(geo, this.puddleMat);
+      m.position.set(x + 0.5 + (h - 0.1) * 2, 0.014, z + 0.5);
+      m.rotation.y = h * 31;
+      m.renderOrder = 1;
+      m.receiveShadow = true;
+      m.userData.noPick = true;
+      this.puddles.add(m);
+    }
+  }
+}

@@ -2,6 +2,7 @@
 // both subscribe, and neither owns the state.
 
 import { SHAPES } from '../../shared/rooms';
+import type { WeatherState } from '../../shared/weather';
 import type { ChatMessage, GuestbookPost, Occupant, Reward, RoomLayout, RoomRecord, RoomShape, UserProfile, AvatarLook } from '../../shared/types';
 
 type Events = {
@@ -21,6 +22,7 @@ type Events = {
   guestbook: { kind: 'new'; post: GuestbookPost } | { kind: 'deleted'; postId: number };
   friends: null;
   reward: Reward;
+  weather: WeatherState;
 };
 
 class Emitter<E extends Record<string, any>> {
@@ -49,6 +51,10 @@ export class GameState extends Emitter<Events> {
   mode: 'walk' | 'edit' = 'walk';
   blocked = new Set<string>();
   muted = loadSet('pc.muted');
+  /** The block's weather, from the last snapshot or weather event. */
+  weather: WeatherState | null = null;
+
+  setWeather(w: WeatherState) { this.weather = w; this.emit('weather', w); }
 
   get isOwner() { return !!this.room && this.room.ownerId === this.you; }
 

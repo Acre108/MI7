@@ -2,6 +2,7 @@
 // answers and the card layout, so the client can only report choices, never scores.
 
 import { randomUUID } from 'node:crypto';
+import { FINISH_LIST } from '../shared/finishes';
 import { GARMENTS } from '../shared/clothing';
 import { PERSONA_BY_ID, PERSONA_FIRST_REWARD, PERSONA_REPEAT_REWARD, scorePersona, starSign } from '../shared/personality';
 import type { QuizMeta, QuizQuestionPublic, Reward } from '../shared/types';
@@ -85,6 +86,7 @@ export function submitPersona(user: UserData, quizId: string, answers?: number[]
   const mult = first ? 1 : diminishing(user, `persona:${quizId}`);
   const reward = grant(user, {
     tokens: first ? PERSONA_FIRST_REWARD : PERSONA_REPEAT_REWARD * mult,
+    finishes: FINISH_LIST.filter(f => f.source.quizId === quizId && f.source.outcome === result.outcome).map(f => f.id),
     garments: GARMENTS.filter(({ availability }) => availability !== 'free' &&
       availability.quizId === quizId && availability.outcome === result.outcome).map(g => g.id),
     label: first ? 'Result added to your player card' : 'Result updated',

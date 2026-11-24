@@ -33,7 +33,8 @@ test('catalogue is complete and consistent', () => {
   for (const id of Object.keys(STARTER_INVENTORY)) assert.ok(Object.hasOwn(FURNITURE, id), `Unknown starter item: ${id}`);
   for (const id of STARTER_MATERIALS) assert.ok(Object.hasOwn(MATERIALS, id), `Unknown starter material: ${id}`);
   for (const d of [...FURNITURE_LIST, ...MATERIALS_LIST]) {
-    const known = 'parts' in d ? FURNITURE_SECTIONS.some((section) => section.id === d.theme) : Object.hasOwn(THEME_BY_ID, d.theme);
+    // Fixtures (the Court's benches and lamps) belong to no shop section on purpose.
+    const known = 'parts' in d ? d.theme === 'fixtures' || FURNITURE_SECTIONS.some((section) => section.id === d.theme) : Object.hasOwn(THEME_BY_ID, d.theme);
     assert.ok(known, `${d.id}: unknown theme ${d.theme}`);
     if (d.source?.type === 'quiz') {
       const quiz = QUIZ_BY_ID[d.source.id];
@@ -48,7 +49,7 @@ test('catalogue is complete and consistent', () => {
   for (const d of FURNITURE_LIST) {
     assert.ok(d.parts.length > 0, `${d.id} has parts`);
     if (d.small) assert.deepEqual(d.size, [1, 1], `${d.id} small items are 1x1`);
-    if (d.price === null) assert.ok(d.source, `${d.id} unpurchasable items say where they come from`);
+    if (d.price === null && d.theme !== 'fixtures') assert.ok(d.source, `${d.id} unpurchasable items say where they come from`);
   }
 });
 
@@ -313,4 +314,140 @@ test('personality rewards: generous first time, small after, and only the outcom
   assert.equal(again.reward.tokens, 5);
   assert.deepEqual(u.traits, { 'star-sign': 'leo' }, 'no birthday kept');
   assert.throws(() => submitPersona(u, 'nope', []));
+});
+
+// ---------------------------------------------------------------- weather and the Court
+import { coveredTiles } from '../shared/placement';
+import { COURT_ID, courtLayout } from '../shared/rooms';
+import {
+  blendFx, groundAt, kindForSlot, RAMP_MS, seasonAt, SEASON_ODDS, SLOT_MS, WEATHER_EDGES, WEATHER_KINDS,
+  weatherAt, weatherIntensity, weatherMix, weatherSlotAt, type WeatherKind,
+} from '../shared/weather';
+
+const WX = { seed: 'test-sky' };
+const JAN_1 = Date.UTC(2026, 0, 1);
+
+test('weather is a pure function of the clock and the seed', () => {
+  const t = JAN_1 + 123_456_789;
+  assert.deepEqual(weatherAt(t, WX), weatherAt(t, WX));
+  assert.deepEqual(weatherAt(t, WX), weatherAt(t, { seed: 'test-sky' }), 'a fresh options object gives the same sky');
+  const a = weatherSlotAt(t, WX), b = weatherSlotAt(t, { seed: 'another-sky' });
+  assert.equal(a.since, b.since);
+  assert.ok(a.since <= t && t < a.until && a.until - a.since === SLOT_MS);
+  // A different seed gives a different year.
+  let same = 0;
+  for (let s = 0; s < 500; s++) if (kindForSlot(JAN_1 / SLOT_MS + s, WX) === kindForSlot(JAN_1 / SLOT_MS + s, { seed: 'another-sky' })) same++;
+  assert.ok(same < 450, `seeds should differ (${same}/500 slots matched)`);
+});
+
+test('weather only changes along the transition graph, and never snows outside winter', () => {
+  const edges = new Set(WEATHER_EDGES.flatMap(([a, b]) => [`${a}>${b}`, `${b}>${a}`]));
+  const start = JAN_1 / SLOT_MS;
+  const epoch = 4 * 72;
+  for (let s = start + 1; s < start + 365 * 72; s++) {
+    const prev = kindForSlot(s - 1, WX), k = kindForSlot(s, WX);
+    if (k === 'snow') assert.equal(seasonAt(s * SLOT_MS), 'winter', `snow at slot ${s}`);
+    // The chain restarts every 4 days, and a season change can end snow abruptly.
+    if (prev === k || s % epoch === 0 || SEASON_ODDS[seasonAt(s * SLOT_MS)][prev] === 0) continue;
+    assert.ok(edges.has(`${prev}>${k}`), `${prev} jumped straight to ${k} at slot ${s}`);
+  }
+  assert.equal(seasonAt(Date.UTC(2026, 0, 10), 'south'), 'summer', 'the southern hemisphere flips the seasons');
+});
+
+test('a year of weather matches each season\'s odds', () => {
+  // Weather is streaky, so one sky's year wanders a few points either way. Pool four
+  // skies to check the chain itself has no bias.
+  const counts: Record<string, Record<WeatherKind, number>> = {};
+  const start = JAN_1 / SLOT_MS;
+  for (const seed of ['sky-a', 'sky-b', 'sky-c', 'sky-d']) for (let s = start; s < start + 365 * 72; s++) {
+    const season = seasonAt(s * SLOT_MS);
+    counts[season] ??= Object.fromEntries(WEATHER_KINDS.map((k) => [k, 0])) as Record<WeatherKind, number>;
+    counts[season][kindForSlot(s, { seed })]++;
+  }
+  for (const [season, c] of Object.entries(counts)) {
+    const total = WEATHER_KINDS.reduce((n, k) => n + c[k], 0);
+    for (const k of WEATHER_KINDS) {
+      const got = (100 * c[k]) / total, want = SEASON_ODDS[season as keyof typeof SEASON_ODDS][k];
+      assert.ok(Math.abs(got - want) <= 3, `${season} ${k}: ${got.toFixed(1)}% vs ${want}%`);
+    }
+  }
+});
+
+test('weather blends smoothly across slot boundaries', () => {
+  const start = JAN_1 / SLOT_MS;
+  // Find a slot where the weather changes.
+  let s = start + 1;
+  while (kindForSlot(s, WX) === kindForSlot(s - 1, WX)) s++;
+  const edge = s * SLOT_MS;
+  const before = weatherMix(weatherSlotAt(edge - 1, WX), edge - 1);
+  const at = weatherMix(weatherSlotAt(edge, WX), edge);
+  assert.deepEqual(blendFx(before), blendFx(at), 'no jump at the boundary');
+  const w = weatherSlotAt(edge, WX);
+  assert.equal(weatherIntensity(w, edge), 0);
+  assert.equal(weatherIntensity(w, edge + RAMP_MS), 1);
+  for (let t = edge; t <= edge + RAMP_MS; t += RAMP_MS / 10) {
+    const mix = weatherMix(w, t);
+    const sum = Object.values(mix).reduce((a, b) => a + b, 0);
+    assert.ok(Math.abs(sum - 1) < 1e-9, 'weights sum to 1');
+    const i = weatherIntensity(w, t);
+    assert.ok(i >= 0 && i <= 1);
+  }
+});
+
+test('the ground soaks in the rain and dries out afterwards', () => {
+  const start = JAN_1 / SLOT_MS;
+  let s = start;
+  while (!(kindForSlot(s, WX) === 'rain' && kindForSlot(s + 1, WX) === 'rain')) s++;
+  const wet = groundAt((s + 1) * SLOT_MS + 5 * 60_000, WX);
+  assert.ok(wet.wet > 0.9, `soaked after a long rain (${wet.wet})`);
+  let d = start;
+  while (![0, 1, 2].every((i) => kindForSlot(d + i, WX) === 'clear')) d++;
+  assert.equal(groundAt((d + 2) * SLOT_MS + 60_000, WX).wet, 0, 'dry after 40 minutes of sun');
+});
+
+test('canopies and eaves keep the rain off', () => {
+  const court = SHAPES.court;
+  const layout = courtLayout();
+  const covered = coveredTiles(court, layout);
+  assert.ok(covered.has('5,0') && covered.has('0,9'), 'the first row along each facade is under the eaves');
+  // The parasol at (8, 8) covers 3×3 around it; the bandstand covers its own 3×3.
+  for (const t of ['7,7', '8,8', '9,9', '3,7', '5,9']) assert.ok(covered.has(t), `${t} is sheltered`);
+  assert.ok(!covered.has('10,5') && !covered.has('6,12'), 'open lawn gets rained on');
+  assert.equal(coveredTiles(court, { ...layout, items: [] }).has('8,8'), false, 'no parasol, no shelter');
+});
+
+test('the Court is a valid outdoor room: fixed pieces fit and every tile is reachable', () => {
+  const court = SHAPES.court;
+  assert.ok(court.outdoor && court.ground?.length === court.depth);
+  for (const row of court.ground!) assert.equal(row.length, court.width);
+  assert.equal(COURT_ID, 'court');
+  const layout = courtLayout();
+  const placed = { ...layout, items: [] as typeof layout.items };
+  for (const it of layout.items) {
+    const check = checkFloor(court, placed, it);
+    assert.ok(check.ok, `${it.uid}: ${!check.ok && check.reason}`);
+    placed.items.push(it);
+  }
+  for (const it of layout.wallItems) {
+    const check = checkWall(court, layout, it, it.uid);
+    assert.ok(check.ok, `${it.uid}: ${!check.ok && check.reason}`);
+  }
+  // Fixtures are never for sale or listed in the shop.
+  for (const it of layout.items) {
+    const def = FURNITURE[it.def];
+    if (def.theme !== 'fixtures') continue;
+    assert.equal(def.price, null);
+    assert.ok(!FURNITURE_SECTIONS.some((s) => furnitureInSection(s.id).includes(def)), `${def.id} is not in the shop`);
+  }
+  const blocked = blockedTiles(court, layout);
+  const door: [number, number] = [court.door.x, court.door.z];
+  let reachable = 0;
+  for (let z = 0; z < court.depth; z++) for (let x = 0; x < court.width; x++) {
+    if (court.mask![z][x] !== '#' || blocked.has(`${x},${z}`) || (x === door[0] && z === door[1])) continue;
+    assert.ok(findPath(court, blocked, door, [x, z]), `tile ${x},${z} is reachable from the door`);
+    reachable++;
+  }
+  assert.ok(reachable > 150, `plenty of room to wander (${reachable} tiles)`);
+  // The pond and the beds are not walkable.
+  assert.equal(findPath(court, blocked, door, [13, 9]), null, 'nobody walks on the pond');
 });

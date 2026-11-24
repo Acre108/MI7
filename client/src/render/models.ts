@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { FINISHES } from '../../../shared/finishes';
 import { FURNITURE } from '../../../shared/catalogue';
 import type { FurnitureDef, Part } from '../../../shared/types';
 import { blobTexture, glowTexture, partTexture } from './textures';
@@ -101,6 +102,24 @@ export function materialFor(p: Pick<Part, 'c' | 'c2' | 't'>): THREE.Material {
   return m;
 }
 
+const finishCache = new Map<string, THREE.MeshStandardMaterial>();
+export function finishMaterial(id: string | undefined, role: Part['role']) {
+  if (!id || !role) return undefined;
+  const finish = FINISHES.get(id);
+  if (!finish?.roles.includes(role)) return undefined;
+  let material = finishCache.get(id);
+  if (!material) {
+    const [c, c2] = finish.colors;
+    const texture = partTexture(finish.pattern, c, c2);
+    material = new THREE.MeshStandardMaterial({
+      color: texture && !texture.tinted ? '#ffffff' : c, map: texture?.map ?? null,
+      roughness: { matte: 0.94, soft: 0.7, gloss: 0.23 }[finish.sheen],
+    });
+    finishCache.set(id, material);
+  }
+  return material;
+}
+
 export function buildPart(p: Part, override?: THREE.Material): THREE.Mesh {
   const { geo, scale } = geometryFor(p);
   const mesh = new THREE.Mesh(geo, override ?? materialFor(p));
@@ -114,6 +133,7 @@ export function buildPart(p: Part, override?: THREE.Material): THREE.Mesh {
 }
 
 export interface BuildOptions {
+  finish?: string;
   ghost?: THREE.Material;
   shadows?: boolean;
   /** Add a soft contact shadow under floor items. */
@@ -133,7 +153,7 @@ export function buildFurniture(def: FurnitureDef, opts: BuildOptions = {}): THRE
   if (def.small) body.scale.setScalar(SMALL_SCALE);
   g.add(body);
   for (const p of def.parts) {
-    const mesh = buildPart(p, opts.ghost);
+    const mesh = buildPart(p, opts.ghost ?? finishMaterial(opts.finish, p.role));
     if (opts.shadows && !opts.ghost) {
       mesh.castShadow = !def.rug && p.t !== 'glow';
       mesh.receiveShadow = true;

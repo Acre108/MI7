@@ -5,12 +5,15 @@ import type {
   Access, AvatarLook, ChatMessage, DirectoryEntry, FriendEntry, GuestbookPost, Occupant,
   PlacedItem, PlacedWallItem, QuizMeta, QuizQuestionPublic, Reward, RoomRecord, Rot, UserProfile,
 } from './types';
+import type { WeatherState } from './weather';
 
 export interface RoomSnapshot {
   room: RoomRecord;
   occupants: Occupant[];
   you: string;
   serverTime: number;
+  /** The block's weather; flats hear it muffled, outdoor rooms see it. */
+  weather: WeatherState;
 }
 
 /** op name → [params, result] */
@@ -23,12 +26,13 @@ export interface Requests {
   'emote': [{ kind: 'wave' | 'dance' | 'stand' }, { ok: true }];
   'avatar.update': [{ avatar: AvatarLook }, UserProfile];
 
-  'edit.place': [{ def: string; x: number; z: number; rot: Rot; parent?: string }, PlacedItem];
+  'edit.place': [{ finish?: string; def: string; x: number; z: number; rot: Rot; parent?: string }, PlacedItem];
   'edit.move': [{ uid: string; x: number; z: number; rot: Rot; parent?: string }, PlacedItem];
   'edit.pickup': [{ uid: string }, { ok: true }];
-  'edit.wallPlace': [{ def: string; wall: string; u: number; v: number }, PlacedWallItem];
+  'edit.wallPlace': [{ finish?: string; def: string; wall: string; u: number; v: number }, PlacedWallItem];
   'edit.wallMove': [{ uid: string; wall: string; u: number; v: number }, PlacedWallItem];
   'edit.wallPickup': [{ uid: string }, { ok: true }];
+  'edit.finish': [{ uid: string; finish: string | null }, { ok: true }];
   'edit.material': [{ surface: 'floor' | 'wall'; material: string }, { ok: true }];
 
   'shop.buy': [{ id: string; kind: 'item' | 'material' }, UserProfile];
@@ -91,7 +95,11 @@ export type ServerEvent =
   | { t: 'friends.changed' }
   | { t: 'kicked'; by: string; roomName: string }
   | { t: 'notice'; text: string; tone?: 'info' | 'good' | 'warn' }
-  | { t: 'reward'; reward: Reward };
+  | { t: 'reward'; reward: Reward }
+  | { t: 'weather'; weather: WeatherState }
+  /** A lightning strike: everyone outdoors sees the flash at `at` (server time);
+   *  `distance` (0.2–1) sets how loud the thunder is and how far it lags. */
+  | { t: 'weather.strike'; at: number; distance: number };
 
 export const WALK_SPEED = 3.2; // tiles per second
 export const CHAT_MAX = 120;

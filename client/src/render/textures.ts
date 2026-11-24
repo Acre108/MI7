@@ -47,7 +47,7 @@ const partCache = new Map<string, THREE.Texture>();
 /** Greyscale textures get multiplied by the part colour; two-tone ones carry their own colour. */
 export function partTexture(kind: PartTexture, c: string, c2?: string): { map: THREE.Texture; tinted: boolean } | null {
   if (kind === 'plain' || kind === 'glow') return null;
-  const twoTone = ['stripe', 'band', 'plaid', 'terrazzo', 'paper', 'squiggle'].includes(kind);
+  const twoTone = ['stripe', 'band', 'plaid', 'terrazzo', 'paper', 'squiggle', 'dip-dye'].includes(kind);
   const key = twoTone ? `${kind}|${c}|${c2}` : kind;
   let tex = partCache.get(key);
   if (!tex) {
@@ -62,6 +62,12 @@ function drawPart(kind: PartTexture, c: string, c2: string): HTMLCanvasElement {
   const [cv, x] = canvas(S);
   const r = rng(kind.length * 977 + c.charCodeAt(2));
   switch (kind) {
+    case 'dip-dye': {
+      const dye = x.createLinearGradient(0, 0, 0, S);
+      dye.addColorStop(0.38, c); dye.addColorStop(0.62, c2);
+      x.fillStyle = dye; x.fillRect(0, 0, S, S);
+      break;
+    }
     case 'wood': {
       x.fillStyle = '#f2f2f2'; x.fillRect(0, 0, S, S);
       for (let i = 0; i < 14; i++) {
@@ -324,6 +330,10 @@ export function materialCanvas(id: string): HTMLCanvasElement {
       noise(x, S, S, 600, r, 0.02);
       break;
     }
+    default: {
+      const unknownPattern: never = m.pattern;
+      throw new Error(`Unknown material pattern: ${unknownPattern}`);
+    }
   }
   matCache.set(id, c);
   return c;
@@ -382,4 +392,148 @@ export function glowTexture(): THREE.Texture {
   glow = new THREE.CanvasTexture(c);
   glow.colorSpace = THREE.SRGBColorSpace;
   return glow;
+}
+
+// ---------------------------------------------------------------- outdoors
+
+const groundCache = new Map<string, THREE.Texture>();
+
+/** Outdoor surfaces (see RoomShape.ground). Each canvas covers 2×2 tiles, like floors. */
+export function groundTexture(kind: string): THREE.Texture {
+  let t = groundCache.get(kind);
+  if (t) return t;
+  const S = 256;
+  const [c, x] = canvas(S);
+  const r = rng(kind.charCodeAt(0) * 977);
+  switch (kind) {
+    case 'g': { // grass
+      x.fillStyle = '#a3c785'; x.fillRect(0, 0, S, S);
+      for (let i = 0; i < 40; i++) {
+        const g = x.createRadialGradient(r() * S, r() * S, 0, r() * S, r() * S, 20 + r() * 40);
+        g.addColorStop(0, r() < 0.5 ? '#b2d394aa' : '#93bb76aa'); g.addColorStop(1, '#a3c78500');
+        x.fillStyle = g; x.fillRect(0, 0, S, S);
+      }
+      for (let i = 0; i < 900; i++) {
+        const px = r() * S, py = r() * S, len = 3 + r() * 5;
+        x.strokeStyle = r() < 0.5 ? 'rgba(70,120,50,0.28)' : 'rgba(220,240,190,0.3)';
+        x.lineWidth = 1.2;
+        x.beginPath(); x.moveTo(px, py); x.lineTo(px + (r() - 0.5) * 3, py - len); x.stroke();
+      }
+      for (let i = 0; i < 14; i++) { // daisies
+        const px = r() * S, py = r() * S;
+        x.fillStyle = '#fbf7f1';
+        for (let k = 0; k < 5; k++) { x.beginPath(); x.arc(px + Math.cos(k * 1.26) * 2.4, py + Math.sin(k * 1.26) * 2.4, 1.8, 0, 7); x.fill(); }
+        x.fillStyle = '#f4dc6b'; x.beginPath(); x.arc(px, py, 1.4, 0, 7); x.fill();
+      }
+      break;
+    }
+    case 'c': { // cobbles
+      x.fillStyle = '#b9ad9d'; x.fillRect(0, 0, S, S);
+      const n = 8, s = S / n;
+      for (let j = 0; j < n; j++) for (let i = -1; i < n; i++) {
+        const ox = (j % 2) * s / 2;
+        x.fillStyle = ['#ddd3c4', '#d2c6b4', '#e5ddcf', '#cbbfae'][Math.floor(r() * 4)];
+        roundRect(x, i * s + ox + 2 + r() * 2, j * s + 2 + r() * 2, s - 5, s - 5, 9); x.fill();
+        x.fillStyle = 'rgba(255,255,255,0.18)';
+        roundRect(x, i * s + ox + 5, j * s + 4, s - 14, 5, 3); x.fill();
+      }
+      noise(x, S, S, 900, r, 0.05);
+      break;
+    }
+    case 's': { // gravel
+      x.fillStyle = '#e4d7bf'; x.fillRect(0, 0, S, S);
+      chips(x, S, r, ['#d3c4a8', '#efe5d2', '#c9b99d', '#ddd0b8'], 700, 2, 5);
+      noise(x, S, S, 1200, r, 0.05);
+      break;
+    }
+    case 'b': { // planting bed: dark soil with low leaves and flowers
+      x.fillStyle = '#8f6a4e'; x.fillRect(0, 0, S, S);
+      noise(x, S, S, 1600, r, 0.08);
+      for (let i = 0; i < 70; i++) {
+        x.fillStyle = r() < 0.5 ? '#86b56f' : '#6e9f5f';
+        x.beginPath(); x.ellipse(r() * S, r() * S, 7 + r() * 8, 4 + r() * 4, r() * 3, 0, 7); x.fill();
+      }
+      for (let i = 0; i < 40; i++) {
+        x.fillStyle = ['#ec9a86', '#f6d88a', '#c8b5e6', '#f2bcc4', '#fbf7f1'][Math.floor(r() * 5)];
+        x.beginPath(); x.arc(r() * S, r() * S, 3 + r() * 2.5, 0, 7); x.fill();
+      }
+      break;
+    }
+    case 'w': { // pond
+      x.fillStyle = '#86bfd2'; x.fillRect(0, 0, S, S);
+      for (let i = 0; i < 26; i++) {
+        x.strokeStyle = `rgba(255,255,255,${0.15 + r() * 0.2})`; x.lineWidth = 2;
+        const px = r() * S, py = r() * S, w = 14 + r() * 26;
+        for (const dx of [-S, 0, S]) { x.beginPath(); x.ellipse(px + dx, py, w, w * 0.3, 0, 0.2, Math.PI - 0.2); x.stroke(); }
+      }
+      break;
+    }
+  }
+  t = toTexture(c);
+  groundCache.set(kind, t);
+  return t;
+}
+
+let facade: THREE.Texture | null = null;
+/** The building's outer brick, for the Court's walls (1×1 world units per canvas). */
+export function facadeTexture(): THREE.Texture {
+  if (facade) return facade;
+  const S = 256;
+  const [c, x] = canvas(S);
+  const r = rng(4242);
+  x.fillStyle = '#f0dfca'; x.fillRect(0, 0, S, S);
+  const rows = 8, h = S / rows, w = S / 4;
+  for (let j = 0; j < rows; j++) for (let i = -1; i < 5; i++) {
+    x.fillStyle = ['#e3a98a', '#dc9c7d', '#e8b496', '#d8977a'][Math.floor(r() * 4)];
+    roundRect(x, i * w + (j % 2) * w / 2 + 2, j * h + 2, w - 4, h - 4, 3); x.fill();
+  }
+  noise(x, S, S, 1400, r, 0.04);
+  facade = toTexture(c);
+  return facade;
+}
+
+/** Soft blobs, tileable, white on black: used as an alpha map for drifting cloud shade. */
+export function cloudTexture(): THREE.Texture {
+  const S = 256;
+  const [c, x] = canvas(S);
+  const r = rng(99);
+  x.fillStyle = '#000'; x.fillRect(0, 0, S, S);
+  x.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < 26; i++) {
+    const px = r() * S, py = r() * S, rad = 25 + r() * 55;
+    for (const dx of [-S, 0, S]) for (const dy of [-S, 0, S]) {
+      const g = x.createRadialGradient(px + dx, py + dy, 0, px + dx, py + dy, rad);
+      g.addColorStop(0, 'rgba(255,255,255,0.35)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      x.fillStyle = g; x.fillRect(px + dx - rad, py + dy - rad, rad * 2, rad * 2);
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  return t;
+}
+
+let puddle: THREE.Texture | null = null;
+/** An irregular soft-edged puddle, white on black, for an alpha map. */
+export function puddleTexture(): THREE.Texture {
+  if (puddle) return puddle;
+  const [c, x] = canvas(128);
+  const r = rng(7);
+  x.fillStyle = '#000'; x.fillRect(0, 0, 128, 128);
+  x.filter = 'blur(4px)';
+  x.fillStyle = '#fff';
+  for (let i = 0; i < 6; i++) { x.beginPath(); x.ellipse(40 + r() * 48, 44 + r() * 40, 16 + r() * 14, 10 + r() * 10, r() * 3, 0, 7); x.fill(); }
+  puddle = new THREE.CanvasTexture(c);
+  return puddle;
+}
+
+let dot: THREE.Texture | null = null;
+/** A soft round dot for snowflakes. */
+export function dotTexture(): THREE.Texture {
+  if (dot) return dot;
+  const [c, x] = canvas(32);
+  const g = x.createRadialGradient(16, 16, 0, 16, 16, 16);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.5, 'rgba(255,255,255,0.8)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 32, 32);
+  dot = new THREE.CanvasTexture(c);
+  return dot;
 }

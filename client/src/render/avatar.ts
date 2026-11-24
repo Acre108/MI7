@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { BOTTOMS, NECKWEAR, TOPS } from '../../../shared/clothing';
 import type { AvatarLook, AvatarState } from '../../../shared/types';
 import { blobTexture } from './textures';
-import { buildPart } from './models';
+import { buildPart, finishMaterial } from './models';
 
 const mats = new Map<string, THREE.MeshStandardMaterial>();
 function mat(colour: string, rough = 0.8) {
@@ -89,8 +89,8 @@ export class AvatarModel {
     const topRecipe = TOPS.find(g => g.id === l.top)?.recipe;
     const bottomRecipe = BOTTOMS.find(g => g.id === l.bottom)?.recipe;
     const skin = mat(l.skin);
-    const top = mat(l.topColor);
-    const bottom = mat(l.bottomColor);
+    const top = finishMaterial(l.topFinish, 'fabric') ?? mat(l.topColor);
+    const bottom = finishMaterial(l.bottomFinish, 'fabric') ?? mat(l.bottomColor);
     const shoe = mat(shade(l.bottomColor, -0.3));
     const hair = mat(l.hairColor, 0.7);
     const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, s?: [number, number, number]) => {
@@ -161,7 +161,7 @@ export class AvatarModel {
       const neck = new THREE.Group();
       neck.name = 'neck';
       neck.position.y = 0.54;
-      for (const part of accessory.parts) neck.add(buildPart(part));
+      for (const part of accessory.parts) neck.add(buildPart(part, finishMaterial(l.neckFinish, 'fabric')));
       this.body.add(neck);
     }
   }

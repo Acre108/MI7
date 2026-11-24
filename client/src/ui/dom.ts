@@ -31,6 +31,12 @@ export function h<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props | 
   return el;
 }
 
+/** Spread into free-text inputs (chat, search…) so browsers and password managers don't offer emails or logins. */
+export const NO_AUTOFILL = {
+  type: 'text', autocomplete: 'off', autocorrect: 'on', spellcheck: 'true',
+  'data-1p-ignore': 'true', 'data-lpignore': 'true', 'data-bwignore': 'true', 'data-form-type': 'other',
+} as const;
+
 /** A chunky button with tactile squash + click sound. */
 export function btn(label: Child | Child[], onClick: (e: MouseEvent) => void, cls = '', props: Props = {}) {
   return h('button', {
@@ -82,6 +88,16 @@ export const ICONS = {
   pin: '<path d="M12 21v-6"/><path d="M8 4.5h8l-1 5 3 3H6l3-3z"/>',
   search: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>',
   check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
+  // weather and outdoors
+  tree: '<circle cx="12" cy="9.5" r="5.5"/><path d="M12 15v5.5M9 20.5h6"/>',
+  sun: '<circle cx="12" cy="12" r="3.8"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"/>',
+  cloud: '<path d="M7.5 17.5a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.6 1.4 3.3 3.3 0 0 1-.2 6.6z"/>',
+  wind: '<path d="M4 9.5h10a2.5 2.5 0 1 0-2.5-2.5"/><path d="M4 13.5h14a2.5 2.5 0 1 1-2.5 2.5"/><path d="M4 17.5h6"/>',
+  drizzle: '<path d="M7.5 14a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.6 1.4 3.3 3.3 0 0 1-.2 6.6z"/><path d="M9 17.5v.5M13 18v.5M11 20.5v.5"/>',
+  rain: '<path d="M7.5 13.5a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.6 1.4 3.3 3.3 0 0 1-.2 6.6z"/><path d="m9 16.5-1 3M13 16.5l-1 3M17 16.5l-1 3"/>',
+  storm: '<path d="M7.5 13.5a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.6 1.4 3.3 3.3 0 0 1-.2 6.6z"/><path d="m12.5 14-2 3.5h3l-2 3.5"/>',
+  fog: '<path d="M4.5 9h15M3.5 12.5h13M6.5 16h14M5 19.5h9"/>',
+  snow: '<path d="M12 4v16M5.1 8l13.8 8M5.1 16l13.8-8"/><path d="m10 5.5 2 1.5 2-1.5M10 18.5l2-1.5 2 1.5"/>',
 } as const;
 
 // ---------------------------------------------------------------- toasts

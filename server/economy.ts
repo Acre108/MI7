@@ -1,6 +1,7 @@
 // Tokens, inventory and set bonuses. All grants happen here, on the server.
 
 import { FURNITURE, MATERIALS, THEMES } from '../shared/catalogue';
+import { FINISH_LIST } from '../shared/finishes';
 import { GARMENTS } from '../shared/clothing';
 import type { Reward, UserProfile } from '../shared/types';
 import type { UserData, UserRow } from './store';
@@ -10,7 +11,7 @@ export function toProfile(row: UserRow): UserProfile {
   return {
     id: row.id, username: row.username, avatar: d.avatar, tokens: d.tokens, inventory: d.inventory,
     materials: d.materials, collection: d.collection, bonuses: d.bonuses, apartmentId: d.apartmentId, isNew: d.isNew,
-    traits: d.traits ?? {}, traitsPublic: d.traitsPublic ?? true, wardrobe: d.wardrobe ?? [],
+    traits: d.traits ?? {}, traitsPublic: d.traitsPublic ?? true, wardrobe: d.wardrobe ?? [], finishes: d.finishes ?? [],
   };
 }
 
@@ -53,7 +54,7 @@ export function diminishing(d: UserData, key: string, now = Date.now()): number 
   return mult;
 }
 
-export function grant(d: UserData, r: { tokens: number; items?: string[]; materials?: string[]; garments?: string[]; label: string; multiplier?: number }): Reward {
+export function grant(d: UserData, r: { tokens: number; items?: string[]; materials?: string[]; garments?: string[]; finishes?: string[]; label: string; multiplier?: number }): Reward {
   const tokens = Math.max(0, Math.round(r.tokens));
   d.tokens += tokens;
   const items = (r.items ?? []).filter((id) => FURNITURE[id]);
@@ -62,8 +63,10 @@ export function grant(d: UserData, r: { tokens: number; items?: string[]; materi
   d.materials.push(...materials);
   const garments = GARMENTS.filter(g => r.garments?.includes(g.id) && !d.wardrobe?.includes(g.id)).map(g => g.id);
   if (garments.length) (d.wardrobe ??= []).push(...garments);
+  const finishes = FINISH_LIST.filter(f => r.finishes?.includes(f.id) && !d.finishes?.includes(f.id)).map(f => f.id);
+  if (finishes.length) (d.finishes ??= []).push(...finishes);
   const bonusItems = checkSets(d);
-  return { tokens, items, materials, garments, bonusItems, label: r.label, multiplier: r.multiplier ?? 1 };
+  return { tokens, items, materials, garments, finishes, bonusItems, label: r.label, multiplier: r.multiplier ?? 1 };
 }
 
 export function buy(d: UserData, id: string, kind: 'item' | 'material'): string | null {

@@ -1,0 +1,228 @@
+// One sky for the whole block. The forecast is a pure function of the clock and
+// a seed, so the server never stores it, every process agrees, a restart picks up
+// where it left off, and tests can check any moment.
+
+export type WeatherKind = 'clear' | 'cloudy' | 'breezy' | 'drizzle' | 'rain' | 'storm' | 'fog' | 'snow';
+export const WEATHER_KINDS: WeatherKind[] = ['clear', 'cloudy', 'breezy', 'drizzle', 'rain', 'storm', 'fog', 'snow'];
+
+export const SLOT_MS = 20 * 60 * 1000;
+/** Visuals and sound blend from the previous condition over this long at the start of a slot. */
+export const RAMP_MS = 90 * 1000;
+export const RAINBOW_MS = 6 * 60 * 1000;
+/** The chain restarts from the season's base odds every this many slots (4 days). */
+const EPOCH_SLOTS = 4 * 72;
+
+export interface GroundState {
+  /** 0 = dry, 1 = soaked (puddles everywhere). */
+  wet: number;
+  /** 0 = bare, 1 = fully white. */
+  snow: number;
+}
+
+export interface WeatherState {
+  kind: WeatherKind;
+  prev: WeatherKind;
+  next: WeatherKind;
+  since: number;
+  until: number;
+  /** Server time a rainbow fades out, or 0 for none. */
+  rainbowUntil: number;
+  /** How wet and snowy the ground was at `at`, so arrivals see the same Court. */
+  ground: GroundState;
+  at: number;
+}
+
+export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
+
+/** Starting odds per season (percent). The Markov chain below keeps exactly these
+ *  as its long-run proportions while making weather build up and clear gradually. */
+export const SEASON_ODDS: Record<Season, Record<WeatherKind, number>> = {
+  spring: { clear: 35, cloudy: 20, breezy: 15, drizzle: 15, rain: 10, storm: 2, fog: 3, snow: 0 },
+  summer: { clear: 50, cloudy: 15, breezy: 15, drizzle: 5, rain: 7, storm: 6, fog: 2, snow: 0 },
+  autumn: { clear: 25, cloudy: 20, breezy: 15, drizzle: 12, rain: 13, storm: 4, fog: 11, snow: 0 },
+  winter: { clear: 25, cloudy: 25, breezy: 10, drizzle: 8, rain: 8, storm: 1, fog: 8, snow: 15 },
+};
+
+/** Which conditions can follow each other directly (undirected). */
+export const WEATHER_EDGES: [WeatherKind, WeatherKind][] = [
+  ['clear', 'cloudy'], ['clear', 'breezy'], ['clear', 'fog'],
+  ['cloudy', 'breezy'], ['cloudy', 'drizzle'], ['cloudy', 'fog'], ['cloudy', 'snow'], ['cloudy', 'rain'],
+  ['breezy', 'drizzle'], ['drizzle', 'rain'], ['rain', 'storm'],
+];
+const NEIGHBOURS: Record<WeatherKind, WeatherKind[]> = Object.fromEntries(WEATHER_KINDS.map((k) => [k,
+  WEATHER_EDGES.flatMap(([a, b]) => (a === k ? [b] : b === k ? [a] : []))])) as Record<WeatherKind, WeatherKind[]>;
+
+export interface WeatherOptions {
+  seed: string;
+  /** Southern hemisphere flips the seasons. */
+  hemisphere?: 'north' | 'south';
+}
+
+export function seasonAt(t: number, hemisphere: 'north' | 'south' = 'north'): Season {
+  let m = new Date(t).getUTCMonth();
+  if (hemisphere === 'south') m = (m + 6) % 12;
+  return m < 2 || m === 11 ? 'winter' : m < 5 ? 'spring' : m < 8 ? 'summer' : 'autumn';
+}
+
+// ---------------------------------------------------------------- deterministic randomness
+
+function hash(str: string): number {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  h ^= h >>> 13; h = Math.imul(h, 0x5bd1e995); h ^= h >>> 15;
+  return (h >>> 0) / 4294967296;
+}
+
+function pick(odds: Record<WeatherKind, number>, r: number): WeatherKind {
+  const total = WEATHER_KINDS.reduce((s, k) => s + odds[k], 0);
+  let x = r * total;
+  for (const k of WEATHER_KINDS) { x -= odds[k]; if (x < 0) return k; }
+  return 'clear';
+}
+
+/** One Metropolis–Hastings step: propose a neighbour, accept so the long-run mix matches `odds`. */
+function step(from: WeatherKind, odds: Record<WeatherKind, number>, r1: number, r2: number, r3: number): WeatherKind {
+  if (odds[from] <= 0) return pick(odds, r1); // e.g. snow lingering into March
+  if (r1 < 0.35) return from; // extra stickiness: conditions last about an hour on average
+  const nb = NEIGHBOURS[from];
+  const to = nb[Math.floor(r2 * nb.length)];
+  const accept = (odds[to] * nb.length) / (odds[from] * NEIGHBOURS[to].length);
+  return r3 < accept ? to : from;
+}
+
+// The chain for one epoch is cheap (≤ 288 steps) but called often; keep the last few.
+const chainCache = new Map<string, WeatherKind[]>();
+
+function epochChain(epoch: number, o: WeatherOptions): WeatherKind[] {
+  const key = `${o.seed}|${o.hemisphere ?? 'north'}|${epoch}`;
+  let chain = chainCache.get(key);
+  if (chain) return chain;
+  chain = [];
+  const t0 = epoch * EPOCH_SLOTS * SLOT_MS;
+  let k = pick(SEASON_ODDS[seasonAt(t0, o.hemisphere)], hash(`${key}|start`));
+  for (let i = 0; i < EPOCH_SLOTS; i++) {
+    if (i > 0) {
+      const odds = SEASON_ODDS[seasonAt(t0 + i * SLOT_MS, o.hemisphere)];
+      k = step(k, odds, hash(`${key}|${i}|a`), hash(`${key}|${i}|b`), hash(`${key}|${i}|c`));
+    }
+    chain.push(k);
+  }
+  if (chainCache.size > 6) chainCache.delete(chainCache.keys().next().value!);
+  chainCache.set(key, chain);
+  return chain;
+}
+
+/** The condition for slot number `slot` (slot = floor(t / SLOT_MS)). */
+export function kindForSlot(slot: number, o: WeatherOptions): WeatherKind {
+  const epoch = Math.floor(slot / EPOCH_SLOTS);
+  return epochChain(epoch, o)[slot - epoch * EPOCH_SLOTS];
+}
+
+function rainbowFor(slot: number, kind: WeatherKind, prev: WeatherKind, o: WeatherOptions): number {
+  const wet = prev === 'drizzle' || prev === 'rain' || prev === 'storm';
+  if (!wet || (kind !== 'clear' && kind !== 'cloudy')) return 0;
+  return hash(`${o.seed}|rainbow|${slot}`) < 0.5 ? slot * SLOT_MS + RAINBOW_MS : 0;
+}
+
+/** The weather at time t, without the ground (cheap). */
+export function weatherSlotAt(t: number, o: WeatherOptions): Omit<WeatherState, 'ground' | 'at'> {
+  const slot = Math.floor(t / SLOT_MS);
+  const kind = kindForSlot(slot, o);
+  const prev = kindForSlot(slot - 1, o);
+  return {
+    kind, prev, next: kindForSlot(slot + 1, o),
+    since: slot * SLOT_MS, until: (slot + 1) * SLOT_MS,
+    rainbowUntil: rainbowFor(slot, kind, prev, o),
+  };
+}
+
+/** The full weather state at time t, including how wet and snowy the ground is. */
+export function weatherAt(t: number, o: WeatherOptions): WeatherState {
+  return { ...weatherSlotAt(t, o), ground: groundAt(t, o), at: t };
+}
+
+// ---------------------------------------------------------------- blending
+
+const smooth = (x: number) => { const c = Math.min(1, Math.max(0, x)); return c * c * (3 - 2 * c); };
+
+/** How far the current condition has faded in (0 at the slot start, 1 after RAMP_MS). */
+export function weatherIntensity(w: Pick<WeatherState, 'kind' | 'prev' | 'since'>, t: number): number {
+  if (w.kind === w.prev) return 1;
+  return smooth((t - w.since) / RAMP_MS);
+}
+
+/** Weights of each condition at time t; they sum to 1 and change continuously across slots. */
+export function weatherMix(w: Pick<WeatherState, 'kind' | 'prev' | 'since'>, t: number): Partial<Record<WeatherKind, number>> {
+  const f = weatherIntensity(w, t);
+  if (f >= 1) return { [w.kind]: 1 };
+  return { [w.prev]: 1 - f, [w.kind]: f };
+}
+
+/** What each condition does to the world, 0–1 each. Shared so the ground model,
+ *  the renderer and the sound all agree. */
+export interface WeatherFx {
+  rain: number;   // rain particles and rain sound
+  snow: number;   // snowflakes
+  wind: number;   // sway, slant and wind sound
+  cloud: number;  // how much the sun is dimmed
+  fog: number;
+  birds: number;
+  leaves: number; // blown leaves and petals
+  storm: number;  // heavy low rain band; lightning
+}
+
+export const WEATHER_FX: Record<WeatherKind, WeatherFx> = {
+  clear:   { rain: 0,    snow: 0, wind: 0.08, cloud: 0,    fog: 0,   birds: 1,    leaves: 0,   storm: 0 },
+  cloudy:  { rain: 0,    snow: 0, wind: 0.15, cloud: 0.5,  fog: 0,   birds: 0.6,  leaves: 0,   storm: 0 },
+  breezy:  { rain: 0,    snow: 0, wind: 0.65, cloud: 0.25, fog: 0,   birds: 0.5,  leaves: 1,   storm: 0 },
+  drizzle: { rain: 0.3,  snow: 0, wind: 0.2,  cloud: 0.65, fog: 0.1, birds: 0,    leaves: 0,   storm: 0 },
+  rain:    { rain: 0.75, snow: 0, wind: 0.35, cloud: 0.8,  fog: 0.15, birds: 0,   leaves: 0,   storm: 0 },
+  storm:   { rain: 1,    snow: 0, wind: 0.85, cloud: 0.95, fog: 0.2, birds: 0,    leaves: 0.3, storm: 1 },
+  fog:     { rain: 0,    snow: 0, wind: 0.05, cloud: 0.6,  fog: 1,   birds: 0.25, leaves: 0,   storm: 0 },
+  snow:    { rain: 0,    snow: 1, wind: 0.2,  cloud: 0.55, fog: 0.25, birds: 0,   leaves: 0,   storm: 0 },
+};
+
+export function blendFx(mix: Partial<Record<WeatherKind, number>>): WeatherFx {
+  const out: WeatherFx = { rain: 0, snow: 0, wind: 0, cloud: 0, fog: 0, birds: 0, leaves: 0, storm: 0 };
+  for (const [k, wgt] of Object.entries(mix) as [WeatherKind, number][]) {
+    const fx = WEATHER_FX[k];
+    for (const key of Object.keys(out) as (keyof WeatherFx)[]) out[key] += fx[key] * wgt;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- ground
+
+/** Advance the ground by dt seconds: rain soaks it in about two minutes and it dries in
+ *  about five; snow settles over about four minutes and melts over about ten. */
+export function stepGround(g: GroundState, fx: WeatherFx, dt: number): GroundState {
+  const wet = fx.rain > 0.05 ? g.wet + (fx.rain * dt) / 90 : g.wet - dt / 300;
+  const snow = fx.snow > 0.05 ? g.snow + (fx.snow * dt) / 240 : g.snow - dt / (fx.rain > 0.05 ? 240 : 600);
+  return { wet: Math.min(1, Math.max(0, wet)), snow: Math.min(1, Math.max(0, snow)) };
+}
+
+/** Replay the last 40 minutes of weather to find how wet and snowy the ground is at t. */
+export function groundAt(t: number, o: WeatherOptions): GroundState {
+  const STEP = 20_000;
+  let g: GroundState = { wet: 0, snow: 0 };
+  for (let ti = t - 40 * 60 * 1000; ti < t; ti += STEP) {
+    g = stepGround(g, blendFx(weatherMix(weatherSlotAt(ti, o), ti)), STEP / 1000);
+  }
+  return g;
+}
+
+// ---------------------------------------------------------------- words for the HUD
+
+export const WEATHER_LABEL: Record<WeatherKind, string> = {
+  clear: 'Clear', cloudy: 'Cloudy', breezy: 'Breezy', drizzle: 'Drizzle', rain: 'Rain', storm: 'Storm', fog: 'Fog', snow: 'Snow',
+};
+
+/** "Rain soon" / "Clearing in about 10 min" for the weather chip tooltip. */
+export function forecastLine(w: Pick<WeatherState, 'kind' | 'next' | 'until'>, t: number): string {
+  const mins = Math.max(1, Math.round((w.until - t) / 60000));
+  if (w.next === w.kind) return `${WEATHER_LABEL[w.kind]} for a while yet`;
+  const wetNow = WEATHER_FX[w.kind].rain + WEATHER_FX[w.kind].snow > 0;
+  const wetNext = WEATHER_FX[w.next].rain + WEATHER_FX[w.next].snow > 0;
+  const what = wetNow && !wetNext ? 'Clearing' : `${WEATHER_LABEL[w.next]}`;
+  return `${what} in about ${mins} min`;
+}

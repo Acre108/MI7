@@ -9,7 +9,9 @@ import {
   blockedTiles, checkFloor, checkWall, childrenOf, newUid, relocateChildren, seatAt,
 } from '../shared/placement';
 import { CHAT_MAX, GUESTBOOK_MAX, WALK_SPEED, type Op, type Requests, type RoomSnapshot, type ServerEvent } from '../shared/protocol';
-import { SHAPES } from '../shared/rooms';
+import { COURT_ID, courtLayout, SHAPES } from '../shared/rooms';
+import { weatherAt, weatherMix, weatherSlotAt, type WeatherOptions } from '../shared/weather';
+import { FINISHES, fitsFurniture, validGarmentFinishes } from '../shared/finishes';
 import { ownsLook, validLook } from '../shared/avatar';
 import type { Access, ChatMessage, DirectoryEntry, Occupant, PlacedItem, RoomRecord, RoomShape, Rot } from '../shared/types';
 import { answerQuiz, endMemory, flipMemory, quizList, startMemory, startQuiz, submitPersona } from './activities';
@@ -53,8 +55,58 @@ export class Game {
   /** `${roomId}:${userId}` → time a kick expires. */
   private bans = new Map<string, number>();
   private msgSeq = 0;
+  /** Hooks run once a second with the live (occupied) rooms. Weather uses it; pets can too. */
+  readonly onTick: ((now: number, rooms: Map<string, LiveRoom>) => void)[] = [];
+  private ticker: ReturnType<typeof setInterval>;
+  private weatherSince = 0;
+  private nextStrike = 0;
 
-  constructor(private store: Store) {}
+  constructor(private store: Store, private weather: WeatherOptions = { seed: 'pebble-court' }) {
+    this.ensureCourt();
+    this.onTick.push((now) => this.weatherTick(now));
+    this.ticker = setInterval(() => {
+      const now = Date.now();
+      for (const fn of this.onTick) {
+        try { fn(now, this.rooms); } catch (e) { console.error('[tick]', e); }
+      }
+    }, 1000);
+    this.ticker.unref?.();
+  }
+
+  stop() { clearInterval(this.ticker); }
+
+  /** The shared garden exists from the first start; its layout is fixed. */
+  private ensureCourt() {
+    if (this.store.room(COURT_ID)) return;
+    this.store.saveRoom({
+      id: COURT_ID, kind: 'public', ownerId: null, ownerName: 'Everyone', name: 'The Court',
+      shape: 'court', access: 'open', layout: courtLayout(), createdAt: Date.now(),
+    });
+  }
+
+  // ------------------------------------------------------------ weather
+  private broadcastAll(ev: ServerEvent) {
+    const json = JSON.stringify(ev);
+    for (const c of this.clients.values()) if (c.ws.readyState === c.ws.OPEN) c.ws.send(json);
+  }
+
+  private weatherTick(now: number) {
+    const w = weatherSlotAt(now, this.weather);
+    if (w.since !== this.weatherSince) {
+      const first = this.weatherSince === 0;
+      this.weatherSince = w.since;
+      if (!first) this.broadcastAll({ t: 'weather', weather: weatherAt(now, this.weather) });
+    }
+    // Lightning every 15–50 s while a storm is properly under way. Everyone hears the
+    // thunder (muffled indoors); only outdoor rooms show the flash.
+    const storm = weatherMix(w, now).storm ?? 0;
+    if (storm < 0.5) { this.nextStrike = 0; return; }
+    if (!this.nextStrike) this.nextStrike = now + 8000 + Math.random() * 20000;
+    if (now >= this.nextStrike) {
+      this.nextStrike = now + 15000 + Math.random() * 35000;
+      this.broadcastAll({ t: 'weather.strike', at: now, distance: 0.2 + Math.random() * 0.8 });
+    }
+  }
 
   // ------------------------------------------------------------ connections
   connect(ws: WebSocket, user: UserRow) {
@@ -190,7 +242,7 @@ export class Game {
     c.roomId = r.record.id;
     this.broadcast(r, { t: 'presence.join', occupant: this.occupantView(r, occ) }, (o) => o !== c);
     const visible = [...r.occupants.values()].map((o) => this.occupantView(r, o));
-    return { room: r.record, occupants: visible, you: c.user.id, serverTime: Date.now() };
+    return { room: r.record, occupants: visible, you: c.user.id, serverTime: Date.now(), weather: weatherAt(Date.now(), this.weather) };
   }
 
   private saveLayout(room: LiveRoom) {
@@ -205,6 +257,12 @@ export class Game {
         this.broadcast(room, { t: 'avatar.emote', userId: o.userId, kind: 'stand' });
       }
     }
+  }
+
+  private checkFinish(c: Client, defId: string, id: string) {
+    const finish = FINISHES.get(id);
+    if (!finish || !c.user.data.finishes?.includes(id)) return err('Earn that finish first');
+    if (!fitsFurniture(finish, FURNITURE[defId])) err('That finish does not fit this item');
   }
 
   private findItem(room: LiveRoom, uid: string): PlacedItem {
@@ -234,7 +292,8 @@ export class Game {
         isFriend: !!r.ownerId && friends.has(r.ownerId),
         ownerOnline: !!r.ownerId && this.clients.has(r.ownerId),
       }));
-      return out.sort((a, b) => b.occupants - a.occupants || Number(b.isFriend) - Number(a.isFriend) || a.name.localeCompare(b.name));
+      // Shared spaces (no owner) are pinned to the top.
+      return out.sort((a, b) => Number(!b.ownerId) - Number(!a.ownerId) || b.occupants - a.occupants || Number(b.isFriend) - Number(a.isFriend) || a.name.localeCompare(b.name));
     },
 
     'room.settings': (c, { name, access }) => {
@@ -301,6 +360,7 @@ export class Game {
     'avatar.update': (c, { avatar }) => {
       if (!validLook(avatar)) err("That look isn't available");
       if (!ownsLook(avatar, c.user.data.wardrobe ?? [])) err('Earn that garment before wearing it');
+      if (!validGarmentFinishes(avatar, c.user.data.finishes ?? [])) err('That garment finish is unavailable');
       c.user.data.avatar = { ...avatar };
       c.user.data.isNew = false;
       this.saveUser(c);
@@ -318,8 +378,10 @@ export class Game {
       const cand = { def: p.def, x: p.x, z: p.z, rot: p.rot, parent: p.parent || undefined };
       const check = checkFloor(room.shape, room.record.layout, cand);
       if (!check.ok) err(check.reason);
+      if (p.finish !== undefined) this.checkFinish(c, p.def, p.finish);
       takeItem(c.user.data, p.def);
       const item: PlacedItem = { uid: newUid(), def: p.def, x: p.x, z: p.z, rot: p.rot as Rot };
+      if (p.finish) item.finish = p.finish;
       if (cand.parent) item.parent = cand.parent;
       room.record.layout.items.push(item);
       this.saveUser(c);
@@ -361,8 +423,9 @@ export class Game {
       if (!FURNITURE[p.def] || !c.user.data.inventory[p.def]) err("You don't have one of those to place");
       const check = checkWall(room.shape, room.record.layout, p);
       if (!check.ok) err(check.reason);
+      if (p.finish !== undefined) this.checkFinish(c, p.def, p.finish);
       takeItem(c.user.data, p.def);
-      const item = { uid: newUid(), def: p.def, wall: p.wall, u: p.u, v: p.v };
+      const item = { uid: newUid(), def: p.def, finish: p.finish, wall: p.wall, u: p.u, v: p.v };
       room.record.layout.wallItems.push(item);
       this.saveUser(c);
       this.saveLayout(room);
@@ -388,6 +451,20 @@ export class Game {
       addItem(c.user.data, it!.def);
       room.record.layout.wallItems = room.record.layout.wallItems.filter((w) => w !== it);
       this.saveUser(c);
+      this.saveLayout(room);
+      return { ok: true as const };
+    },
+
+    'edit.finish': (c, { uid, finish }) => {
+      const room = this.ownRoom(c);
+      const { items, wallItems } = room.record.layout;
+      const item = items.find(i => i.uid === uid) ?? wallItems.find(i => i.uid === uid);
+      if (!item) return err('That item has gone');
+      if (finish === null) delete item.finish;
+      else {
+        this.checkFinish(c, item.def, finish);
+        item.finish = finish;
+      }
       this.saveLayout(room);
       return { ok: true as const };
     },
