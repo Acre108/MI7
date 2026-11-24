@@ -4,6 +4,8 @@
 import * as THREE from 'three';
 import { MATERIALS } from '../../../shared/catalogue';
 import type { PartTexture } from '../../../shared/types';
+import { drawLowPolyMaterial, drawLowPolyPart } from './lowpolyTextures';
+import { lowPoly, styleKey } from './style';
 
 function rng(seed: number) {
   let s = seed >>> 0 || 1;
@@ -48,10 +50,10 @@ const partCache = new Map<string, THREE.Texture>();
 export function partTexture(kind: PartTexture, c: string, c2?: string): { map: THREE.Texture; tinted: boolean } | null {
   if (kind === 'plain' || kind === 'glow') return null;
   const twoTone = ['stripe', 'band', 'plaid', 'terrazzo', 'paper', 'squiggle', 'dip-dye'].includes(kind);
-  const key = twoTone ? `${kind}|${c}|${c2}` : kind;
+  const key = `${twoTone ? `${kind}|${c}|${c2}` : kind}|${styleKey()}`;
   let tex = partCache.get(key);
   if (!tex) {
-    tex = toTexture(drawPart(kind, c, c2 ?? '#ffffff'));
+    tex = toTexture((lowPoly() && drawLowPolyPart(kind)) || drawPart(kind, c, c2 ?? '#ffffff'));
     partCache.set(key, tex);
   }
   return { map: tex, tinted: !twoTone };
@@ -209,9 +211,12 @@ const matCache = new Map<string, HTMLCanvasElement>();
 
 /** Canvas for a floor or wall material. Floors cover 2×2 tiles, walls 1×1 units. */
 export function materialCanvas(id: string): HTMLCanvasElement {
-  let cv = matCache.get(id);
+  const cacheKey = `${id}|${styleKey()}`;
+  let cv = matCache.get(cacheKey);
   if (cv) return cv;
   const m = MATERIALS[id] ?? MATERIALS['oak-planks'];
+  const low = lowPoly() ? drawLowPolyMaterial(m.pattern, m.colors) : null;
+  if (low) { matCache.set(cacheKey, low); return low; }
   const S = 256;
   const [c, x] = canvas(S);
   const r = rng(id.length * 131 + id.charCodeAt(0) * 7);
@@ -335,14 +340,15 @@ export function materialCanvas(id: string): HTMLCanvasElement {
       throw new Error(`Unknown material pattern: ${unknownPattern}`);
     }
   }
-  matCache.set(id, c);
+  matCache.set(cacheKey, c);
   return c;
 }
 
 const matTexCache = new Map<string, THREE.Texture>();
 export function materialTexture(id: string): THREE.Texture {
-  let t = matTexCache.get(id);
-  if (!t) { t = toTexture(materialCanvas(id)); matTexCache.set(id, t); }
+  const key = `${id}|${styleKey()}`;
+  let t = matTexCache.get(key);
+  if (!t) { t = toTexture(materialCanvas(id)); matTexCache.set(key, t); }
   return t;
 }
 

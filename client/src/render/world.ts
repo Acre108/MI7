@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
-import { FURNITURE } from '../../../shared/catalogue';
+import { FURNITURE, MATERIALS } from '../../../shared/catalogue';
 import { positionAlong } from '../../../shared/pathfinding';
 import { footprintCentre, dims } from '../../../shared/placement';
 import { WALK_SPEED } from '../../../shared/protocol';
@@ -10,13 +10,22 @@ import { DOOR_ROWS, isFloorTile, WALL_ROW_HEIGHT } from '../../../shared/rooms';
 import type { AvatarLook, FurnitureDef, Occupant, Partition, PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot, WallSegment } from '../../../shared/types';
 import { PetView } from './pets';
 import { AvatarModel } from './avatar';
+import { facet } from './lowpoly';
+import { borderTexture } from './lowpolyTextures';
 import { buildFurniture, ghostMaterial, materialFor } from './models';
+import { lowPoly, styleKey, tone } from './style';
 import { edgeTexture, facadeTexture, groundTexture, materialTexture } from './textures';
 import { outdoorMaterial, WeatherView } from './weather';
 
 const WALL_T = 0.22;
 const ELEVATION = THREE.MathUtils.degToRad(33);
 const VIEW_HEIGHT = 12.5; // world units visible vertically at zoom 1
+
+/** A bevelled box for the room's own pieces: rounded in the classic style, a single flat
+ *  chamfer in the low-poly one. */
+function roomBox(w: number, h: number, d: number, r: number, segments = 2) {
+  return lowPoly() ? facet(new RoundedBoxGeometry(w, h, d, 1, r)) : new RoundedBoxGeometry(w, h, d, segments, r);
+}
 
 export interface PickResult {
   tile: [number, number] | null;
@@ -88,6 +97,9 @@ export class World {
   /** Interior walls, each with how far up it stands (1 full, stub when cut) and a short hold. */
   private partitionViews: { p: Partition; g: THREE.Group; cut: number; hold: number }[] = [];
   private partitionFaceMat = new THREE.MeshStandardMaterial({ roughness: 0.92, side: THREE.DoubleSide });
+  /** Low-poly wall border pieces (see addWallTrim). */
+  private skirtMat = new THREE.MeshStandardMaterial({ color: '#dca46a', roughness: 0.8 });
+  private friezeMat = new THREE.MeshStandardMaterial({ roughness: 0.9 });
   private hiddenUid: string | null = null;
   onFrame: ((dt: number) => void)[] = [];
 
@@ -209,8 +221,8 @@ export class World {
 
     // A chunky diorama base under the floor. Outdoors it reaches further, to hold the hedge.
     const ex = shape.outdoor ? 0.7 : 0;
-    const base = new THREE.Mesh(new RoundedBoxGeometry(W + WALL_T + 0.3 + ex, 0.5, D + WALL_T + 0.3 + ex, 3, 0.12),
-      new THREE.MeshStandardMaterial({ color: shape.outdoor ? '#cdb594' : '#ead6bb', roughness: 0.9 }));
+    const base = new THREE.Mesh(roomBox(W + WALL_T + 0.3 + ex, 0.5, D + WALL_T + 0.3 + ex, 0.12, 3),
+      new THREE.MeshStandardMaterial({ color: shape.outdoor ? '#cdb594' : lowPoly() ? '#e3c69d' : '#ead6bb', roughness: 0.9 }));
     base.position.set(W / 2 - WALL_T / 2 + 0.075 + ex / 2, -0.25 - 0.001, D / 2 - WALL_T / 2 + 0.075 + ex / 2);
     base.receiveShadow = true;
     this.roomGroup.add(base);
@@ -271,7 +283,7 @@ export class World {
       } else pieces.push([-startExt, wall.length, 0, H]);
       for (const [a0, a1, y0, y1] of pieces) {
         const len = a1 - a0, hh = y1 - y0;
-        const box = new THREE.Mesh(new RoundedBoxGeometry(len, hh, WALL_T, 2, 0.04), capMat);
+        const box = new THREE.Mesh(roomBox(len, hh, WALL_T, 0.04), capMat);
         this.placeOnWall(box, wall, a0 + len / 2, y0 + hh / 2, -WALL_T / 2);
         box.castShadow = true; box.receiveShadow = true;
         g.add(box);
@@ -282,6 +294,7 @@ export class World {
         face.receiveShadow = true;
         g.add(face);
         faces.push(face);
+        if (lowPoly()) this.addWallTrim(g, wall, fa0, a1, y0, y1, H);
       }
       if (door >= 0) g.add(this.buildDoor(wall, door));
       // AO strip where the wall meets the floor.
@@ -320,6 +333,29 @@ export class World {
     this.updateCamera();
   }
 
+  /** Low-poly wall border: a wooden skirting board where the piece meets the floor and a
+   *  triangle frieze under the top. Both live in the wall's group, so they cut away with it. */
+  private addWallTrim(g: THREE.Group, wall: WallSegment, a0: number, a1: number, y0: number, y1: number, H: number) {
+    const len = a1 - a0;
+    if (y0 === 0) {
+      const skirt = new THREE.Mesh(roomBox(len, 0.16, 0.05, 0.012), this.skirtMat);
+      this.placeOnWall(skirt, wall, a0 + len / 2, 0.08, 0.025);
+      skirt.castShadow = true; skirt.receiveShadow = true;
+      g.add(skirt);
+    }
+    const fy0 = H - 0.5, fy1 = H - 0.26;
+    if (y1 >= fy1 && y0 <= fy0) {
+      const frieze = this.wallFace(a0, a1, fy0, fy1);
+      // The frieze texture repeats once per unit along the wall and spans the band's height.
+      const uv = frieze.geometry.getAttribute('uv') as THREE.BufferAttribute;
+      for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) === fy0 ? 0 : 1);
+      frieze.material = this.friezeMat;
+      this.placeOnWall(frieze, wall, 0, 0, 0.004);
+      frieze.userData.frieze = true;
+      g.add(frieze);
+    }
+  }
+
   private allItems() { return [...this.items.values(), ...this.wallItems.values()]; }
 
   /** Is the player's own tile sheltered (under a canopy, the eaves, or indoors)? */
@@ -348,7 +384,7 @@ export class World {
       }
       for (const [a0, a1, y0, y1] of pieces) {
         const len = a1 - a0, hh = y1 - y0;
-        const box = new THREE.Mesh(new RoundedBoxGeometry(len, hh, T, 2, 0.03), capMat);
+        const box = new THREE.Mesh(roomBox(len, hh, T, 0.03), capMat);
         this.placeOnWall(box, p, a0 + len / 2, y0 + hh / 2, 0);
         box.castShadow = true; box.receiveShadow = true;
         g.add(box);
@@ -363,7 +399,7 @@ export class World {
       // A wooden frame round each doorway.
       for (const d of p.doors) {
         for (const [along, w, y, h] of [[d + 0.04, 0.08, doorTop / 2, doorTop], [d + 0.96, 0.08, doorTop / 2, doorTop], [d + 0.5, 1.0, doorTop, 0.1]]) {
-          const post = new THREE.Mesh(new RoundedBoxGeometry(w, h, T + 0.06, 2, 0.02), trim);
+          const post = new THREE.Mesh(roomBox(w, h, T + 0.06, 0.02), trim);
           this.placeOnWall(post, p, along, y, 0);
           post.castShadow = true;
           g.add(post);
@@ -426,15 +462,15 @@ export class World {
     const trim = new THREE.MeshStandardMaterial({ color: '#dca46a', roughness: 0.8 });
     const panel = new THREE.MeshStandardMaterial({ color: '#9cc7b4', roughness: 0.75 });
     const add = (m: THREE.Mesh, along: number, y: number, out: number) => { this.placeOnWall(m, wall, along, y, out); m.castShadow = true; g.add(m); };
-    add(new THREE.Mesh(new RoundedBoxGeometry(0.86, h - 0.06, 0.08, 2, 0.03), panel), u + 0.5, (h - 0.06) / 2, -WALL_T + 0.08);
-    add(new THREE.Mesh(new RoundedBoxGeometry(0.1, h + 0.08, 0.1, 2, 0.03), trim), u + 0.02, (h + 0.08) / 2, 0.03);
-    add(new THREE.Mesh(new RoundedBoxGeometry(0.1, h + 0.08, 0.1, 2, 0.03), trim), u + 0.98, (h + 0.08) / 2, 0.03);
-    add(new THREE.Mesh(new RoundedBoxGeometry(1.08, 0.12, 0.12, 2, 0.04), trim), u + 0.5, h + 0.04, 0.03);
-    add(new THREE.Mesh(new THREE.SphereGeometry(0.05, 12, 8), new THREE.MeshStandardMaterial({ color: '#d8b36a', roughness: 0.4 })), u + 0.78, 1.0, -WALL_T + 0.16);
-    const win = new THREE.Mesh(new RoundedBoxGeometry(0.4, 0.4, 0.04, 2, 0.12), new THREE.MeshStandardMaterial({ color: '#d6ecf7', emissive: '#d6ecf7', emissiveIntensity: 0.5 }));
+    add(new THREE.Mesh(roomBox(0.86, h - 0.06, 0.08, 0.03), panel), u + 0.5, (h - 0.06) / 2, -WALL_T + 0.08);
+    add(new THREE.Mesh(roomBox(0.1, h + 0.08, 0.1, 0.03), trim), u + 0.02, (h + 0.08) / 2, 0.03);
+    add(new THREE.Mesh(roomBox(0.1, h + 0.08, 0.1, 0.03), trim), u + 0.98, (h + 0.08) / 2, 0.03);
+    add(new THREE.Mesh(roomBox(1.08, 0.12, 0.12, 0.04), trim), u + 0.5, h + 0.04, 0.03);
+    add(new THREE.Mesh(lowPoly() ? facet(new THREE.SphereGeometry(0.055, 8, 5)) : new THREE.SphereGeometry(0.05, 12, 8), new THREE.MeshStandardMaterial({ color: '#d8b36a', roughness: 0.4 })), u + 0.78, 1.0, -WALL_T + 0.16);
+    const win = new THREE.Mesh(lowPoly() ? roomBox(0.42, 0.42, 0.04, 0.015) : new RoundedBoxGeometry(0.4, 0.4, 0.04, 2, 0.12), new THREE.MeshStandardMaterial({ color: '#d6ecf7', emissive: '#d6ecf7', emissiveIntensity: 0.5 }));
     add(win, u + 0.5, 1.5, -WALL_T + 0.13);
     // Welcome mat on the door tile.
-    const mat = new THREE.Mesh(new RoundedBoxGeometry(0.8, 0.03, 0.55, 2, 0.012), new THREE.MeshStandardMaterial({ color: '#c47a5a', roughness: 0.95 }));
+    const mat = new THREE.Mesh(roomBox(0.8, 0.03, 0.55, 0.012), new THREE.MeshStandardMaterial({ color: tone('#c47a5a'), roughness: 0.95 }));
     this.placeOnWall(mat, wall, u + 0.5, 0.015, 0.36);
     mat.receiveShadow = true;
     g.add(mat);
@@ -468,21 +504,27 @@ export class World {
     const wt = this.shape?.outdoor ? facadeTexture() : materialTexture(layout.wall);
     if (this.wallFaceMat.map !== wt) { this.wallFaceMat.map = wt; this.wallFaceMat.needsUpdate = true; }
     if (this.partitionFaceMat.map !== wt) { this.partitionFaceMat.map = wt; this.partitionFaceMat.needsUpdate = true; }
+    if (lowPoly()) {
+      const wallColour = MATERIALS[layout.wall]?.colors[0] ?? '#f6e9cf';
+      const ft2 = borderTexture(wallColour, tone('#dca46a'), '#d98f98');
+      if (this.friezeMat.map !== ft2) { this.friezeMat.map = ft2; this.friezeMat.needsUpdate = true; }
+    }
 
     // Floor items: rebuild only what changed.
     const seen = new Set<string>();
     for (const it of layout.items) {
       seen.add(it.uid);
-      const key = `${it.def}|${it.x}|${it.z}|${it.rot}|${it.parent ?? ''}|${it.finish ?? ''}`;
+      const key = `${it.def}|${it.x}|${it.z}|${it.rot}|${it.parent ?? ''}|${it.finish ?? ''}|${styleKey()}`;
       let obj = this.items.get(it.uid);
       if (obj && obj.userData.key === key) continue;
       const def = FURNITURE[it.def];
       if (!def) continue;
-      if (!obj || obj.userData.def !== it.def || obj.userData.finish !== it.finish) {
+      if (!obj || obj.userData.def !== it.def || obj.userData.finish !== it.finish || obj.userData.style !== styleKey()) {
         if (obj) this.itemGroup.remove(obj);
         obj = buildFurniture(def, { shadows: true, contact: !it.parent, finish: it.finish });
         obj.userData.finish = it.finish;
         obj.userData.def = it.def;
+        obj.userData.style = styleKey();
         obj.userData.pop = 1;
         this.itemGroup.add(obj);
         this.items.set(it.uid, obj);
@@ -498,7 +540,7 @@ export class World {
     const seenW = new Set<string>();
     for (const it of layout.wallItems) {
       seenW.add(it.uid);
-      const key = `${it.def}|${it.wall}|${it.u}|${it.v}|${it.finish ?? ''}`;
+      const key = `${it.def}|${it.wall}|${it.u}|${it.v}|${it.finish ?? ''}|${styleKey()}`;
       let obj = this.wallItems.get(it.uid);
       if (obj && obj.userData.key === key) continue;
       const def = FURNITURE[it.def];
@@ -744,6 +786,7 @@ export class World {
       if (g) {
         const H = this.shape.wallRows * WALL_ROW_HEIGHT;
         g.scale.y = Math.max(0.12 / H, next);
+        for (const child of g.children) if (child.userData.frieze) child.visible = next > 0.6;
       }
       for (const obj of this.wallItems.values()) if (obj.userData.wall === wall.id) obj.visible = next > 0.6 && obj.userData.uid !== this.hiddenUid;
     }

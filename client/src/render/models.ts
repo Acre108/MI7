@@ -7,6 +7,8 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { FINISHES } from '../../../shared/finishes';
 import { FURNITURE } from '../../../shared/catalogue';
 import type { FurnitureDef, Part } from '../../../shared/types';
+import { lowPolyGeometry } from './lowpoly';
+import { lowPoly, styleKey, tone } from './style';
 import { blobTexture, glowTexture, partTexture } from './textures';
 
 const geoCache = new Map<string, THREE.BufferGeometry>();
@@ -38,6 +40,7 @@ function roundedCylinder(rb: number, rt: number, h: number, bevel: number, seg: 
 
 /** Geometry for a part, built at its real size where bevels matter, unit size otherwise. */
 function geometryFor(p: Part): { geo: THREE.BufferGeometry; scale: THREE.Vector3 } {
+  if (lowPoly()) return lowPolyGeometry(p, geoCache);
   const [w, h, d] = p.size;
   const seg = p.seg ?? 0;
   switch (p.s) {
@@ -101,15 +104,17 @@ function geometryFor(p: Part): { geo: THREE.BufferGeometry; scale: THREE.Vector3
 }
 
 export function materialFor(p: Pick<Part, 'c' | 'c2' | 't'>): THREE.Material {
-  const key = `${p.c}|${p.c2 ?? ''}|${p.t ?? 'plain'}`;
+  const key = `${p.c}|${p.c2 ?? ''}|${p.t ?? 'plain'}|${styleKey()}`;
   let m = matCache.get(key);
   if (m) return m;
+  const c = tone(p.c, p.t), c2 = p.c2 && tone(p.c2);
   if (p.t === 'glow') {
-    m = new THREE.MeshStandardMaterial({ color: p.c, emissive: p.c, emissiveIntensity: 0.85, roughness: 0.6 });
+    // Low-poly shades burn a little brighter so the faceted lamp still reads as lit.
+    m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: lowPoly() ? 1.05 : 0.85, roughness: 0.6 });
   } else {
-    const tex = p.t ? partTexture(p.t, p.c, p.c2) : null;
+    const tex = p.t ? partTexture(p.t, c, c2) : null;
     m = new THREE.MeshStandardMaterial({
-      color: tex && !tex.tinted ? '#ffffff' : p.c,
+      color: tex && !tex.tinted ? '#ffffff' : c,
       map: tex?.map ?? null,
       roughness: 0.82,
       metalness: 0,
@@ -124,7 +129,8 @@ export function finishMaterial(id: string | undefined, role: Part['role']) {
   if (!id || !role) return undefined;
   const finish = FINISHES.get(id);
   if (!finish?.roles.includes(role)) return undefined;
-  let material = finishCache.get(id);
+  const key = `${id}|${styleKey()}`;
+  let material = finishCache.get(key);
   if (!material) {
     const [c, c2] = finish.colors;
     const texture = partTexture(finish.pattern, c, c2);
@@ -132,7 +138,7 @@ export function finishMaterial(id: string | undefined, role: Part['role']) {
       color: texture && !texture.tinted ? '#ffffff' : c, map: texture?.map ?? null,
       roughness: { matte: 0.94, soft: 0.7, gloss: 0.23 }[finish.sheen],
     });
-    finishCache.set(id, material);
+    finishCache.set(key, material);
   }
   return material;
 }
@@ -165,7 +171,8 @@ const paintedMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, rou
 const buildingMeshes = new Map<string, THREE.Group>();
 
 function paintedBuilding(def: FurnitureDef) {
-  const cached = buildingMeshes.get(def.id);
+  const cacheKey = `${def.id}|${styleKey()}`;
+  const cached = buildingMeshes.get(cacheKey);
   if (cached) return cached.clone();
   const body = new THREE.Group();
   const pieces = def.parts.map(part => {
@@ -173,7 +180,7 @@ function paintedBuilding(def: FurnitureDef) {
     mesh.updateMatrix();
     const geometry = mesh.geometry.index ? mesh.geometry.toNonIndexed() : mesh.geometry.clone();
     geometry.applyMatrix4(mesh.matrix);
-    const color = new THREE.Color(part.c);
+    const color = new THREE.Color(tone(part.c, part.t));
     const colors = new Float32Array(geometry.attributes.position.count * 3);
     for (let i = 0; i < colors.length; i += 3) color.toArray(colors, i);
     geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
@@ -194,7 +201,7 @@ function paintedBuilding(def: FurnitureDef) {
   });
   body.add(new THREE.Mesh(mergeGeometries(pieces)!, paintedMaterial));
   for (const geometry of pieces) geometry.dispose();
-  buildingMeshes.set(def.id, body);
+  buildingMeshes.set(cacheKey, body);
   return body.clone();
 }
 
@@ -220,6 +227,8 @@ export function buildFurniture(def: FurnitureDef, opts: BuildOptions = {}): THRE
   }
   if (opts.contact && def.kind === 'floor' && !def.rug && !opts.ghost) {
     if (!blobMat.alphaMap) { blobMat.alphaMap = blobTexture(); blobMat.needsUpdate = true; }
+    // Low-poly feet are thinner at the floor, so the contact shadow does more of the work.
+    blobMat.opacity = lowPoly() ? 0.3 : 0.22;
     // Size the shadow to the model's own footprint, not the grid footprint.
     let ex = 0, ez = 0;
     for (const p of def.parts) {
@@ -235,7 +244,7 @@ export function buildFurniture(def: FurnitureDef, opts: BuildOptions = {}): THRE
     g.add(blob);
   }
   if (def.light && !opts.ghost && !opts.noHalo) {
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.55 }));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: lowPoly() ? 0.65 : 0.55 }));
     const glowPart = def.parts.find((p) => p.t === 'glow');
     if (glowPart) {
       halo.position.set(glowPart.at[0], glowPart.at[1] + glowPart.size[1] / 2, glowPart.at[2] + (def.kind === 'wall' ? 0.1 : 0));

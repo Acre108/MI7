@@ -10,6 +10,7 @@ import type { RoomLayout, RoomShape } from '../../../shared/types';
 import { blendFx, stepGround, weatherMix, type GroundState, type WeatherFx, type WeatherKind, type WeatherState } from '../../../shared/weather';
 import { settings, type WeatherDetail } from '../audio';
 import { cloudTexture, dotTexture, puddleTexture } from './textures';
+import { lightBalance } from './style';
 
 // ---------------------------------------------------------------- outdoor materials
 
@@ -336,6 +337,8 @@ export class WeatherView {
       // Indoors the weather only shows as a dimmer sun through the windows.
       sun = 2.1 * (1 - 0.25 * fx.cloud);
     }
+    const balance = lightBalance();
+    hemi *= balance.hemi; sun *= balance.sun;
     this.hemi.intensity += (hemi - this.hemi.intensity) * (Math.abs(this.flash) > 0.01 ? 1 : k);
     this.sun.intensity += (sun - this.sun.intensity) * k;
     this.sun.shadow.intensity += (shadow - this.sun.shadow.intensity) * k;

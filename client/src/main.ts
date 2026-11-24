@@ -161,4 +161,5 @@ net.onStatus = (s) => {
 
 const saved = getToken();
 if (new URLSearchParams(location.search).has('showroom')) import('./showroom').then((m) => m.startShowroom(root));
+else if (new URLSearchParams(location.search).has('reference')) import('./reference').then((m) => m.startReference(root));
 else if (saved) connect(saved); else showLogin(root, onToken);

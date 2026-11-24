@@ -5,7 +5,9 @@ import * as THREE from 'three';
 import { BOTTOMS, NECKWEAR, TOPS } from '../../../shared/clothing';
 import type { AvatarLook, AvatarState } from '../../../shared/types';
 import { blobTexture } from './textures';
+import { facet } from './lowpoly';
 import { buildPart, finishMaterial } from './models';
+import { lowPoly, style } from './style';
 
 const mats = new Map<string, THREE.MeshStandardMaterial>();
 function mat(colour: string, rough = 0.8) {
@@ -31,6 +33,45 @@ const G = {
   bib: new THREE.BoxGeometry(0.16, 0.13, 0.04),
   stripe: new THREE.CylinderGeometry(0.152, 0.152, 0.025, 18),
 };
+
+// ---------------------------------------------------------------- low-poly heads
+// Both trial heads share one ten-sided silhouette, with a broad plane facing front and
+// the eye line in the middle of a band. 'planes' shades each facet flat; 'soft' smooths
+// the same facets, so the comparison is only about how the face turns into shadow.
+const HEAD_R = 0.27, HEAD_SCALE: [number, number, number] = [1, 0.95, 0.95];
+const lowHeads = new Map<string, THREE.BufferGeometry>();
+function headGeometry() {
+  if (!lowPoly()) return G.head;
+  let g = lowHeads.get(style.head);
+  if (!g) {
+    g = new THREE.SphereGeometry(HEAD_R, 10, 7, Math.PI / 2 - Math.PI / 10);
+    if (style.head === 'planes') g = facet(g);
+    lowHeads.set(style.head, g);
+  }
+  return g;
+}
+
+/** Depth for a face feature authored against the round head. On the faceted head the
+ *  feature keeps the same depth relative to the surface, found by a ray from the front. */
+const faceDepth = new Map<string, number>();
+const faceRay = new THREE.Raycaster();
+function onFace(x: number, y: number, z: number) {
+  if (!lowPoly()) return z;
+  const key = `${style.head}|${x}|${y}|${z}`;
+  let out = faceDepth.get(key);
+  if (out === undefined) {
+    const head = new THREE.Mesh(headGeometry());
+    head.scale.set(...HEAD_SCALE);
+    head.updateMatrixWorld();
+    faceRay.set(new THREE.Vector3(x, y, 1), new THREE.Vector3(0, 0, -1));
+    const [ry, rz] = [HEAD_R * HEAD_SCALE[1], HEAD_R * HEAD_SCALE[2]];
+    const round = rz * Math.sqrt(Math.max(0, 1 - (x / HEAD_R) ** 2 - (y / ry) ** 2));
+    const hit = faceRay.intersectObject(head)[0]?.point.z ?? round;
+    out = hit + (z - round);
+    faceDepth.set(key, out);
+  }
+  return out;
+}
 
 function shade(hex: string, amt: number) {
   const c = new THREE.Color(hex);
@@ -141,18 +182,18 @@ export class AvatarModel {
     }
     // head
     this.head.position.set(0, 0.8, 0);
-    add(this.head, G.head, skin, 0, 0, 0, [1, 0.95, 0.95]);
+    add(this.head, headGeometry(), skin, 0, 0, 0, HEAD_SCALE);
     const eyeMat = mat('#3a2f33', 0.4);
-    add(this.head, G.eye, eyeMat, -0.09, 0.0, 0.24, [1, 1.3, 0.6]);
-    add(this.head, G.eye, eyeMat, 0.09, 0.0, 0.24, [1, 1.3, 0.6]);
+    add(this.head, G.eye, eyeMat, -0.09, 0.0, onFace(-0.09, 0, 0.24), [1, 1.3, 0.6]);
+    add(this.head, G.eye, eyeMat, 0.09, 0.0, onFace(0.09, 0, 0.24), [1, 1.3, 0.6]);
     const cheekMat = new THREE.MeshBasicMaterial({ color: '#f29a9a', transparent: true, opacity: 0.45, depthWrite: false });
     for (const side of [-1, 1]) {
       const ch = new THREE.Mesh(G.cheek, cheekMat);
-      ch.position.set(side * 0.15, -0.06, 0.215);
+      ch.position.set(side * 0.15, -0.06, onFace(side * 0.15, -0.06, 0.215));
       ch.rotation.y = side * 0.55;
       this.head.add(ch);
     }
-    const smile = add(this.head, G.smile, eyeMat, 0, -0.07, 0.25);
+    const smile = add(this.head, G.smile, eyeMat, 0, -0.07, onFace(0, -0.07, 0.25));
     smile.rotation.z = Math.PI;
     this.buildHair(l, hair, add);
     this.body.add(this.head);
