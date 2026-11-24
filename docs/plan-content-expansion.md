@@ -31,6 +31,8 @@ The benchmark used 200 cabin cards in headless Chrome with software WebGL, alter
 
 **Acceptance check.** Load an old avatar, earn one accessory, equip it, and reconnect. Confirm another player sees it in the correct place while walking and sitting. Confirm an unowned accessory cannot be equipped and a player with an old save can still change clothes.
 
+**Wardrobe verification.** The Rosy Neckerchief unlocks when Four Humours scores a Sanguine result. Returning players can earn it on a retake. The editor lists the earning condition until the player owns it. A two-player production-client check verified server rejection before earning, persistence after reconnecting, and the neck attachment on a visitor's screen during walking, sitting, and removal. The SQLite regression test also covers a saved player with no wardrobe field.
+
 ## 4. Materials and finishes
 
 Materials today are whole-room floor and wall coverings (`MATERIALS_LIST` in `shared/catalogue.ts`, applied through `edit.material`). Finishes are the new kind: a texture applied to one placed object or one garment.

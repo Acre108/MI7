@@ -1,6 +1,7 @@
 // Tokens, inventory and set bonuses. All grants happen here, on the server.
 
 import { FURNITURE, MATERIALS, THEMES } from '../shared/catalogue';
+import { GARMENTS } from '../shared/clothing';
 import type { Reward, UserProfile } from '../shared/types';
 import type { UserData, UserRow } from './store';
 
@@ -9,7 +10,7 @@ export function toProfile(row: UserRow): UserProfile {
   return {
     id: row.id, username: row.username, avatar: d.avatar, tokens: d.tokens, inventory: d.inventory,
     materials: d.materials, collection: d.collection, bonuses: d.bonuses, apartmentId: d.apartmentId, isNew: d.isNew,
-    traits: d.traits ?? {}, traitsPublic: d.traitsPublic ?? true,
+    traits: d.traits ?? {}, traitsPublic: d.traitsPublic ?? true, wardrobe: d.wardrobe ?? [],
   };
 }
 
@@ -52,15 +53,17 @@ export function diminishing(d: UserData, key: string, now = Date.now()): number 
   return mult;
 }
 
-export function grant(d: UserData, r: { tokens: number; items?: string[]; materials?: string[]; label: string; multiplier?: number }): Reward {
+export function grant(d: UserData, r: { tokens: number; items?: string[]; materials?: string[]; garments?: string[]; label: string; multiplier?: number }): Reward {
   const tokens = Math.max(0, Math.round(r.tokens));
   d.tokens += tokens;
   const items = (r.items ?? []).filter((id) => FURNITURE[id]);
   for (const id of items) addItem(d, id);
   const materials = (r.materials ?? []).filter((id) => MATERIALS[id] && !d.materials.includes(id));
   d.materials.push(...materials);
+  const garments = GARMENTS.filter(g => r.garments?.includes(g.id) && !d.wardrobe?.includes(g.id)).map(g => g.id);
+  if (garments.length) (d.wardrobe ??= []).push(...garments);
   const bonusItems = checkSets(d);
-  return { tokens, items, materials, bonusItems, label: r.label, multiplier: r.multiplier ?? 1 };
+  return { tokens, items, materials, garments, bonusItems, label: r.label, multiplier: r.multiplier ?? 1 };
 }
 
 export function buy(d: UserData, id: string, kind: 'item' | 'material'): string | null {

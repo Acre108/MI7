@@ -2,8 +2,10 @@
 // bouncy walk, wave, dance and sit animations.
 
 import * as THREE from 'three';
+import { BOTTOMS, NECKWEAR, TOPS } from '../../../shared/clothing';
 import type { AvatarLook, AvatarState } from '../../../shared/types';
 import { blobTexture } from './textures';
+import { buildPart } from './models';
 
 const mats = new Map<string, THREE.MeshStandardMaterial>();
 function mat(colour: string, rough = 0.8) {
@@ -84,6 +86,8 @@ export class AvatarModel {
   }
 
   private build(l: AvatarLook) {
+    const topRecipe = TOPS.find(g => g.id === l.top)?.recipe;
+    const bottomRecipe = BOTTOMS.find(g => g.id === l.bottom)?.recipe;
     const skin = mat(l.skin);
     const top = mat(l.topColor);
     const bottom = mat(l.bottomColor);
@@ -101,36 +105,36 @@ export class AvatarModel {
     // legs pivot at the hip
     for (const [leg, side] of [[this.legL, -1], [this.legR, 1]] as const) {
       leg.position.set(side * 0.075, 0.24, 0);
-      const legMat = l.bottom === 'trousers' ? bottom : skin;
+      const legMat = bottomRecipe === 'trousers' ? bottom : skin;
       add(leg, G.limb, legMat, 0, -0.1, 0);
       add(leg, G.foot, shoe, 0, -0.2, 0.03, [1, 0.7, 1.25]);
       this.body.add(leg);
     }
     // hips / bottoms
-    if (l.bottom === 'skirt') add(this.body, G.skirt, bottom, 0, 0.27, 0);
+    if (bottomRecipe === 'skirt') add(this.body, G.skirt, bottom, 0, 0.27, 0);
     else add(this.body, G.sphere, bottom, 0, 0.28, 0, [0.16, 0.09, 0.13]);
-    if (l.bottom === 'shorts') {
+    if (bottomRecipe === 'shorts') {
       add(this.body, G.limb, bottom, -0.075, 0.2, 0, [1.25, 0.45, 1.25]);
       add(this.body, G.limb, bottom, 0.075, 0.2, 0, [1.25, 0.45, 1.25]);
     }
     // torso
-    const torsoMat = l.top === 'pinafore' ? mat('#fbf7f1') : top;
+    const torsoMat = topRecipe === 'pinafore' ? mat('#fbf7f1') : top;
     add(this.body, G.torso, torsoMat, 0, 0.4, 0, [1, 0.85, 0.85]);
-    if (l.top === 'stripe') {
+    if (topRecipe === 'stripe') {
       for (const y of [0.34, 0.41, 0.48]) add(this.body, G.stripe, mat('#fbf7f1'), 0, y, 0, [1, 1, 0.86]);
     }
-    if (l.top === 'pinafore') {
+    if (topRecipe === 'pinafore') {
       add(this.body, G.sphere, top, 0, 0.36, 0, [0.158, 0.11, 0.133]);
       add(this.body, G.bib, top, 0, 0.45, 0.11);
     }
-    if (l.top === 'hoodie') {
+    if (topRecipe === 'hoodie') {
       const hood = add(this.body, G.hood, top, 0, 0.55, -0.06);
       hood.rotation.x = Math.PI / 2.4;
     }
     // arms pivot at the shoulder
     for (const [arm, side] of [[this.armL, -1], [this.armR, 1]] as const) {
       arm.position.set(side * 0.17, 0.5, 0);
-      const sleeve = add(arm, G.arm, l.top === 'pinafore' ? mat('#fbf7f1') : top, 0, -0.08, 0);
+      const sleeve = add(arm, G.arm, torsoMat, 0, -0.08, 0);
       sleeve.rotation.z = side * 0.18;
       add(arm, G.hand, skin, side * 0.03, -0.19, 0);
       this.body.add(arm);
@@ -152,6 +156,14 @@ export class AvatarModel {
     smile.rotation.z = Math.PI;
     this.buildHair(l, hair, add);
     this.body.add(this.head);
+    const accessory = NECKWEAR.find(g => g.id === l.neck);
+    if (accessory) {
+      const neck = new THREE.Group();
+      neck.name = 'neck';
+      neck.position.y = 0.54;
+      for (const part of accessory.parts) neck.add(buildPart(part));
+      this.body.add(neck);
+    }
   }
 
   private buildHair(l: AvatarLook, hair: THREE.Material, add: (p: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, s?: [number, number, number]) => THREE.Mesh) {

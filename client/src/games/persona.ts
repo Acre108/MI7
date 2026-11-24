@@ -2,6 +2,7 @@
 // so results and rewards can't be invented on the client.
 
 import { outcomeLabel, scoreRange, type PersonaQuiz } from '../../../shared/personality';
+import { GARMENTS } from '../../../shared/clothing';
 import { sfx } from '../audio';
 import { net } from '../net';
 import { btn, h, icon, modal, toast } from '../ui/dom';
@@ -18,11 +19,11 @@ export function openPersona(quiz: PersonaQuiz, onDone?: () => void) {
     body.replaceChildren(h('p', { class: 'muted-text', style: { textAlign: 'center' } }, 'Working you out…'));
     try {
       const res = await net.request('persona.submit', { quizId: quiz.id, ...p });
-      showResult(res.outcome, res.scores, res.reward.tokens, res.reward.label);
+      showResult(res.outcome, res.scores, res.reward.tokens, res.reward.label, res.reward.garments ?? []);
     } catch (e) { toast((e as Error).message, 'warn'); m.close(); }
   };
 
-  const showResult = (outcome: string, scores: Record<string, number>, tokens: number, label: string) => {
+  const showResult = (outcome: string, scores: Record<string, number>, tokens: number, label: string, garments: string[]) => {
     sfx.chime();
     const o = quiz.outcomes[outcome];
     const bars = quiz.showBars || quiz.kind === 'axes' ? drawBars(quiz, scores) : null;
@@ -33,6 +34,7 @@ export function openPersona(quiz: PersonaQuiz, onDone?: () => void) {
         h('h3', { class: 'persona-name' }, outcomeLabel(quiz.id, outcome)),
         h('p', null, o?.blurb ?? ''),
         bars,
+        ...GARMENTS.filter(g => garments.includes(g.id)).map(g => h('p', null, `${g.name} added to your wardrobe. Equip it in Your look.`)),
         h('div', { class: 'row tight persona-reward' }, icon('pebble', 20), h('b', null, `+${tokens}`), h('small', { class: 'muted-text' }, label)),
         h('small', { class: 'muted-text' }, quiz.basedOn, '. Just for fun, not a diagnosis.')),
       h('div', { class: 'row end' },

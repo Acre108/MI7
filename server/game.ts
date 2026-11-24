@@ -10,7 +10,7 @@ import {
 } from '../shared/placement';
 import { CHAT_MAX, GUESTBOOK_MAX, WALK_SPEED, type Op, type Requests, type RoomSnapshot, type ServerEvent } from '../shared/protocol';
 import { SHAPES } from '../shared/rooms';
-import { validLook } from '../shared/avatar';
+import { ownsLook, validLook } from '../shared/avatar';
 import type { Access, ChatMessage, DirectoryEntry, Occupant, PlacedItem, RoomRecord, RoomShape, Rot } from '../shared/types';
 import { answerQuiz, endMemory, flipMemory, quizList, startMemory, startQuiz, submitPersona } from './activities';
 import { buy, takeItem, addItem, toProfile } from './economy';
@@ -300,6 +300,7 @@ export class Game {
 
     'avatar.update': (c, { avatar }) => {
       if (!validLook(avatar)) err("That look isn't available");
+      if (!ownsLook(avatar, c.user.data.wardrobe ?? [])) err('Earn that garment before wearing it');
       c.user.data.avatar = { ...avatar };
       c.user.data.isNew = false;
       this.saveUser(c);

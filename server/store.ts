@@ -8,6 +8,7 @@ import { dirname } from 'node:path';
 import type { AvatarLook, GuestbookPost, RoomRecord } from '../shared/types';
 
 export interface UserData {
+  wardrobe?: string[];
   avatar: AvatarLook;
   tokens: number;
   inventory: Record<string, number>;

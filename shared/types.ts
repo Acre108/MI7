@@ -11,8 +11,8 @@ export type RoomKind = 'apartment' | 'public';
 // ---------------------------------------------------------------- avatars
 
 export type HairStyle = 'crop' | 'bob' | 'bun' | 'curly' | 'tuft' | 'none';
-export type TopStyle = 'tee' | 'hoodie' | 'stripe' | 'pinafore';
-export type BottomStyle = 'trousers' | 'shorts' | 'skirt';
+export type TopStyle = import('./clothing').GarmentId<'top'>;
+export type BottomStyle = import('./clothing').GarmentId<'bottom'>;
 
 export interface AvatarLook {
   skin: string;
@@ -22,6 +22,7 @@ export interface AvatarLook {
   topColor: string;
   bottom: BottomStyle;
   bottomColor: string;
+  neck?: import('./clothing').GarmentId<'neck'>;
 }
 
 // ---------------------------------------------------------------- room shapes
@@ -179,6 +180,7 @@ export interface ThemeDef {
 // ---------------------------------------------------------------- live state
 
 export interface UserProfile {
+  wardrobe: string[];
   id: string;
   username: string;
   avatar: AvatarLook;
@@ -269,6 +271,7 @@ export interface QuizQuestionPublic {
 }
 
 export interface Reward {
+  garments?: string[];
   tokens: number;
   items: string[];
   materials: string[];

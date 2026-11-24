@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { BOTTOM_STYLES, CLOTH_COLOURS, HAIR_COLOURS, HAIR_STYLES, SKIN_TONES, STYLE_LABELS, TOP_STYLES } from '../../../shared/avatar';
 import type { AvatarLook } from '../../../shared/types';
+import { BOTTOMS, canWear, GARMENTS, NECKWEAR, TOPS } from '../../../shared/clothing';
 import { sfx } from '../audio';
 import { net } from '../net';
 import { AvatarModel } from '../render/avatar';
@@ -48,11 +49,21 @@ export function openAvatarEditor(firstTime = false) {
   const chips = (key: keyof AvatarLook, values: string[]) => values.map((v) => h('button', {
     class: `chip-btn ${look[key] === v ? 'on' : ''}`, onclick: () => { sfx.click(); (look as any)[key] = v; refresh(); },
   }, STYLE_LABELS[v] ?? v));
+  const garmentChip = (g: typeof GARMENTS[number]) => {
+    const available = canWear(g, state.profile!.wardrobe ?? []);
+    return h('button', {
+      class: `chip-btn ${look[g.slot] === g.id ? 'on' : ''}`, disabled: !available,
+      onclick: () => { sfx.click(); Object.assign(look, { [g.slot]: g.id }); refresh(); },
+    }, g.name, !available && g.availability !== 'free' ? ` · ${g.availability.label}` : '');
+  };
   const draw = () => opts.replaceChildren(
     row('Skin', swatches('skin', SKIN_TONES)),
     row('Hair', chips('hair', HAIR_STYLES)), row('', swatches('hairColor', HAIR_COLOURS)),
-    row('Top', chips('top', TOP_STYLES)), row('', swatches('topColor', CLOTH_COLOURS)),
-    row('Bottoms', chips('bottom', BOTTOM_STYLES)), row('', swatches('bottomColor', CLOTH_COLOURS)),
+    row('Top', TOPS.map(garmentChip)), row('', swatches('topColor', CLOTH_COLOURS)),
+    row('Bottoms', BOTTOMS.map(garmentChip)), row('', swatches('bottomColor', CLOTH_COLOURS)),
+    row('Neckwear', [h('button', { class: `chip-btn ${look.neck ? '' : 'on'}`, onclick: () => {
+      sfx.click(); delete look.neck; refresh();
+    } }, 'None'), ...NECKWEAR.map(garmentChip)]),
   );
   draw();
   const body = h('div', { class: 'avatar-editor' },
