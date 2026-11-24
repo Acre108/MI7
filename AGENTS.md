@@ -15,7 +15,7 @@ How the renderer copes (`client/src/render/world.ts`):
 
 Rules that follow from this:
 
-1. **Put walls only on the north and west edges.** An x-axis wall goes at `z: 0` and a z-axis wall at `x: 0`. A wall anywhere else blocks the view instead of cutting away. The door's first step (`Game.enter`) relies on the same rule. The `rooms have walls only where they can cut away` test enforces it. If a location needs an enclosed south or east side, change the wall model and that test first.
+1. **Put walls only on the north and west edges.** An x-axis wall goes at `z: 0` and a z-axis wall at `x: 0`. A wall anywhere else blocks the view instead of cutting away. The door's first step (`Game.enter`) relies on the same rule. The `room shapes follow the rotation rules` test in `tests/rooms.test.ts` enforces it. If a location needs an enclosed south or east side, change the wall model and that test first.
 2. **Close the open edges with something low.** Use a hedge, fence or the diorama base's lip, not a wall. The Court's hedge (`setRoom`) is the example to follow. Open edges come to the front when the view turns.
 3. **Make buildings and big structures furniture.** Floor items with an accurate `height` let the fade work. Set `height` to the model's real top, roof and chimney included. An under-reported height means the building never fades and hides the player.
 4. **Model all four sides.** Give buildings finished backs and sides, roofs on every face, and no flat cardboard fronts. Don't rely on something visible from one side only, such as a sign's text, to tell players anything.
@@ -36,7 +36,37 @@ Rules that follow from this:
   - nothing tall is left solid in front of them
   - walls facing the camera are stubs
   - no unfinished back faces or bare edges show
-- Run `npm test`. The wall-placement and room tests cover rule 1 and check that the fixed pieces fit and every tile can be reached.
+- Register a new shared space in `PUBLIC_LAYOUTS` (`shared/rooms.ts`). The server seeds it from that list, and `tests/rooms.test.ts` automatically checks that:
+  - every fixed piece and wall item fits
+  - every material exists
+  - the door tile is open
+  - every open tile can be reached from the door
+
+  The same file checks the shape rules for every room: rule 1, ground data, water and beds off the walkable mask, and areas that don't overlap.
+- Run `npm test`.
+
+## Adding a minigame
+
+A new game needs three pieces:
+1. **A listing in `shared/minigames.ts`.** Give it rules, a `winRule`, and a `card()` that writes the Play text from those rules. Never hand-write numbers into instructions.
+2. **A server module in `server/minigames/`,** registered in `index.ts`. Keep its sessions in a `SessionStore`, so the shared lifecycle applies: one live session per player, paid once, swept after expiry, and released on disconnect. Pay through `grant()`.
+3. **A screen,** registered in `client/src/games/registry.ts`.
+
+The prize is a keepsake with `source: game('<id>', label)`, and its label quotes the winning threshold. `tests/minigames.test.ts` checks that the listing, the handlers and the prize agree.
+
+## Tests
+
+- Tests live in `tests/*.test.ts`:
+  - `rules`: catalogue, placement, economy and quizzes
+  - `rooms`
+  - `weather`
+  - `minigames`
+  - `pets`
+  - `wardrobe`
+  - `finishes`
+- Shared fixtures (`emptyLayout`, `testUser`, `assertUniqueIds`) are in `tests/helpers.ts`. Use them rather than writing new ones.
+- Test rules, not content. Work out prices, bonuses and counts from the definitions, and don't hard-code a number that changes whenever someone moves a bench.
+- A test should be able to fail. Before relying on a new one, break the code it guards, check that the test fails, then put the code back.
 
 ## Working alongside other agents
 

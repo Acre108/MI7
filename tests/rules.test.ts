@@ -1,4 +1,5 @@
-// Unit tests for the shared rules and the server-side economy.
+// Unit tests for the catalogue, placement rules, quizzes and the server-side economy.
+// Rooms, weather and minigames have their own files.
 // Run with: npm test
 
 import assert from 'node:assert/strict';
@@ -6,44 +7,18 @@ import { test } from 'node:test';
 import { FURNITURE, FURNITURE_LIST, FURNITURE_SECTIONS, furnitureInSection, MATERIALS, MATERIALS_LIST, STARTER_INVENTORY, STARTER_MATERIALS, THEMES, THEME_BY_ID } from '../shared/catalogue';
 import { filterText } from '../shared/filter';
 import { findPath } from '../shared/pathfinding';
+import { PERSONA_QUIZZES, PERSONA_BY_ID, scorePersona, starSign } from '../shared/personality';
 import { blockedTiles, cells, checkFloor, checkWall, localToWorld, relocateChildren, seatAt, worldToLocal } from '../shared/placement';
-import { defaultApartmentLayout, SHAPES } from '../shared/rooms';
-import { villageLayout, villageShape } from '../shared/village';
-import type { RoomLayout, Rot } from '../shared/types';
-import { answerQuiz, flipMemory, MEMORY, startMemory, startQuiz } from '../server/activities';
+import { SHAPES } from '../shared/rooms';
+import type { Rot } from '../shared/types';
+import { answerQuiz, canAwardPersonaPrize, quizList, startQuiz, submitPersona } from '../server/activities';
 import { QUIZZES, QUIZ_BY_ID } from '../server/data/quizzes';
 import { buy, checkSets, diminishing } from '../server/economy';
-import type { UserData } from '../server/store';
+import { assertUniqueIds, emptyLayout as empty, testUser as user } from './helpers';
 
 const shape = SHAPES.apartment;
-test('Willow Lane fixtures fit and its pavements, square and pond walk connect to the gate', () => {
-  const layout = villageLayout();
-  const placed: RoomLayout = { ...layout, items: [] };
-  for (const item of layout.items) {
-    const check = checkFloor(villageShape, placed, item);
-    assert.ok(check.ok, `${item.uid}: ${!check.ok && check.reason}`);
-    placed.items.push(item);
-  }
-  const blocked = blockedTiles(villageShape, layout);
-  const gate: [number, number] = [villageShape.door.x, villageShape.door.z];
-  for (const [z, row] of villageShape.mask!.entries()) {
-    assert.equal(row.length, villageShape.width);
-    for (let x = 0; x < row.length; x++) {
-      if (row[x] === '#' && !blocked.has(`${x},${z}`)) assert.ok(findPath(villageShape, blocked, gate, [x, z]), `unreachable ${x},${z}`);
-    }
-  }
-  assert.equal(findPath(villageShape, blocked, gate, [38, 14]), null);
-  assert.equal(findPath(villageShape, blocked, gate, [47, 8])?.length, 47);
-});
-const empty = (): RoomLayout => ({ floor: 'oak-planks', wall: 'buttermilk-plaster', items: [], wallItems: [] });
 
-function assertUniqueIds(kind: string, definitions: { id: string }[]) {
-  const seen = new Set<string>();
-  for (const { id } of definitions) {
-    assert.ok(!seen.has(id), `Duplicate ${kind} ID: ${id}`);
-    seen.add(id);
-  }
-}
+// ---------------------------------------------------------------- catalogue
 
 test('catalogue is complete and consistent', () => {
   assertUniqueIds('furniture', FURNITURE_LIST);
@@ -53,7 +28,7 @@ test('catalogue is complete and consistent', () => {
   for (const id of Object.keys(STARTER_INVENTORY)) assert.ok(Object.hasOwn(FURNITURE, id), `Unknown starter item: ${id}`);
   for (const id of STARTER_MATERIALS) assert.ok(Object.hasOwn(MATERIALS, id), `Unknown starter material: ${id}`);
   for (const d of [...FURNITURE_LIST, ...MATERIALS_LIST]) {
-    // Fixtures (the Court's benches and lamps) belong to no shop section on purpose.
+    // Fixtures (benches, lamp posts, shopfronts) belong to no shop section on purpose.
     const known = 'parts' in d ? d.theme === 'fixtures' || FURNITURE_SECTIONS.some((section) => section.id === d.theme) : Object.hasOwn(THEME_BY_ID, d.theme);
     assert.ok(known, `${d.id}: unknown theme ${d.theme}`);
     if (d.source?.type === 'persona') {
@@ -73,16 +48,24 @@ test('catalogue is complete and consistent', () => {
   for (const d of FURNITURE_LIST) {
     assert.ok(d.parts.length > 0, `${d.id} has parts`);
     if (d.small) assert.deepEqual(d.size, [1, 1], `${d.id} small items are 1x1`);
-    if (d.price === null && d.theme !== 'fixtures') assert.ok(d.source, `${d.id} unpurchasable items say where they come from`);
+    if (d.theme === 'fixtures') {
+      // Fixtures furnish shared spaces: never sold, never on a shelf, so never owned.
+      assert.equal(d.price, null, `${d.id}: fixtures are not for sale`);
+      assert.ok(!FURNITURE_SECTIONS.some((s) => furnitureInSection(s.id).includes(d)), `${d.id}: fixtures are not on a shelf`);
+    } else if (d.price === null) assert.ok(d.source, `${d.id} unpurchasable items say where they come from`);
   }
 });
 
 test('catalogue shelves and set membership are independent', () => {
-  const cabin = furnitureInSection('cabin');
-  assert.ok(cabin.includes(FURNITURE['spindle-chair']));
-  assert.ok(!THEME_BY_ID.cabin.items.includes('spindle-chair'));
-  assert.ok(cabin.includes(FURNITURE['wood-stove']));
-  assert.ok(furnitureInSection('keepsakes').includes(FURNITURE['wood-stove']));
+  for (const t of THEMES) {
+    const shelf = furnitureInSection(t.id);
+    for (const id of t.items) assert.ok(shelf.includes(FURNITURE[id]), `${id} is on the ${t.id} shelf`);
+  }
+  // A shelf can carry pieces that aren't part of its set (so adding one never changes a set).
+  assert.ok(THEMES.some((t) => furnitureInSection(t.id).some((d) => !t.items.includes(d.id) && d.id !== t.bonus)), 'some shelf has an extra piece');
+  // Earned pieces also show on Keepsakes, which has no set to complete.
+  const keepsakes = furnitureInSection('keepsakes');
+  for (const d of FURNITURE_LIST) if (d.source?.type === 'quiz' || d.source?.type === 'minigame') assert.ok(keepsakes.includes(d), `${d.id} is a keepsake`);
   assert.equal(FURNITURE_SECTIONS.find((s) => s.id === 'keepsakes')?.set, undefined);
 });
 
@@ -106,16 +89,7 @@ test('trivia banks have playable questions and valid prize references', () => {
   }
 });
 
-test('default apartment layout is valid', () => {
-  const layout = defaultApartmentLayout();
-  const check: RoomLayout = empty();
-  for (const it of layout.items) {
-    const r = checkFloor(shape, check, it);
-    assert.ok(r.ok, `${it.def}: ${!r.ok && r.reason}`);
-    check.items.push(it);
-  }
-  for (const w of layout.wallItems) assert.ok(checkWall(shape, check, w).ok);
-});
+// ---------------------------------------------------------------- placement and pathfinding
 
 test('footprints rotate and cells map back and forth', () => {
   const sofa = FURNITURE['pill-sofa']; // 2×1
@@ -202,14 +176,12 @@ test('word filter masks bad words but leaves innocent ones', () => {
   }
 });
 
-function user(tokens = 100): UserData {
-  return { avatar: {} as any, tokens, inventory: {}, materials: [], collection: [], bonuses: [], apartmentId: 'x', isNew: false, activity: {} };
-}
+// ---------------------------------------------------------------- economy
 
 test('shop: prices, exclusives and owned materials', () => {
   const u = user(100);
   assert.equal(buy(u, 'log-stool', 'item'), null);
-  assert.equal(u.tokens, 60);
+  assert.equal(u.tokens, 100 - FURNITURE['log-stool'].price!);
   assert.equal(u.inventory['log-stool'], 1);
   assert.match(buy(u, 'wood-stove', 'item')!, /not for sale/i);
   assert.match(buy(u, 'quilted-bed', 'item')!, /not enough/i);
@@ -221,12 +193,12 @@ test('shop: prices, exclusives and owned materials', () => {
 
 test('completing a set grants its bonus once', () => {
   const u = user();
-  const cabin = THEMES.find((t) => t.id === 'cabin')!;
+  const cabin = THEME_BY_ID.cabin;
   u.collection = cabin.items.slice(0, -1);
   assert.deepEqual(checkSets(u), []);
   u.collection.push(cabin.items.at(-1)!);
-  assert.deepEqual(checkSets(u), ['long-clock']);
-  assert.equal(u.inventory['long-clock'], 1);
+  assert.deepEqual(checkSets(u), [cabin.bonus]);
+  assert.equal(u.inventory[cabin.bonus], 1);
   assert.deepEqual(checkSets(u), []);
 });
 
@@ -249,39 +221,7 @@ test('quiz is scored on the server, in order, without leaking answers', () => {
   assert.throws(() => answerQuiz(u, 'u1', s.sessionId, 0, 0), /finished/, 'a finished quiz cannot be replayed for more');
 });
 
-test('memory game: server deals the cards and pays out on completion', () => {
-  assert.ok(Object.hasOwn(FURNITURE, MEMORY.exclusive), `Unknown memory prize: ${MEMORY.exclusive}`);
-  const u = user(0);
-  const s = startMemory('u2');
-  // Learn every face by flipping cards in pairs (each pair counts as a move).
-  const faces: number[] = [];
-  for (let i = 0; i < s.cards; i += 2) {
-    const a = flipMemory(u, 'u2', s.sessionId, i);
-    faces[i] = a.face;
-    const b = flipMemory(u, 'u2', s.sessionId, i + 1);
-    faces[i + 1] = b.face;
-    if (b.done) break;
-  }
-  assert.equal(faces.filter((f) => f !== undefined).length, 16);
-  // Now match the remaining pairs.
-  const byFace = new Map<number, number[]>();
-  faces.forEach((f, i) => byFace.set(f, [...(byFace.get(f) ?? []), i]));
-  let reward;
-  for (const [, [i, j]] of byFace) {
-    try {
-      flipMemory(u, 'u2', s.sessionId, i);
-      const r = flipMemory(u, 'u2', s.sessionId, j);
-      if (r.reward) reward = r.reward;
-    } catch { /* pair already matched in the first sweep */ }
-  }
-  assert.ok(reward, 'finishing pays out');
-  assert.ok(u.tokens >= 30);
-  assert.throws(() => flipMemory(u, 'u2', s.sessionId, 0), /finished/);
-});
-
 // ---------------------------------------------------------------- personality quizzes
-import { PERSONA_QUIZZES, PERSONA_BY_ID, scorePersona, starSign } from '../shared/personality';
-import { canAwardPersonaPrize, quizList, submitPersona } from '../server/activities';
 
 test('personality quizzes have unique IDs and reachable results', () => {
   assertUniqueIds('personality quiz', PERSONA_QUIZZES);
@@ -390,210 +330,4 @@ test('personality rewards: generous first time, small after, and only the outcom
   assert.equal(again.reward.tokens, 5);
   assert.deepEqual(u.traits, { 'star-sign': 'leo' }, 'no birthday kept');
   assert.throws(() => submitPersona(u, 'nope', []));
-});
-
-// ---------------------------------------------------------------- weather and the Court
-import { coveredTiles } from '../shared/placement';
-import { COURT_ID, courtLayout } from '../shared/rooms';
-import {
-  blendFx, groundAt, kindForSlot, RAMP_MS, seasonAt, SEASON_ODDS, SLOT_MS, WEATHER_EDGES, WEATHER_KINDS,
-  weatherAt, weatherIntensity, weatherMix, weatherSlotAt, type WeatherKind,
-} from '../shared/weather';
-
-const WX = { seed: 'test-sky' };
-const JAN_1 = Date.UTC(2026, 0, 1);
-
-test('weather is a pure function of the clock and the seed', () => {
-  const t = JAN_1 + 123_456_789;
-  assert.deepEqual(weatherAt(t, WX), weatherAt(t, WX));
-  assert.deepEqual(weatherAt(t, WX), weatherAt(t, { seed: 'test-sky' }), 'a fresh options object gives the same sky');
-  const a = weatherSlotAt(t, WX), b = weatherSlotAt(t, { seed: 'another-sky' });
-  assert.equal(a.since, b.since);
-  assert.ok(a.since <= t && t < a.until && a.until - a.since === SLOT_MS);
-  // A different seed gives a different year.
-  let same = 0;
-  for (let s = 0; s < 500; s++) if (kindForSlot(JAN_1 / SLOT_MS + s, WX) === kindForSlot(JAN_1 / SLOT_MS + s, { seed: 'another-sky' })) same++;
-  assert.ok(same < 450, `seeds should differ (${same}/500 slots matched)`);
-});
-
-test('weather only changes along the transition graph, and never snows outside winter', () => {
-  const edges = new Set(WEATHER_EDGES.flatMap(([a, b]) => [`${a}>${b}`, `${b}>${a}`]));
-  const start = JAN_1 / SLOT_MS;
-  const epoch = 4 * 72;
-  for (let s = start + 1; s < start + 365 * 72; s++) {
-    const prev = kindForSlot(s - 1, WX), k = kindForSlot(s, WX);
-    if (k === 'snow') assert.equal(seasonAt(s * SLOT_MS), 'winter', `snow at slot ${s}`);
-    // The chain restarts every 4 days, and a season change can end snow abruptly.
-    if (prev === k || s % epoch === 0 || SEASON_ODDS[seasonAt(s * SLOT_MS)][prev] === 0) continue;
-    assert.ok(edges.has(`${prev}>${k}`), `${prev} jumped straight to ${k} at slot ${s}`);
-  }
-  assert.equal(seasonAt(Date.UTC(2026, 0, 10), 'south'), 'summer', 'the southern hemisphere flips the seasons');
-});
-
-test('a year of weather matches each season\'s odds', () => {
-  // Weather is streaky, so one sky's year wanders a few points either way. Pool four
-  // skies to check the chain itself has no bias.
-  const counts: Record<string, Record<WeatherKind, number>> = {};
-  const start = JAN_1 / SLOT_MS;
-  for (const seed of ['sky-a', 'sky-b', 'sky-c', 'sky-d']) for (let s = start; s < start + 365 * 72; s++) {
-    const season = seasonAt(s * SLOT_MS);
-    counts[season] ??= Object.fromEntries(WEATHER_KINDS.map((k) => [k, 0])) as Record<WeatherKind, number>;
-    counts[season][kindForSlot(s, { seed })]++;
-  }
-  for (const [season, c] of Object.entries(counts)) {
-    const total = WEATHER_KINDS.reduce((n, k) => n + c[k], 0);
-    for (const k of WEATHER_KINDS) {
-      const got = (100 * c[k]) / total, want = SEASON_ODDS[season as keyof typeof SEASON_ODDS][k];
-      assert.ok(Math.abs(got - want) <= 3, `${season} ${k}: ${got.toFixed(1)}% vs ${want}%`);
-    }
-  }
-});
-
-test('weather blends smoothly across slot boundaries', () => {
-  const start = JAN_1 / SLOT_MS;
-  // Find a slot where the weather changes.
-  let s = start + 1;
-  while (kindForSlot(s, WX) === kindForSlot(s - 1, WX)) s++;
-  const edge = s * SLOT_MS;
-  const before = weatherMix(weatherSlotAt(edge - 1, WX), edge - 1);
-  const at = weatherMix(weatherSlotAt(edge, WX), edge);
-  assert.deepEqual(blendFx(before), blendFx(at), 'no jump at the boundary');
-  const w = weatherSlotAt(edge, WX);
-  assert.equal(weatherIntensity(w, edge), 0);
-  assert.equal(weatherIntensity(w, edge + RAMP_MS), 1);
-  for (let t = edge; t <= edge + RAMP_MS; t += RAMP_MS / 10) {
-    const mix = weatherMix(w, t);
-    const sum = Object.values(mix).reduce((a, b) => a + b, 0);
-    assert.ok(Math.abs(sum - 1) < 1e-9, 'weights sum to 1');
-    const i = weatherIntensity(w, t);
-    assert.ok(i >= 0 && i <= 1);
-  }
-});
-
-test('the ground soaks in the rain and dries out afterwards', () => {
-  const start = JAN_1 / SLOT_MS;
-  let s = start;
-  while (!(kindForSlot(s, WX) === 'rain' && kindForSlot(s + 1, WX) === 'rain')) s++;
-  const wet = groundAt((s + 1) * SLOT_MS + 5 * 60_000, WX);
-  assert.ok(wet.wet > 0.9, `soaked after a long rain (${wet.wet})`);
-  let d = start;
-  while (![0, 1, 2].every((i) => kindForSlot(d + i, WX) === 'clear')) d++;
-  assert.equal(groundAt((d + 2) * SLOT_MS + 60_000, WX).wet, 0, 'dry after 40 minutes of sun');
-});
-
-test('canopies and eaves keep the rain off', () => {
-  const court = SHAPES.court;
-  const layout = courtLayout();
-  const covered = coveredTiles(court, layout);
-  assert.ok(covered.has('5,0') && covered.has('0,9'), 'the first row along each facade is under the eaves');
-  // The parasol at (8, 8) covers 3×3 around it; the bandstand covers its own 3×3.
-  for (const t of ['7,7', '8,8', '9,9', '3,7', '5,9']) assert.ok(covered.has(t), `${t} is sheltered`);
-  assert.ok(!covered.has('10,5') && !covered.has('6,12'), 'open lawn gets rained on');
-  assert.equal(coveredTiles(court, { ...layout, items: [] }).has('8,8'), false, 'no parasol, no shelter');
-});
-
-test('the Court is a valid outdoor room: fixed pieces fit and every tile is reachable', () => {
-  const court = SHAPES.court;
-  assert.ok(court.outdoor && court.ground?.length === court.depth);
-  for (const row of court.ground!) assert.equal(row.length, court.width);
-  assert.equal(COURT_ID, 'court');
-  const layout = courtLayout();
-  const placed = { ...layout, items: [] as typeof layout.items };
-  for (const it of layout.items) {
-    const check = checkFloor(court, placed, it);
-    assert.ok(check.ok, `${it.uid}: ${!check.ok && check.reason}`);
-    placed.items.push(it);
-  }
-  for (const it of layout.wallItems) {
-    const check = checkWall(court, layout, it, it.uid);
-    assert.ok(check.ok, `${it.uid}: ${!check.ok && check.reason}`);
-  }
-  // Fixtures are never for sale or listed in the shop.
-  for (const it of layout.items) {
-    const def = FURNITURE[it.def];
-    if (def.theme !== 'fixtures') continue;
-    assert.equal(def.price, null);
-    assert.ok(!FURNITURE_SECTIONS.some((s) => furnitureInSection(s.id).includes(def)), `${def.id} is not in the shop`);
-  }
-  const blocked = blockedTiles(court, layout);
-  const door: [number, number] = [court.door.x, court.door.z];
-  let reachable = 0;
-  for (let z = 0; z < court.depth; z++) for (let x = 0; x < court.width; x++) {
-    if (court.mask![z][x] !== '#' || blocked.has(`${x},${z}`) || (x === door[0] && z === door[1])) continue;
-    assert.ok(findPath(court, blocked, door, [x, z]), `tile ${x},${z} is reachable from the door`);
-    reachable++;
-  }
-  assert.ok(reachable > 150, `plenty of room to wander (${reachable} tiles)`);
-  // The pond and the beds are not walkable.
-  assert.equal(findPath(court, blocked, door, [13, 9]), null, 'nobody walks on the pond');
-});
-
-// ---------------------------------------------------------------- rotation (see AGENTS.md)
-test('rooms have walls only where they can cut away', () => {
-  // The renderer hides a wall facing the camera by its axis alone, assuming the room lies
-  // on its +z (x-axis wall) or +x (z-axis wall) side. Anywhere else, a wall would block
-  // the view in two of the four rotations instead of dropping to a stub.
-  for (const shape of Object.values(SHAPES)) {
-    for (const w of shape.walls) {
-      if (w.axis === 'x') assert.equal(w.z, 0, `${shape.id}: wall ${w.id} must sit on the north edge (z = 0)`);
-      else assert.equal(w.x, 0, `${shape.id}: wall ${w.id} must sit on the west edge (x = 0)`);
-      const end = w.axis === 'x' ? w.x + w.length : w.z + w.length;
-      assert.ok(end <= (w.axis === 'x' ? shape.width : shape.depth), `${shape.id}: wall ${w.id} runs off the room`);
-    }
-    assert.ok(shape.walls.some((w) => w.id === shape.door.wall), `${shape.id}: the door is on a real wall`);
-    if (shape.outdoor) {
-      assert.equal(shape.ground?.length, shape.depth, `${shape.id}: one ground row per tile row`);
-      for (const row of shape.ground!) assert.equal(row.length, shape.width, `${shape.id}: ground rows span the width`);
-    }
-  }
-});
-
-// ---------------------------------------------------------------- the Lantern House (interior walls)
-import { lanternHouseLayout, lanternHouseShape } from '../shared/lanternHouse';
-import { areaAt, wallBetween } from '../shared/rooms';
-
-test('interior walls block walking except at their doorways', () => {
-  const house = lanternHouseShape;
-  const none = new Set<string>();
-  assert.ok(wallBetween(house, 7, 1, 8, 1), 'the middle wall separates hall from café');
-  assert.ok(!wallBetween(house, 7, 3, 8, 3), 'except at its doorway');
-  assert.ok(wallBetween(house, 1, 6, 1, 7) && !wallBetween(house, 4, 6, 4, 7), 'the cross wall, and its doorway');
-  // Hall to café goes through the doorway at z = 3, never through the wall.
-  const path = findPath(house, none, [1, 1], [10, 1])!;
-  assert.ok(path, 'hall reaches café');
-  let prev: [number, number] = [1, 1];
-  for (const step of path) {
-    const [x, z] = prev, [nx, nz] = step;
-    assert.ok(!wallBetween(house, x, z, nx, z) && !wallBetween(house, nx, z, nx, nz) && !wallBetween(house, x, z, x, nz) && !wallBetween(house, x, nz, nx, nz), `step ${prev} → ${step} goes through a wall`);
-    prev = step;
-  }
-  assert.ok(path.some(([x, z]) => z === 3 && (x === 7 || x === 8)), 'it uses the doorway');
-  // Furniture can't straddle an interior wall.
-  const empty = { floor: 'oak-planks', wall: 'sage-limewash', items: [], wallItems: [] };
-  assert.equal(checkFloor(house, empty, { def: 'oval-table', x: 7, z: 1, rot: 0 }).ok, false);
-  assert.equal(checkFloor(house, empty, { def: 'oval-table', x: 1, z: 6, rot: 1 }).ok, false);
-  assert.ok(checkFloor(house, empty, { def: 'oval-table', x: 5, z: 1, rot: 0 }).ok, 'beside a wall is fine');
-  assert.equal(areaAt(house, 10, 9)?.name, 'Music room');
-});
-
-test('the Lantern House layout fits and every tile can be reached from the front door', () => {
-  const house = lanternHouseShape;
-  const layout = lanternHouseLayout();
-  const placed = { ...layout, items: [] as typeof layout.items };
-  for (const it of layout.items) {
-    const check = checkFloor(house, placed, it);
-    assert.ok(check.ok, `${it.uid}: ${!check.ok && check.reason}`);
-    placed.items.push(it);
-  }
-  for (const it of layout.wallItems) {
-    const check = checkWall(house, layout, it, it.uid);
-    assert.ok(check.ok, `${it.uid}: ${!check.ok && check.reason}`);
-  }
-  for (const a of house.areas!) assert.ok(MATERIALS[a.floor!], `${a.id}: floor ${a.floor} exists`);
-  const blocked = blockedTiles(house, layout);
-  const door: [number, number] = [house.door.x, house.door.z];
-  for (let z = 0; z < house.depth; z++) for (let x = 0; x < house.width; x++) {
-    if (blocked.has(`${x},${z}`) || (x === door[0] && z === door[1])) continue;
-    assert.ok(findPath(house, blocked, door, [x, z]), `tile ${x},${z} is reachable from the front door`);
-  }
 });

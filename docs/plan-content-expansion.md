@@ -81,6 +81,30 @@ Four Letters now awards the Paper Lantern Floor Lamp for INFJ and the Card-Index
 
 **Acceptance check.** Register a second game with different mechanics. It appears in Play without a bespoke menu card. Both games start, expire, and award prizes independently, and existing Memory clients can still use the same messages.
 
+**Minigame verification.**
+
+*Listing.* Each game is listed in `shared/minigames.ts`: an ID, title, colour, prize, rules, the rule that sets the winning threshold, and a card function that writes the Play text from those rules. The Play panel builds both cards from the listing. A test checks three things for every game: the card and the prize's label quote the current winning threshold, and changing that rule changes the instructions.
+
+*Modules.* Server handlers live in `server/minigames/` (`memory.ts`, `chimes.ts`) and are composed in `index.ts`. `server/game.ts` spreads them in, with each request acting for the connected player through `saveUser`. The client registry `client/src/games/registry.ts` maps game IDs to screens.
+
+*Lifecycle.* Every session follows the same lifecycle (`server/minigames/sessions.ts`):
+- **Start:** each player has one live session per game. Starting again abandons the old one, unpaid.
+- **Actions:** only allowed while the session is live.
+- **Completion:** settles once. A second finish is refused, and the tokens don't change.
+- **Expiry:** a sweep on `Game.onTick` releases a session once its deadline and 30 seconds of grace have passed, even if the player never sends another message. It isn't paid.
+- **Abandonment:** disconnecting releases a player's sessions, unpaid.
+
+*Second game.* Wind Chimes is a listen-and-repeat game. The server writes the tune, extends it by one note per round and gives each round a deadline. It checks each full playback and pays 3 pebbles per note of the longest tune played back. Playing back a 9-note tune wins the Chime Mobile, a wall keepsake, once. The game ends at 12 notes.
+
+*Checks.* A headless Chrome check opened Play and saw both generated cards. It answered one Wind Chimes round correctly and the tune grew from 3 to 4 notes. A deliberate wrong note then replayed the correct tune and paid 9 pebbles, saved to SQLite. Tests cover:
+- perfect runs, including the prize being won only once
+- wrong notes, late answers and malformed answers
+- restarting, expiry inside and after the grace period, and disconnects
+- paying only once
+- the original `memory.*` messages through the composed game handlers
+
+Tide Pool Pairs keeps its messages, rules and rewards. Its +4 and +10 move tiers are now worked out from `perfectMoves`.
+
 ## Delivery order
 
 Land the content checks and catalogue cleanup first. Furniture, floor and wall materials, and quiz authoring can then proceed in parallel with the wardrobe work. Start finishes after part roles are tagged, and pets after the room layout can store them. Neither depends on the wardrobe. Trial a furniture keepsake first, followed by a wearable once ownership and equipping work. Ship one finish and one pet before adding more of either. Schedule the minigame registry alongside the second playable game so its interface reflects two real examples. Expand to the full reward catalogue after these small releases demonstrate saving, reconnecting, and awarding content correctly.

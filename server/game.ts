@@ -16,7 +16,8 @@ import { weatherAt, weatherMix, weatherSlotAt, type WeatherOptions } from '../sh
 import { FINISHES, fitsFurniture, validGarmentFinishes } from '../shared/finishes';
 import { ownsLook, validLook } from '../shared/avatar';
 import type { Access, ChatMessage, DirectoryEntry, Occupant, PlacedItem, RoomRecord, RoomShape, Rot } from '../shared/types';
-import { answerQuiz, endMemory, flipMemory, quizList, startMemory, startQuiz, submitPersona } from './activities';
+import { answerQuiz, quizList, startQuiz, submitPersona } from './activities';
+import { GAME_HANDLERS, GAME_OPS, releasePlayer, sweepSessions, type GameOp, type Player } from './minigames';
 import { buy, takeItem, addItem, toProfile } from './economy';
 import { limits } from './ratelimit';
 import type { Store, UserRow } from './store';
@@ -67,6 +68,7 @@ export class Game {
   constructor(private store: Store, private weather: WeatherOptions = { seed: 'pebble-court' }) {
     for (const [id, layout] of Object.entries(PUBLIC_LAYOUTS)) this.ensurePublicRoom(id, layout);
     this.onTick.push((now) => this.weatherTick(now));
+    this.onTick.push((now) => sweepSessions(now)); // release minigames whose player went quiet
     this.onTick.push((now, rooms) => {
       for (const r of rooms.values()) if (r.occupants.size) r.pets.update(r.shape, r.record.layout, now, false, motion =>
         this.broadcast(r, { t: motion.path.length ? 'pet.move' : 'pet.idle', roomId: r.record.id, motion }));
@@ -145,6 +147,7 @@ export class Game {
     });
     ws.on('close', () => {
       if (this.clients.get(user.id) !== c) return;
+      releasePlayer(user.id); // games in progress are abandoned, unpaid
       this.leaveRoom(c);
       this.clients.delete(user.id);
     });
@@ -160,6 +163,19 @@ export class Game {
       const c = this.clients.get(uid);
       if (c && (!filter || filter(c)) && c.ws.readyState === c.ws.OPEN) c.ws.send(json);
     }
+  }
+
+  /** Each minigame request goes to its game's module, acting for the connected player. */
+  private minigameHandlers(): { [O in GameOp]: Handler<O> } {
+    const out: Record<string, Handler<any>> = {};
+    for (const op of GAME_OPS) {
+      out[op] = (c, params) => {
+        const player: Player = { userId: c.user.id, data: c.user.data, save: () => this.saveUser(c) };
+        try { return (GAME_HANDLERS[op] as (p: Player, params: unknown) => unknown)(player, params); }
+        catch (e) { return err((e as Error).message); }
+      };
+    }
+    return out as { [O in GameOp]: Handler<O> };
   }
 
   private saveUser(c: Client, pushProfile = true) {
@@ -559,21 +575,8 @@ export class Game {
       return toProfile(c.user);
     },
 
-    'memory.start': (c) => startMemory(c.user.id),
-    'memory.flip': (c, { sessionId, index }) => {
-      let res;
-      try { res = flipMemory(c.user.data, c.user.id, String(sessionId), Number(index)); }
-      catch (e) { return err((e as Error).message); }
-      if (res.done) this.saveUser(c);
-      return res;
-    },
-    'memory.end': (c, { sessionId }) => {
-      let res;
-      try { res = endMemory(c.user.data, c.user.id, String(sessionId)); }
-      catch (e) { return err((e as Error).message); }
-      this.saveUser(c);
-      return res;
-    },
+    // Minigames (memory.*, chimes.*) live in server/minigames, one module per game.
+    ...this.minigameHandlers(),
 
     // ---------------------------------------------------------- guestbook
     'guestbook.list': (c, { roomId }) => {

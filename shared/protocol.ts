@@ -57,6 +57,13 @@ export interface Requests {
       moves: number; pairs: number; done: boolean; reward?: Reward }];
   'memory.end': [{ sessionId: string }, { reward: Reward }];
 
+  // Wind Chimes: the server sends each round's tune; the client plays it back in one go.
+  'chimes.start': [{}, { sessionId: string; tune: number[]; roundSeconds: number; serverTime: number }];
+  'chimes.play': [{ sessionId: string; notes: number[] },
+    { correct: boolean; best: number; done: boolean; tune?: number[]; roundSeconds?: number;
+      expected?: number[]; timedOut?: boolean; reward?: Reward }];
+  'chimes.end': [{ sessionId: string }, { reward: Reward }];
+
   'guestbook.list': [{ roomId: string }, GuestbookPost[]];
   'guestbook.post': [{ roomId: string; text: string; colour: string }, GuestbookPost];
   'guestbook.delete': [{ postId: number }, { ok: true }];

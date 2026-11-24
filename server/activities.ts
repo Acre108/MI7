@@ -1,5 +1,5 @@
-// Quizzes and minigames. Both are server-authoritative: the server holds the
-// answers and the card layout, so the client can only report choices, never scores.
+// Quizzes. Server-authoritative: the server holds the answers, so the client can
+// only report choices, never scores. Minigames are in server/minigames/.
 
 import { randomUUID } from 'node:crypto';
 import { keepsakeFurniture } from '../shared/furniture/keepsakes';
@@ -108,73 +108,4 @@ export function submitPersona(user: UserData, quizId: string, answers?: number[]
   return { ...result, reward };
 }
 
-// ================================================================ Tide Pool Pairs (memory)
-
-export const MEMORY = { pairs: 8, cols: 4, timeLimit: 90, exclusive: 'sailboat', perfectMoves: 12 };
-
-interface MemorySession {
-  id: string; userId: string; faces: number[]; matched: boolean[]; first: number | null;
-  moves: number; pairs: number; startedAt: number; done: boolean;
-}
-const memorySessions = new Map<string, MemorySession>();
-
-export function startMemory(userId: string) {
-  for (const [id, s] of memorySessions) if (s.userId === userId) memorySessions.delete(id);
-  const faces = shuffle([...Array(MEMORY.pairs).keys()].flatMap((f) => [f, f]));
-  const id = randomUUID();
-  memorySessions.set(id, { id, userId, faces, matched: faces.map(() => false), first: null, moves: 0, pairs: 0, startedAt: Date.now(), done: false });
-  return { sessionId: id, cards: faces.length, cols: MEMORY.cols, timeLimit: MEMORY.timeLimit, serverTime: Date.now() };
-}
-
-function memoryReward(user: UserData, s: MemorySession): Reward {
-  s.done = true;
-  memorySessions.delete(s.id);
-  const mult = diminishing(user, 'game:memory');
-  if (s.pairs < MEMORY.pairs) {
-    const timedOut = (Date.now() - s.startedAt) / 1000 >= MEMORY.timeLimit;
-    const found = `${s.pairs} pair${s.pairs === 1 ? '' : 's'} found`;
-    return grant(user, { tokens: s.pairs * 3 * mult, label: timedOut ? `The tide came in — ${found}` : `Finished early — ${found}`, multiplier: mult });
-  }
-  const remaining = Math.max(0, MEMORY.timeLimit - (Date.now() - s.startedAt) / 1000);
-  let tokens = 30 + Math.floor(remaining / 6);
-  const items: string[] = [];
-  let label = `Cleared in ${s.moves} moves`;
-  if (s.moves <= MEMORY.perfectMoves) {
-    tokens += 30;
-    label = `Sharp eyes! ${s.moves} moves`;
-    if (!user.collection.includes(MEMORY.exclusive)) items.push(MEMORY.exclusive);
-  } else if (s.moves <= 16) tokens += 20;
-  else if (s.moves <= 22) tokens += 10;
-  return grant(user, { tokens: tokens * mult, items, label, multiplier: mult });
-}
-
-export function flipMemory(user: UserData, userId: string, sessionId: string, index: number) {
-  const s = memorySessions.get(sessionId);
-  if (!s || s.userId !== userId || s.done) throw new Error('That game has finished');
-  if (!Number.isInteger(index) || index < 0 || index >= s.faces.length) throw new Error('No card there');
-  if ((Date.now() - s.startedAt) / 1000 > MEMORY.timeLimit + 2) {
-    return { index, face: s.faces[index], moves: s.moves, pairs: s.pairs, done: true, reward: memoryReward(user, s) };
-  }
-  if (s.matched[index] || s.first === index) throw new Error('Pick another card');
-  const face = s.faces[index];
-  if (s.first === null) {
-    s.first = index;
-    return { index, face, moves: s.moves, pairs: s.pairs, done: false };
-  }
-  const other = s.first;
-  s.first = null;
-  s.moves++;
-  const match = s.faces[other] === face;
-  if (match) { s.matched[other] = s.matched[index] = true; s.pairs++; }
-  const done = s.pairs === MEMORY.pairs;
-  return {
-    index, face, pair: { other, otherFace: s.faces[other], match }, moves: s.moves, pairs: s.pairs, done,
-    reward: done ? memoryReward(user, s) : undefined,
-  };
-}
-
-export function endMemory(user: UserData, userId: string, sessionId: string) {
-  const s = memorySessions.get(sessionId);
-  if (!s || s.userId !== userId || s.done) throw new Error('That game has finished');
-  return { reward: memoryReward(user, s) };
-}
+// Minigames (Tide Pool Pairs, Wind Chimes) live in server/minigames/, one module per game.

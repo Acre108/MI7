@@ -323,6 +323,17 @@ body.editing .bottom .chatbar { display: none; }
 
 .memory { display: flex; flex-direction: column; gap: 10px; }
 .memory-grid { display: grid; gap: 10px; perspective: 600px; }
+.chimes { display: flex; flex-direction: column; gap: 10px; }
+.chimes-status { margin: 0; font-weight: 800; font-size: 1.05rem; text-align: center; min-height: 1.4em; }
+.chimes-row { display: grid; gap: 12px; padding: 6px 4px 0; }
+.chime { position: relative; height: 150px; border: none; border-radius: 999px 999px 26px 26px; cursor: pointer;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--chime) 70%, #fff), var(--chime) 45%, color-mix(in srgb, var(--chime) 75%, #000));
+  box-shadow: 0 5px 0 color-mix(in srgb, var(--chime) 60%, #000); transition: transform .08s, filter .08s, box-shadow .08s; }
+.chime:active { transform: translateY(3px); box-shadow: 0 2px 0 color-mix(in srgb, var(--chime) 60%, #000); }
+.chime.lit { filter: brightness(1.25) saturate(1.2); transform: translateY(-4px) scale(1.04); box-shadow: 0 0 22px var(--chime), 0 5px 0 color-mix(in srgb, var(--chime) 60%, #000); }
+.chimes-row.listening .chime { cursor: default; }
+.chime-key { position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%); font-weight: 800; font-size: .8rem; color: #fff; opacity: .85; }
+@media (max-width: 560px) { .chime { height: 110px; } }
 .mcard { position: relative; aspect-ratio: 1; border: none; background: none; padding: 0; cursor: pointer; transition: transform .15s; }
 .minner { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform .35s cubic-bezier(.3, 1.4, .5, 1); }
 .mback, .mface { position: absolute; inset: 0; border-radius: 16px; -webkit-backface-visibility: hidden; backface-visibility: hidden; display: grid; place-items: center; border: 2px solid var(--line); box-shadow: 0 4px 0 var(--lip); }

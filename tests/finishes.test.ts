@@ -5,7 +5,7 @@ import { FURNITURE, FURNITURE_LIST, MATERIALS_LIST } from '../shared/catalogue';
 import { FINISH_LIST, FINISHES, fitsFurniture, MATERIAL_PALETTE_SIZE, validGarmentFinishes } from '../shared/finishes';
 import { PERSONA_BY_ID } from '../shared/personality';
 import { submitPersona } from '../server/activities';
-import type { UserData } from '../server/store';
+import { testUser } from './helpers';
 
 test('surface recipes have usable palettes and finish rewards point to compatible parts and real outcomes', () => {
   for (const material of MATERIALS_LIST) {
@@ -25,7 +25,7 @@ test('surface recipes have usable palettes and finish rewards point to compatibl
 
 test('Dip-Dye is earned once and fits fabric and hard parts on mixed-material pieces', () => {
   const avatar = randomLook();
-  const user: UserData = { avatar, tokens: 0, inventory: {}, materials: [], bonuses: [], collection: [], apartmentId: 'apt', activity: {}, isNew: false };
+  const user = testUser(0, { avatar });
   assert.ok(validGarmentFinishes(avatar, []));
   assert.ok(!validGarmentFinishes({ ...avatar, topFinish: 'dip-dye' }, []));
   const quiz = PERSONA_BY_ID.conflict;

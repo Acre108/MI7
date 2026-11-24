@@ -39,7 +39,7 @@ Environment variables: `PORT` (default 8787) and `DB_FILE` (default `data/pebble
 - **Weather** is the same for the whole block and changes every 20 minutes or so: clear, cloudy, breezy, drizzle, rain, storms, fog, and snow in winter. Outdoors you see it and hear it. Rain wets the ground and leaves puddles, snow settles, and the bandstand, the parasol, the trees and the eaves keep you dry. In a flat you hear it muffled, and the chip by the room name says what it's doing outside. The speaker button sets the volume for sound effects and ambience separately, and how much weather to draw (Full, Light or Off).
 - **Visit** lists every flat, with who's in and who's a friend. **Friends** handles requests and has a "Join" button for friends who are out and about.
 - **Guestbook** is a pinboard per flat. Visitors pin notes and the owner can remove any of them.
-- **Play** has four trivia quizzes and *Tide Pool Pairs*, a 90-second memory game. Its **About you** tab has fifteen personality quizzes (below).
+- **Play** has the trivia quizzes and two minigames: *Tide Pool Pairs*, a 90-second memory game, and *Wind Chimes*, where you play back a tune of chimes that grows by a note each round. Play back a 9-note tune to win the Chime Mobile. Its **About you** tab has fifteen personality quizzes (below).
 - **Catalogue** sells by theme and shows your progress towards each set's bonus item.
 
 | Decorating: the ghost shows green where an item fits | The catalogue, with set progress |

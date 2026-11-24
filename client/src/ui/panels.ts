@@ -6,7 +6,8 @@ import { GUESTBOOK_MAX } from '../../../shared/protocol';
 import type { DirectoryEntry, FurnitureSectionId, GuestbookPost, QuizMeta, Reward, ThemeDef, UserProfile } from '../../../shared/types';
 import { app } from '../app';
 import { sfx } from '../audio';
-import { openMemory } from '../games/memory';
+import { GAME_LAUNCHERS } from '../games/registry';
+import { MINIGAMES, minigameCard } from '../../../shared/minigames';
 import { openQuiz } from '../games/quiz';
 import { openPersona } from '../games/persona';
 import { outcomeLabel, PERSONA_FIRST_REWARD, PERSONA_QUIZZES } from '../../../shared/personality';
@@ -296,12 +297,17 @@ export async function openPlay(tab: 'games' | 'you' = 'games') {
     return null;
   };
   grid.append(
-    h('div', { class: 'play-card game', style: { '--theme': '#6fa9c4' } as any },
-      h('div', { class: 'play-kind' }, 'Minigame · 90 seconds'),
-      h('h3', null, 'Tide Pool Pairs'),
-      h('p', null, 'Turn over shells two at a time and match the pairs before the tide comes in. Clear it in 12 moves or fewer to win the Model Sailboat.'),
-      h('div', { class: 'row between' }, h('div', { class: 'row tight' }, rewardThumb('sailboat'), h('small', null, p.collection.includes('sailboat') ? 'Sailboat collected' : 'Sailboat to win')),
-        btn('Play', () => { m.close(); openMemory(); }, 'primary'))),
+    // Minigame cards come from the shared listing, so their text follows the rules.
+    ...MINIGAMES.filter((g) => GAME_LAUNCHERS[g.id]).map((g) => {
+      const card = minigameCard(g);
+      const prize = FURNITURE[g.prize]?.name ?? g.prize;
+      return h('div', { class: 'play-card game', style: { '--theme': g.colour } as any },
+        h('div', { class: 'play-kind' }, card.kind),
+        h('h3', null, g.title),
+        h('p', null, card.howTo),
+        h('div', { class: 'row between' }, h('div', { class: 'row tight' }, rewardThumb(g.prize), h('small', null, p.collection.includes(g.prize) ? `${prize} collected` : `${prize} to win`)),
+          btn('Play', () => { m.close(); GAME_LAUNCHERS[g.id](); }, 'primary')));
+    }),
     ...quizzes.map((q) => {
       const theme = THEMES.find((t) => t.id === q.theme)!;
       const got = q.rewardItem ? p.collection.includes(q.rewardItem) : q.rewardMaterial ? p.materials.includes(q.rewardMaterial) : false;

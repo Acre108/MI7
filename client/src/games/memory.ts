@@ -1,6 +1,7 @@
 // Tide Pool Pairs: a 90-second memory game. The server deals the cards and
 // reveals faces one flip at a time, so the layout can't be peeked from the client.
 
+import { MEMORY_GAME, minigameCard } from '../../../shared/minigames';
 import { sfx } from '../audio';
 import { net } from '../net';
 import { btn, h, modal, toast } from '../ui/dom';
@@ -30,11 +31,11 @@ export async function openMemory() {
 
   let finished = false;
   const body = h('div', { class: 'memory' });
-  const m = modal('Tide Pool Pairs', body, {
+  const m = modal(MEMORY_GAME.title, body, {
     onClose: () => { if (!finished) { finished = true; net.request('memory.end', { sessionId: session.sessionId }).then((r) => showReward(r.reward)).catch(() => {}); } },
   });
   const timeBar = h('div', { class: 'bar timer' }, h('span'));
-  const stats = h('div', { class: 'row between' }, h('span', { class: 'moves' }, 'Moves: 0'), h('span', { class: 'pairs' }, 'Pairs: 0/8'));
+  const stats = h('div', { class: 'row between' }, h('span', { class: 'moves' }, 'Moves: 0'), h('span', { class: 'pairs' }, `Pairs: 0/${MEMORY_GAME.rules.pairs}`));
   const grid = h('div', { class: 'memory-grid', style: { gridTemplateColumns: `repeat(${session.cols}, 1fr)` } });
   const cards: HTMLButtonElement[] = [];
   let open: number[] = [];
@@ -60,7 +61,7 @@ export async function openMemory() {
         (card.querySelector('.mface') as HTMLElement).innerHTML = faceSvg(res.face);
         card.classList.add('up');
         (stats.querySelector('.moves') as HTMLElement).textContent = `Moves: ${res.moves}`;
-        (stats.querySelector('.pairs') as HTMLElement).textContent = `Pairs: ${res.pairs}/8`;
+        (stats.querySelector('.pairs') as HTMLElement).textContent = `Pairs: ${res.pairs}/${MEMORY_GAME.rules.pairs}`;
         if (res.pair) {
           const other = cards[res.pair.other];
           if (res.pair.match) {
@@ -91,6 +92,6 @@ export async function openMemory() {
     }
   }, 200);
 
-  body.append(h('p', { class: 'muted-text' }, 'Match all eight pairs before the tide comes in. Fewer moves, bigger reward.'), timeBar, stats, grid,
+  body.append(h('p', { class: 'muted-text' }, minigameCard(MEMORY_GAME).howTo), timeBar, stats, grid,
     h('div', { class: 'row end' }, btn('Finish early', () => m.close(), 'ghost small')));
 }

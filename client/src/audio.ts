@@ -103,7 +103,14 @@ export const sfx = {
   flip: () => tone(600, 0.05, { type: 'square', to: 900, vol: 0.08 }),
   right: () => { tone(660, 0.1, { vol: 0.35 }); tone(990, 0.16, { delay: 0.08, vol: 0.3 }); },
   wrong: () => tone(300, 0.2, { type: 'triangle', to: 200, vol: 0.3 }),
+  /** Wind Chimes: chime i of a major-pentatonic set, a bright strike with a soft overtone. */
+  chimeNote: (i: number) => {
+    const f = CHIME_NOTES[i % CHIME_NOTES.length];
+    tone(f, 0.9, { vol: 0.32 });
+    tone(f * 2.76, 0.35, { vol: 0.06 });
+  },
 };
+const CHIME_NOTES = [523.25, 659.25, 783.99, 880.0, 1046.5, 1174.66];
 
 /** True when both effects and ambience are off. */
 export function isMuted() { return !settings.sfx && !settings.ambience; }

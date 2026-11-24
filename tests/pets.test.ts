@@ -65,7 +65,7 @@ test('pet purchase, placement, visits, greeting, limits and pickup use persisten
     const h = game.handlers;
     assert.deepEqual((await h['room.enter'](owner,{roomId:'apt'})).pets, []);
     for (let i=0; i<4; i++) await h['shop.buy'](owner, { id: def, kind: 'pet' });
-    assert.equal(owner.user.data.tokens, 40);
+    assert.equal(owner.user.data.tokens, 300 - 4 * PETS.get(def)!.price);
     assert.throws(() => h['pet.place'](owner, { def, x: shape.door.x, z: shape.door.z }), /open floor/);
     const pet = await h['pet.place'](owner, { def, x: 2, z: 2 });
     await h['pet.place'](owner, { def, x: 3, z: 2 });
