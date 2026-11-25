@@ -1,11 +1,11 @@
 // Avatar editor with a live, slowly turning 3D preview.
 
 import * as THREE from 'three';
-import { BOTTOM_STYLES, CLOTH_COLOURS, HAIR_COLOURS, HAIR_STYLES, SKIN_TONES, STYLE_LABELS, TOP_STYLES } from '../../../shared/avatar';
-import type { AvatarLook } from '../../../shared/types';
+import { BODY_KINDS, BODY_SKINS, bodyOf, BOTTOM_STYLES, CLOTH_COLOURS, HAIR_COLOURS, HAIR_STYLES, hasHair, STYLE_LABELS, TOP_STYLES } from '../../../shared/avatar';
+import type { AvatarLook, BodyKind } from '../../../shared/types';
 import { FINISH_LIST } from '../../../shared/finishes';
 import { finishPicker } from './finishPicker';
-import { BOTTOMS, canWear, GARMENTS, NECKWEAR, TOPS } from '../../../shared/clothing';
+import { BOTTOMS, canWear, GARMENTS, HATS, NECKWEAR, TOPS } from '../../../shared/clothing';
 import { sfx } from '../audio';
 import { net } from '../net';
 import { AvatarModel } from '../render/avatar';
@@ -55,6 +55,7 @@ export function openAvatarEditor(firstTime = false) {
     const available = canWear(g, state.profile!.wardrobe ?? []);
     return h('button', {
       class: `chip-btn ${look[g.slot] === g.id ? 'on' : ''}`, disabled: !available,
+      title: !available && g.availability !== 'free' ? g.availability.label : undefined,
       onclick: () => { sfx.click(); Object.assign(look, { [g.slot]: g.id }); refresh(); },
     }, g.name, !available && g.availability !== 'free' ? ` · ${g.availability.label}` : '');
   };
@@ -67,11 +68,28 @@ export function openAvatarEditor(firstTime = false) {
       refresh();
     })!];
   };
+  const bodyChip = (b: BodyKind) => h('button', {
+    class: `chip-btn ${bodyOf(look) === b ? 'on' : ''}`,
+    onclick: () => {
+      sfx.click();
+      if (b === 'human') delete look.body; else look.body = b;
+      // Each body has its own palette, so carry the skin across by position.
+      const from = Math.max(0, Object.values(BODY_SKINS).map(s => s.indexOf(look.skin)).find(i => i >= 0) ?? 0);
+      if (!BODY_SKINS[b].includes(look.skin)) look.skin = BODY_SKINS[b][from % BODY_SKINS[b].length];
+      refresh();
+    },
+  }, STYLE_LABELS[b]);
   const draw = () => opts.replaceChildren(
-    row('Skin', swatches('skin', SKIN_TONES)),
-    row('Hair', chips('hair', HAIR_STYLES)), row('', swatches('hairColor', HAIR_COLOURS)),
-    row('Top', TOPS.map(garmentChip)), row('', swatches('topColor', CLOTH_COLOURS)), ...slotFinish('top'),
-    row('Bottoms', BOTTOMS.map(garmentChip)), row('', swatches('bottomColor', CLOTH_COLOURS)), ...slotFinish('bottom'),
+    row('Body', BODY_KINDS.map(bodyChip)),
+    row(bodyOf(look) === 'robot' ? 'Plating' : 'Skin', swatches('skin', BODY_SKINS[bodyOf(look)])),
+    ...(hasHair(look.body) ? [row('Hair', chips('hair', HAIR_STYLES)), row(bodyOf(look) === 'alien' ? 'Antennae' : '', swatches('hairColor', HAIR_COLOURS))] : []),
+    row('Top', TOPS.map(garmentChip)),
+    ...('color' in TOPS.find(g => g.id === look.top)! ? [] : [row('', swatches('topColor', CLOTH_COLOURS))]), ...slotFinish('top'),
+    row('Bottoms', BOTTOMS.map(garmentChip)),
+    ...('color' in BOTTOMS.find(g => g.id === look.bottom)! ? [] : [row('', swatches('bottomColor', CLOTH_COLOURS))]), ...slotFinish('bottom'),
+    row('Hats', [h('button', { class: `chip-btn ${look.hat ? '' : 'on'}`, onclick: () => {
+      sfx.click(); delete look.hat; refresh();
+    } }, 'None'), ...HATS.map(garmentChip)]),
     row('Neckwear', [h('button', { class: `chip-btn ${look.neck ? '' : 'on'}`, onclick: () => {
       sfx.click(); delete look.neck; delete look.neckFinish; refresh();
     } }, 'None'), ...NECKWEAR.map(garmentChip)]), ...slotFinish('neck'),
@@ -84,11 +102,17 @@ export function openAvatarEditor(firstTime = false) {
   body.append(h('div', { class: 'row end full' },
     btn('Surprise me', () => {
       const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
-      Object.assign(look, { skin: pick(SKIN_TONES), hair: pick(HAIR_STYLES), hairColor: pick(HAIR_COLOURS), top: pick(TOP_STYLES), topColor: pick(CLOTH_COLOURS), bottom: pick(BOTTOM_STYLES), bottomColor: pick(CLOTH_COLOURS) });
+      const body = pick(BODY_KINDS);
+      if (body === 'human') delete look.body; else look.body = body;
+      Object.assign(look, { skin: pick(BODY_SKINS[body]), hair: pick(HAIR_STYLES), hairColor: pick(HAIR_COLOURS), top: pick(TOP_STYLES), topColor: pick(CLOTH_COLOURS), bottom: pick(BOTTOM_STYLES), bottomColor: pick(CLOTH_COLOURS) });
       refresh();
     }, 'ghost'),
     btn('Save look', async () => {
-      try { await net.request('avatar.update', { avatar: look }); sfx.chime(); m.close(); }
+      try {
+        await net.request('avatar.update', { avatar: look }); sfx.chime(); m.close();
+        // Point new players at something to do next.
+        if (firstTime) toast('Looking good! Try a personality quiz in Play to fill in your player card.', 'good');
+      }
       catch (e) { toast((e as Error).message, 'warn'); }
     }, 'primary')));
 }

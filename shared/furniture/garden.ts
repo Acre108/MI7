@@ -8,7 +8,7 @@ export const gardenFurniture: FurnitureDef[] = [
     parts: [
       C([0.46, 0.38, 0.46], [0, 0, 0], PAL.terracotta, { role: 'hard', taper: 1.2 }),
       C([0.62, 0.08, 0.62], [0, 0.36, 0], PAL.clay, { role: 'hard', r: 0.03 }),
-      C([0.52, 0.02, 0.52], [0, 0.43, 0], PAL.bark),
+      C([0.52, 0.02, 0.52], [0, 0.43, 0], PAL.bark, { role: 'natural' }),
       ...fronds(7, 0.42, 0.2, [0.2, 0.07, 0.62], PAL.leaf, -30),
       ...fronds(5, 0.5, 0.1, [0.16, 0.07, 0.48], PAL.moss, -55, 30),
     ],
@@ -18,9 +18,9 @@ export const gardenFurniture: FurnitureDef[] = [
     desc: 'Big, glossy, slightly dramatic leaves.',
     parts: [
       C([0.5, 0.46, 0.5], [0, 0, 0], PAL.cream, { role: 'hard', taper: 1.1, r: 0.05 }),
-      C([0.5, 0.02, 0.5], [0, 0.45, 0], PAL.bark),
-      ...[0, 72, 144, 216, 288].map((a, i) => C([0.035, 0.5 + (i % 3) * 0.15, 0.035], [Math.sin(rad(a)) * 0.08, 0.46, Math.cos(rad(a)) * 0.08], PAL.fern, { rot: [-14, a, 0] })),
-      ...[0, 72, 144, 216, 288].map((a, i) => S([0.5, 0.06, 0.44], [Math.sin(rad(a)) * 0.24, 0.85 + (i % 3) * 0.15, Math.cos(rad(a)) * 0.24], PAL.fern, { rot: [-22, a, 0], t: 'leaf' })),
+      C([0.5, 0.02, 0.5], [0, 0.45, 0], PAL.bark, { role: 'natural' }),
+      ...[0, 72, 144, 216, 288].map((a, i) => C([0.035, 0.5 + (i % 3) * 0.15, 0.035], [Math.sin(rad(a)) * 0.08, 0.46, Math.cos(rad(a)) * 0.08], PAL.fern, { rot: [-14, a, 0], role: 'natural' })),
+      ...[0, 72, 144, 216, 288].map((a, i) => S([0.5, 0.06, 0.44], [Math.sin(rad(a)) * 0.24, 0.85 + (i % 3) * 0.15, Math.cos(rad(a)) * 0.24], PAL.fern, { rot: [-22, a, 0], t: 'leaf', role: 'natural' })),
     ],
   },
   {
@@ -51,7 +51,7 @@ export const gardenFurniture: FurnitureDef[] = [
     parts: [
       C([0.24, 0.18, 0.24], [0, 0, 0], PAL.powder, { role: 'hard', taper: 1.15 }),
       ...fronds(6, 0.15, 0.07, [0.1, 0.07, 0.16], PAL.sage, -28),
-      S([0.12, 0.12, 0.12], [0, 0.17, 0], PAL.mint),
+      S([0.12, 0.12, 0.12], [0, 0.17, 0], PAL.mint, { role: 'natural' }),
     ],
   },
   {
@@ -95,10 +95,10 @@ export const gardenFurniture: FurnitureDef[] = [
     desc: 'Sunshine you can pick. A reward for completing the Greenhouse set.',
     parts: [
       B([0.56, 0.46, 0.56], [0, 0, 0], PAL.cream, { role: 'hard', r: 0.1 }),
-      C([0.08, 0.6, 0.08], [0, 0.46, 0], PAL.bark),
-      S([0.86, 0.76, 0.86], [0, 0.92, 0], PAL.leaf, { t: 'leaf' }),
+      C([0.08, 0.6, 0.08], [0, 0.46, 0], PAL.bark, { role: 'natural' }),
+      S([0.86, 0.76, 0.86], [0, 0.92, 0], PAL.leaf, { t: 'leaf', role: 'natural' }),
       ...[[0.3, 1.2, 0.25], [-0.32, 1.35, 0.1], [0.1, 1.55, -0.3], [-0.1, 1.05, 0.36], [0.36, 1.45, -0.12]].map(([x, y, z]) =>
-        S([0.12, 0.14, 0.12], [x, y, z], PAL.lemon)),
+        S([0.12, 0.14, 0.12], [x, y, z], PAL.lemon, { role: 'natural' })),
     ],
   },
 ];

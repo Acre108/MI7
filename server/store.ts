@@ -6,6 +6,10 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { AvatarLook, GuestbookPost, RoomRecord } from '../shared/types';
+import type { QuizResult } from '../shared/protocol';
+
+type QuizComparison = Omit<Extract<QuizResult, { kind: 'personality' }>, 'title'>
+  | Omit<Extract<QuizResult, { kind: 'trivia' }>, 'title'>;
 
 export interface UserData {
   finishes?: string[];
@@ -20,10 +24,19 @@ export interface UserData {
   isNew: boolean;
   /** Recent reward timestamps per activity, for diminishing returns. */
   activity: Record<string, number[]>;
+  /** When each personality quiz was last taken (quiz id → ms), for the weekly retake. */
+  personaTakenAt?: Record<string, number>;
+  /** When each Play card (quiz or game id) was last seen in the menu. Seeded on first connection. */
+  playSeen?: Record<string, number>;
   /** Personality quiz results (quiz id → outcome). Only the outcome is kept, never answers or birthdays. */
-  personaRewardAt?: Record<string, number>;
   traits?: Record<string, string>;
+  /** Latest completed trivia attempt per quiz. */
+  triviaResults?: Record<string, { score: number; questionCount: number; completedAt: number }>;
   traitsPublic?: boolean;
+  /** Settlement id from shared/settlements.ts. Unset until the player picks one. */
+  settlement?: string;
+  /** House designs (shared/houses.ts) whose default furniture this player has been given. */
+  furnished?: string[];
 }
 
 export interface UserRow {
@@ -46,6 +59,18 @@ export class Store {
       CREATE TABLE IF NOT EXISTS users (
         id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
         pass_hash TEXT NOT NULL, salt TEXT NOT NULL, created_at INTEGER NOT NULL, data TEXT NOT NULL);
+      CREATE VIEW IF NOT EXISTS quiz_results AS
+        SELECT u.id AS user_id, u.username AS username, 'personality' AS kind, result.key AS quiz_id,
+          result.value AS outcome, NULL AS score, NULL AS question_count, taken.value AS completed_at
+        FROM users u
+        JOIN json_each(u.data, '$.traits') result
+        LEFT JOIN json_each(u.data, '$.personaTakenAt') taken ON taken.key = result.key
+        UNION ALL
+        SELECT u.id, u.username, 'trivia', result.key, NULL,
+          json_extract(result.value, '$.score'), json_extract(result.value, '$.questionCount'),
+          json_extract(result.value, '$.completedAt')
+        FROM users u
+        JOIN json_each(u.data, '$.triviaResults') result;
       CREATE TABLE IF NOT EXISTS sessions (
         token TEXT PRIMARY KEY, user_id TEXT NOT NULL, created_at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS rooms (
@@ -81,6 +106,39 @@ export class Store {
     this.db.prepare('UPDATE users SET data = ? WHERE id = ?').run(JSON.stringify(data), id);
   }
 
+  quizResults(userId: string): QuizComparison[] {
+    return this.db.prepare(`
+      WITH mine AS (SELECT * FROM quiz_results WHERE user_id = ?),
+      peers AS (
+        SELECT r.* FROM quiz_results r JOIN users u ON u.id = r.user_id
+        WHERE r.user_id != ? AND (r.kind = 'trivia' OR COALESCE(json_extract(u.data, '$.traitsPublic'), 1))
+      )
+      SELECT mine.quiz_id AS quizId, mine.kind, mine.outcome, mine.score, mine.question_count AS questionCount,
+        COUNT(peers.user_id) AS comparedPlayers,
+        COUNT(CASE WHEN peers.outcome = mine.outcome OR peers.score = mine.score THEN 1 END) AS matchingPlayers
+      FROM mine
+      LEFT JOIN peers ON peers.quiz_id = mine.quiz_id AND peers.kind = mine.kind
+        AND peers.question_count IS mine.question_count
+      GROUP BY mine.kind, mine.quiz_id
+      ORDER BY mine.completed_at DESC, mine.kind, mine.quiz_id
+    `).all(userId, userId) as QuizComparison[];
+  }
+
+  sharedTraitsFromOthers(userId: string): Record<string, string>[] {
+    const rows = this.db.prepare(`SELECT json_extract(data, '$.traits') AS traits FROM users
+      WHERE id != ? AND COALESCE(json_extract(data, '$.traitsPublic'), 1)
+      AND json_type(data, '$.traits') = 'object'`).all(userId) as { traits: string }[];
+    return rows.map(row => JSON.parse(row.traits));
+  }
+
+  /** Residents per settlement id. */
+  settlementCounts(): Record<string, number> {
+    // Alias it `place`, not `id`: GROUP BY would pick the users table's own id column.
+    const rows = this.db.prepare(`SELECT json_extract(data, '$.settlement') AS place, COUNT(*) AS n FROM users
+      WHERE json_extract(data, '$.settlement') IS NOT NULL GROUP BY place`).all() as { place: string; n: number }[];
+    return Object.fromEntries(rows.map((r) => [r.place, Number(r.n)]));
+  }
+
   usernames(ids: string[]): Record<string, string> {
     const out: Record<string, string> = {};
     const stmt = this.db.prepare('SELECT username FROM users WHERE id = ?');
@@ -103,6 +161,19 @@ export class Store {
 
   // ------------------------------------------------------------ rooms
   savePetTransfer(id: string, data: UserData, room: RoomRecord) {
+    this.db.exec('BEGIN');
+    try {
+      this.saveUserData(id, data);
+      this.saveRoom(room);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  /** Save a player and their home together, so neither is saved without the other. */
+  saveUserWithRoom(id: string, data: UserData, room: RoomRecord) {
     this.db.exec('BEGIN');
     try {
       this.saveUserData(id, data);

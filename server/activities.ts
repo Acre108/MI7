@@ -2,14 +2,17 @@
 // only report choices, never scores. Minigames are in server/minigames/.
 
 import { randomUUID } from 'node:crypto';
+import { QUIZ_COMBINATIONS, combinationOutcome } from '../shared/quizCombinations';
+import type { QuizResult } from '../shared/protocol';
 import { keepsakeFurniture } from '../shared/furniture/keepsakes';
 import { FINISH_LIST } from '../shared/finishes';
-import { GARMENTS } from '../shared/clothing';
-import { PERSONA_BY_ID, PERSONA_FIRST_REWARD, PERSONA_REPEAT_REWARD, scorePersona, starSign } from '../shared/personality';
-import type { QuizMeta, QuizQuestionPublic, Reward } from '../shared/types';
+import { DEFAULT_OUTFIT, GARMENTS } from '../shared/clothing';
+import { daysUntil, PERSONA_BY_ID, PERSONA_FIRST_REWARD, personaRetakeAt, scorePersona, starSign } from '../shared/personality';
+import type { QuizMeta, QuizQuestionPublic, Reward, RoomLayout } from '../shared/types';
+import { MINIGAMES } from '../shared/minigames';
 import { QUIZ_BY_ID, QUIZZES, type QuizQuestion } from './data/quizzes';
 import { diminishing, grant } from './economy';
-import type { UserData } from './store';
+import type { Store, UserData } from './store';
 
 function shuffle<T>(arr: T[]): T[] {
   const a = arr.slice();
@@ -27,6 +30,24 @@ const quizSessions = new Map<string, QuizSession>();
 
 export function quizList(): QuizMeta[] {
   return QUIZZES.map(({ questions, draw, ...meta }) => ({ ...meta, questionCount: Math.min(draw, questions.length) }));
+}
+
+export function playerQuizResults(store: Store, userId: string) {
+  const results: QuizResult[] = store.quizResults(userId).map(result => {
+    const catalogue = result.kind === 'personality' ? PERSONA_BY_ID : QUIZ_BY_ID;
+    return { ...result, title: catalogue[result.quizId]?.title ?? result.quizId };
+  });
+  const traits = Object.fromEntries(results.flatMap(r => r.kind === 'personality' ? [[r.quizId, r.outcome]] : []));
+  let peers: Record<string, string>[] | undefined;
+  for (const combo of QUIZ_COMBINATIONS) {
+    const outcome = combinationOutcome(combo, traits);
+    if (!outcome) continue;
+    peers ??= store.sharedTraitsFromOthers(userId);
+    const eligible = peers.map(peer => combinationOutcome(combo, peer)).filter(Boolean);
+    results.push({ kind: 'combination', quizId: combo.id, title: combo.title, outcome, score: null, questionCount: null,
+      comparedPlayers: eligible.length, matchingPlayers: eligible.filter(peer => peer === outcome).length });
+  }
+  return results;
 }
 
 export function startQuiz(userId: string, quizId: string): { sessionId: string; questions: QuizQuestionPublic[] } {
@@ -69,43 +90,130 @@ export function answerQuiz(user: UserData, userId: string, sessionId: string, in
       else tokens += 15 * mult;
     }
     reward = grant(user, { tokens, items, materials, label: `${band.label} — ${s.score}/${s.questions.length}`, multiplier: mult });
+    (user.triviaResults ??= {})[s.quizId] = { score: s.score, questionCount: s.questions.length, completedAt: Date.now() };
   }
   return { correct, correctIndex: q.answer, score: s.score, done, reward };
 }
 
 // ================================================================ personality quizzes
 
-export function canAwardPersonaPrize(lastAward: number | undefined, birthday: boolean, now: number) {
-  return lastAward === undefined || (!birthday && now - lastAward >= 7 * 24 * 60 * 60 * 1000);
+/** Keepsakes taken back from a player because their result changed. */
+export interface LostKeepsakes { items: string[]; garments: string[]; finishes: string[] }
+
+/** Compare derived results with the collection, which includes placed furniture. */
+export function combinationFurnitureChanges(user: UserData) {
+  const earned: string[] = [], lost: string[] = [];
+  for (const item of keepsakeFurniture) {
+    const source = item.source;
+    if (source?.type !== 'combination') continue;
+    const combo = QUIZ_COMBINATIONS.find(c => c.id === source.id)!;
+    const matches = combinationOutcome(combo, user.traits ?? {}) === source.outcome;
+    const owned = user.collection.includes(item.id);
+    if (matches && !owned) earned.push(item.id);
+    if (!matches && owned) lost.push(item.id);
+  }
+  return { earned, lost };
 }
 
-/** Score a personality quiz (or read a star sign) and pay out: generously the first time, a token amount after. */
+/** Every keepsake a personality quiz can award, with the outcome that earns it. */
+function personaKeepsakes(quizId: string) {
+  return {
+    items: keepsakeFurniture.flatMap(f => f.source?.type === 'persona' && f.source.id === quizId ? [{ id: f.id, outcome: f.source.outcome }] : []),
+    garments: GARMENTS.flatMap(g => g.availability !== 'free' && g.availability.quizId === quizId ? [{ id: g.id, outcome: g.availability.outcome }] : []),
+    finishes: FINISH_LIST.flatMap(f => f.source.quizId === quizId ? [{ id: f.id, outcome: f.source.outcome }] : []),
+  };
+}
+
+/** Take keepsakes out of a player's own data: inventory, collection, wardrobe and finishes.
+ *  An avatar wearing a lost garment goes back to that slot's default; a lost finish comes off.
+ *  Placed furniture is removed separately, by `stripKeepsakes` on their apartment. */
+export function revokeKeepsakes(user: UserData, lost: LostKeepsakes) {
+  for (const id of lost.items) delete user.inventory[id];
+  user.collection = user.collection.filter(id => !lost.items.includes(id));
+  user.wardrobe = (user.wardrobe ?? []).filter(id => !lost.garments.includes(id));
+  user.finishes = (user.finishes ?? []).filter(id => !lost.finishes.includes(id));
+  const look = user.avatar;
+  if (look.hat && lost.garments.includes(look.hat)) delete look.hat;
+  for (const slot of ['top', 'bottom', 'neck'] as const) {
+    const worn = look[slot];
+    if (worn && lost.garments.includes(worn)) {
+      if (slot === 'neck') delete look.neck;
+      else if (slot === 'top') look.top = DEFAULT_OUTFIT.top;
+      else look.bottom = DEFAULT_OUTFIT.bottom;
+      delete look[`${slot}Finish`];
+    }
+    const finish = look[`${slot}Finish`];
+    if (finish && lost.finishes.includes(finish)) delete look[`${slot}Finish`];
+  }
+}
+
+/** Remove lost keepsakes from a room layout: placed and wall furniture goes, lost finishes come
+ *  off whatever wears them. Returns the ids of anything that was stacked on a removed piece, to
+ *  go back to the owner's inventory, and whether the layout changed. */
+export function stripKeepsakes(layout: RoomLayout, lost: LostKeepsakes) {
+  const gone = new Set(layout.items.filter(i => lost.items.includes(i.def)).map(i => i.uid));
+  const returned = layout.items.filter(i => !gone.has(i.uid) && i.parent && gone.has(i.parent));
+  const before = layout.items.length + layout.wallItems.length;
+  layout.items = layout.items.filter(i => !gone.has(i.uid) && !returned.includes(i));
+  layout.wallItems = layout.wallItems.filter(w => !lost.items.includes(w.def));
+  let changed = layout.items.length + layout.wallItems.length !== before;
+  for (const it of [...layout.items, ...layout.wallItems]) {
+    if (it.finish && lost.finishes.includes(it.finish)) { delete it.finish; changed = true; }
+  }
+  return { returned: returned.map(i => i.def), changed };
+}
+
+/** Score a personality quiz (or read a star sign). The first take pays pebbles. Each take
+ *  gives the keepsake for the new result and takes back any from earlier results, which the
+ *  caller also clears out of the player's apartment. A quiz can be retaken once a week. */
 export function submitPersona(user: UserData, quizId: string, answers?: number[], month?: number, day?: number, now = Date.now()) {
   const quiz = PERSONA_BY_ID[quizId];
   if (!quiz) throw new Error('Unknown quiz');
+  const opensAt = personaRetakeAt(user.personaTakenAt?.[quizId]);
+  if (now < opensAt) {
+    const days = daysUntil(opensAt, now);
+    throw new Error(`You can retake ${quiz.title} in ${days} day${days === 1 ? '' : 's'}.`);
+  }
   const result = quiz.kind === 'birthday'
     ? { outcome: starSign(Number(month), Number(day)), scores: {} }
     : scorePersona(quiz, (answers ?? []).map(Number));
   user.traits ??= {};
   const first = !(quizId in user.traits);
   user.traits[quizId] = result.outcome;
-  const mult = first ? 1 : diminishing(user, `persona:${quizId}`);
-  const eligible = canAwardPersonaPrize(user.personaRewardAt?.[quizId], quiz.kind === 'birthday', now);
-  const items = eligible ? keepsakeFurniture.filter(f => f.source?.type === 'persona' &&
-    f.source.id === quizId && f.source.outcome === result.outcome && !user.collection.includes(f.id)).map(f => f.id) : [];
-  const finishes = eligible ? FINISH_LIST.filter(f => f.source.quizId === quizId && f.source.outcome === result.outcome).map(f => f.id) : [];
-  const garments = eligible ? GARMENTS.filter(({ availability }) => availability !== 'free' &&
-    availability.quizId === quizId && availability.outcome === result.outcome).map(g => g.id) : [];
+  (user.personaTakenAt ??= {})[quizId] = now;
+  const all = personaKeepsakes(quizId);
+  const owned = { items: user.collection, garments: user.wardrobe ?? [], finishes: user.finishes ?? [] };
+  const pick = (k: keyof LostKeepsakes, mine: boolean) =>
+    all[k].filter(r => (r.outcome === result.outcome) === mine && owned[k].includes(r.id) !== mine).map(r => r.id);
+  const combo = combinationFurnitureChanges(user);
+  const lost: LostKeepsakes = { items: [...pick('items', false), ...combo.lost], garments: pick('garments', false), finishes: pick('finishes', false) };
+  revokeKeepsakes(user, lost);
   const reward = grant(user, {
-    tokens: first ? PERSONA_FIRST_REWARD : PERSONA_REPEAT_REWARD * mult,
-    items, finishes, garments,
+    tokens: first ? PERSONA_FIRST_REWARD : 0,
+    items: [...pick('items', true), ...combo.earned], garments: pick('garments', true), finishes: pick('finishes', true),
     label: first ? 'Result added to your player card' : 'Result updated',
-    multiplier: mult,
   });
-  if (reward.items.length || reward.garments?.length || reward.finishes?.length) {
-    (user.personaRewardAt ??= {})[quizId] = now;
-  }
-  return { ...result, reward };
+  return { ...result, reward, lost };
 }
 
 // Minigames (Tide Pool Pairs, Wind Chimes) live in server/minigames/, one module per game.
+
+// ================================================================ play menu attention
+
+/** Every card the Play menu can show: personality quizzes, knowledge quizzes and minigames. */
+export const PLAY_IDS: readonly string[] = [...Object.keys(PERSONA_BY_ID), ...QUIZZES.map(q => q.id), ...MINIGAMES.map(g => g.id)];
+
+/** A player's first connection marks everything that exists today as seen, so only cards
+ *  added later show as new. Returns whether anything changed. */
+export function seedPlaySeen(user: UserData, now = Date.now()) {
+  if (user.playSeen) return false;
+  user.playSeen = Object.fromEntries(PLAY_IDS.map(id => [id, now]));
+  return true;
+}
+
+/** Mark Play cards as seen now. Unknown ids are ignored. */
+export function markPlaySeen(user: UserData, ids: unknown, now = Date.now()) {
+  if (!Array.isArray(ids)) throw new Error('Expected a list of ids');
+  const seen = (user.playSeen ??= {});
+  for (const id of ids) if (typeof id === 'string' && PLAY_IDS.includes(id)) seen[id] = now;
+}

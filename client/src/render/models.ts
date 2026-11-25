@@ -8,8 +8,9 @@ import { FINISHES } from '../../../shared/finishes';
 import { FURNITURE } from '../../../shared/catalogue';
 import type { FurnitureDef, Part } from '../../../shared/types';
 import { lowPolyGeometry } from './lowpoly';
-import { lowPoly, styleKey, tone } from './style';
+import { boubaCurves, lowPoly, styleKey, styleRadius, tone } from './style';
 import { blobTexture, glowTexture, partTexture } from './textures';
+import { addWindowLight, buildWindowPane } from './windows';
 
 const geoCache = new Map<string, THREE.BufferGeometry>();
 const matCache = new Map<string, THREE.Material>();
@@ -38,11 +39,13 @@ function roundedCylinder(rb: number, rt: number, h: number, bevel: number, seg: 
   return g;
 }
 
-/** Geometry for a part, built at its real size where bevels matter, unit size otherwise. */
+/** Geometry for a part, built at its real size where bevels matter, unit size otherwise.
+ *  Natural parts (leaves, bark, flowers) stay rounded in the low-poly style too. */
 function geometryFor(p: Part): { geo: THREE.BufferGeometry; scale: THREE.Vector3 } {
-  if (lowPoly()) return lowPolyGeometry(p, geoCache);
+  if (lowPoly() && p.role !== 'natural') return lowPolyGeometry(p, geoCache);
   const [w, h, d] = p.size;
   const seg = p.seg ?? 0;
+  const radiusFor = (radius: number) => p.role === 'natural' ? radius : styleRadius(radius);
   switch (p.s) {
     case 'gable': {
       let geo = geoCache.get('gable');
@@ -61,17 +64,19 @@ function geometryFor(p: Part): { geo: THREE.BufferGeometry; scale: THREE.Vector3
         if (!geo) { geo = new THREE.BoxGeometry(); geoCache.set('box', geo); }
         return { geo, scale: new THREE.Vector3(w, h, d) };
       }
-      const r = Math.max(0.001, Math.min(p.r ?? 0.06, Math.min(w, h, d) / 2 - 0.001));
-      const key = `box|${w}|${h}|${d}|${r}`;
+      const r = Math.max(0.001, Math.min(radiusFor(p.r ?? 0.06), Math.min(w, h, d) / 2 - 0.001));
+      const segments = boubaCurves() && p.role !== 'natural' ? 4 : 2;
+      const key = `box|${w}|${h}|${d}|${r}|${segments}`;
       let geo = geoCache.get(key);
-      if (!geo) { geo = new RoundedBoxGeometry(w, h, d, 2, r); geoCache.set(key, geo); }
+      if (!geo) { geo = new RoundedBoxGeometry(w, h, d, segments, r); geoCache.set(key, geo); }
       return { geo, scale: new THREE.Vector3(1, 1, 1) };
     }
     case 'cyl': {
       const taper = p.taper ?? 1;
-      const key = `cyl|${w}|${h}|${taper}|${p.r ?? 0.03}|${seg}`;
+      const rim = radiusFor(p.r ?? 0.03);
+      const key = `cyl|${w}|${h}|${taper}|${rim}|${seg}`;
       let geo = geoCache.get(key);
-      if (!geo) { geo = roundedCylinder(w / 2, (w / 2) * taper, h, p.r ?? 0.03, seg || 22); geoCache.set(key, geo); }
+      if (!geo) { geo = roundedCylinder(w / 2, (w / 2) * taper, h, rim, seg || 22); geoCache.set(key, geo); }
       return { geo, scale: new THREE.Vector3(1, 1, d / w) };
     }
     case 'sphere': {
@@ -214,13 +219,38 @@ export function buildFurniture(def: FurnitureDef, opts: BuildOptions = {}): THRE
   const body = batched ? paintedBuilding(def) : new THREE.Group();
   if (def.small) body.scale.setScalar(SMALL_SCALE);
   g.add(body);
-  for (const p of batched ? [] : def.parts) {
+  const addPart = (parent: THREE.Group, p: Part) => {
     const mesh = buildPart(p, opts.ghost ?? finishMaterial(opts.finish, p.role));
     if (opts.shadows && !opts.ghost) {
       mesh.castShadow = !def.rug && p.t !== 'glow';
       mesh.receiveShadow = true;
     }
-    body.add(mesh);
+    parent.add(mesh);
+  };
+  // A window's glass shows its view instead of a flat glow (the placement ghost keeps the glass).
+  const pane = def.window && !opts.ghost ? buildWindowPane(def) : null;
+  if (pane) body.add(pane);
+  if (!batched) for (const p of def.parts) if (!(pane && p.t === 'glow')) addPart(body, p);
+  if (pane && !opts.noHalo) addWindowLight(g, def);
+  if (def.animation) {
+    const { kind, pivot, parts } = def.animation;
+    const moving = new THREE.Group();
+    moving.name = kind;
+    moving.position.set(...pivot);
+    for (const p of parts) addPart(moving, p);
+    body.add(moving);
+    const animate = (time: number) => {
+      if (kind === 'turn-page') {
+        // Rest on each stack between turns. Both stacks sit below the hinge.
+        const progress = THREE.MathUtils.smoothstep(time % 4.8, .7, 3.6);
+        moving.rotation.z = Math.PI * progress;
+      } else {
+        moving.position.y = pivot[1] + .075 * Math.sin(time * 1.6);
+        moving.rotation.y = time * .8;
+      }
+    };
+    animate(1.8);
+    g.userData.animateFurniture = animate;
   }
   if (def.batchParts && opts.shadows) {
     for (const mesh of body.children) { mesh.castShadow = true; mesh.receiveShadow = true; }
@@ -244,7 +274,7 @@ export function buildFurniture(def: FurnitureDef, opts: BuildOptions = {}): THRE
     g.add(blob);
   }
   if (def.light && !opts.ghost && !opts.noHalo) {
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: lowPoly() ? 0.65 : 0.55 }));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: def.window ? 0.28 : lowPoly() ? 0.65 : 0.55 }));
     const glowPart = def.parts.find((p) => p.t === 'glow');
     if (glowPart) {
       halo.position.set(glowPart.at[0], glowPart.at[1] + glowPart.size[1] / 2, glowPart.at[2] + (def.kind === 'wall' ? 0.1 : 0));

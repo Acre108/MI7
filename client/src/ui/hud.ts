@@ -16,8 +16,10 @@ import { lowPoly, setRenderMode } from '../render/style';
 import { observeThumbnails, thumbInto } from '../render/thumbs';
 import { state } from '../state';
 import { openAvatarEditor } from './avatarEditor';
+import { buildClock } from './clock';
 import { btn, confirmBox, h, icon, modal, NO_AUTOFILL, toast } from './dom';
 import { openCatalogue, openPlay, togglePanel } from './panels';
+import { startPlayAlerts } from './playAlerts';
 import { outcomeLabel, PERSONA_QUIZZES } from '../../../shared/personality';
 
 const WEATHER_ICON = {
@@ -110,6 +112,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
 
   // ---------------------------------------------------------------- dock
   const editBtn = btn([icon('brush'), h('span', null, 'Decorate')], () => state.setMode(state.mode === 'edit' ? 'walk' : 'edit'), 'dock-btn accent');
+  const playBadge = h('span', { class: 'badge' });
   const dock = h('nav', { class: 'dock', 'aria-label': 'Main' },
     btn([icon('home'), h('span', null, 'Home')], () => { if (state.room?.id !== state.profile?.apartmentId) app.goHome(); else app.world.resetPan(); }, 'dock-btn'),
     btn([icon('tree'), h('span', null, 'Outside')], () => { if (state.room?.id !== COURT_ID) app.goTo(COURT_ID); else app.world.resetPan(); }, 'dock-btn'),
@@ -117,8 +120,9 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     btn([icon('pin'), h('span', null, 'Guestbook')], () => togglePanel('guestbook'), 'dock-btn'),
     editBtn,
     btn([icon('bag'), h('span', null, 'Catalogue')], () => openCatalogue(), 'dock-btn'),
-    btn([icon('star'), h('span', null, 'Play')], () => openPlay(), 'dock-btn'),
+    btn([icon('star'), h('span', null, 'Play'), playBadge], () => openPlay(), 'dock-btn', { 'aria-label': 'Play' }),
   );
+  startPlayAlerts(playBadge);
 
   // ---------------------------------------------------------------- chat
   const log = h('div', { class: 'chat-log', role: 'log', 'aria-label': 'Chat' });
@@ -349,7 +353,8 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     if (o) openPlayerCard(id, o.name);
   };
 
-  root.append(overlay, h('div', { class: 'top-left' }, roomCard), top, view, drawer, toolbar, placingHint,
+  // The clock sits under the top-right buttons.
+  root.append(overlay, h('div', { class: 'top-left' }, roomCard), h('div', { class: 'top-right-stack' }, top, buildClock()), view, drawer, toolbar, placingHint,
     h('div', { class: 'bottom' }, logWrap, chatbar, dock));
   refreshRoom();
 }
@@ -408,7 +413,7 @@ export function openPlayerCard(userId: string, name: string) {
       } }),
       h('span', null, 'Show my quiz results to visitors'));
     body.append(h('p', null, "That's you! Looking good."), traitList(p.traits ?? {}),
-      Object.keys(p.traits ?? {}).length ? toggle : btn([icon('star', 18), 'Take a personality quiz'], () => { m.close(); openPlay('you'); }, 'ghost'),
+      Object.keys(p.traits ?? {}).length ? toggle : btn([icon('star', 18), 'Take a personality quiz'], () => { m.close(); openPlay('personality'); }, 'ghost'),
       btn([icon('shirt', 18), 'Change your look'], () => { m.close(); openAvatarEditor(); }, 'primary'));
     return;
   }

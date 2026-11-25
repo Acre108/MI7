@@ -6,13 +6,29 @@
 // Geometry, material and texture caches include `styleKey()` in their keys, so the
 // two styles can sit side by side and switching only needs a scene rebuild.
 
+import { combinationOutcome, QUIZ_COMBINATIONS } from '../../../shared/quizCombinations';
+
 export type RenderMode = 'classic' | 'lowpoly';
-/** Low-poly head trials: broad flat cheek planes, or the same facets smoothly shaded. */
-export type HeadStyle = 'planes' | 'soft';
+const kikiBouba = QUIZ_COMBINATIONS.find(combo => combo.id === 'kiki-bouba')!;
+let shapeResult: string | null = null;
+export const kikiEdges = () => lowPoly() && shapeResult === 'Kiki';
+export const boubaCurves = () => !lowPoly() && shapeResult === 'Bouba';
+
+/** A profile update needs a rebuild only when it changes the active silhouette. */
+export function setShapeTraits(traits: Record<string, string> = {}) {
+  const before = styleKey();
+  shapeResult = combinationOutcome(kikiBouba, traits);
+  return before !== styleKey();
+}
+
+export function styleRadius(radius: number) {
+  if (kikiEdges()) return radius * 0.45;
+  if (boubaCurves()) return radius * 2.4;
+  return radius;
+}
 
 export const style = {
   mode: 'classic' as RenderMode,
-  head: 'planes' as HeadStyle,
   /** Strength of the low-poly surface patterns (grain, plaster patches, motifs), 0–2. */
   grain: 1,
   /** Catalogue colour → sample-room colour. Empty means the catalogue's own colours. */
@@ -27,7 +43,6 @@ const STORE_KEY = 'pc.renderStyle';
   if (saved === 'lowpoly') style.mode = 'lowpoly';
   // The URL wins over the saved choice, so a shared link shows what it says.
   if (params?.get('style') === 'lowpoly' || params?.get('style') === 'classic') style.mode = params.get('style') as RenderMode;
-  if (params?.get('head') === 'soft') style.head = 'soft';
 }
 
 export const lowPoly = () => style.mode === 'lowpoly';
@@ -40,7 +55,8 @@ export function setRenderMode(mode: RenderMode) {
 
 /** Part of every cache key that depends on the style. */
 export function styleKey() {
-  return style.mode === 'classic' ? 'c' : `lp|${style.grain}|${Object.entries(style.recolor).join(',')}`;
+  if (!lowPoly()) return boubaCurves() ? 'c|bouba' : 'c';
+  return `lp|${style.grain}|${Object.entries(style.recolor).join(',')}${kikiEdges() ? '|kiki' : ''}`;
 }
 
 /** A part's colour in the current style. A `colour|texture` entry beats a bare colour,

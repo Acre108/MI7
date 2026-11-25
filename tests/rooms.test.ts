@@ -9,9 +9,16 @@ import { blockedTiles, checkFloor, checkWall } from '../shared/placement';
 import { lanternHouseShape } from '../shared/lanternHouse';
 import { defaultApartmentLayout, isFloorTile, PUBLIC_LAYOUTS, SHAPES, wallBetween } from '../shared/rooms';
 import type { RoomLayout } from '../shared/types';
+import { HOUSES } from '../shared/houses';
+import { SETTLEMENTS } from '../shared/settlements';
 import { emptyLayout } from './helpers';
 
-const SEEDED: [string, () => RoomLayout][] = [['apartment', defaultApartmentLayout], ...Object.entries(PUBLIC_LAYOUTS)];
+// Each house design, furnished, with the materials of a settlement that uses it.
+const HOMES: [string, () => RoomLayout][] = Object.values(HOUSES).map((h) => {
+  const place = SETTLEMENTS.find((s) => s.house === h.id)!;
+  return [h.shape.id, () => ({ ...h.layout(), floor: place.floor, wall: place.wall })];
+});
+const SEEDED: [string, () => RoomLayout][] = [['apartment', defaultApartmentLayout], ...Object.entries(PUBLIC_LAYOUTS), ...HOMES];
 
 for (const [id, makeLayout] of SEEDED) {
   test(`seeded room ${id}: everything fits and every open tile is reachable from the door`, () => {

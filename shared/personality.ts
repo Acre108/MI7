@@ -17,8 +17,15 @@ import { GUEST } from './personas/guest';
 import { SEASON } from './personas/season';
 import { MARKET_DAY } from './personas/market-day';
 
+/** A quiz pays out once: pebbles and that result's keepsake, the first time it's taken. */
 export const PERSONA_FIRST_REWARD = 30;
-export const PERSONA_REPEAT_REWARD = 5;
+/** After that it can be retaken once a week. A retake updates the player card and pays nothing. */
+export const PERSONA_RETAKE_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** When a quiz last taken at `takenAt` opens again (0 = open now). */
+export const personaRetakeAt = (takenAt: number | undefined) => takenAt === undefined ? 0 : takenAt + PERSONA_RETAKE_DAYS * DAY_MS;
+/** Whole days, rounded up, until `opensAt`. */
+export const daysUntil = (opensAt: number, now: number) => Math.ceil((opensAt - now) / DAY_MS);
 
 export const PERSONA_QUIZZES: PersonaQuiz[] = [
   FOUR_LETTERS, NINE_POINTS, BIG_FIVE, TEMPERAMENTS, FOUR_STYLES, WORK_COMPASS, CONFLICT,

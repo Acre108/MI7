@@ -145,10 +145,10 @@ http.on('upgrade', (req, socket, head) => {
   if (url.pathname !== '/ws') return socket.destroy();
   const userId = store.sessionUser(url.searchParams.get('token') ?? '');
   const user = userId ? store.userById(userId) : null;
-  if (!user) {
-    socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-    return socket.destroy();
-  }
+  // Reject a bad token with close code 4001 rather than an HTTP 401: browsers
+  // can't see the status of a failed upgrade, so the client couldn't tell a
+  // dead session from a server that's restarting, and would drop a good token.
+  if (!user) return wss.handleUpgrade(req, socket, head, (ws) => ws.close(4001, 'Session ended'));
   wss.handleUpgrade(req, socket, head, (ws) => game.connect(ws, user));
 });
 

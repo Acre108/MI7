@@ -11,12 +11,14 @@ import {
 import { CHAT_MAX, GUESTBOOK_MAX, WALK_SPEED, type Op, type Requests, type RoomSnapshot, type ServerEvent } from '../shared/protocol';
 import { PETS, PET_LIMIT } from '../shared/pets';
 import { petObstacles, RoomPets } from './pets';
-import { isFloorTile, PUBLIC_LAYOUTS, SHAPES } from '../shared/rooms';
+import { isFloorTile, layoutItemCounts, PUBLIC_LAYOUTS, SHAPES } from '../shared/rooms';
 import { weatherAt, weatherMix, weatherSlotAt, type WeatherOptions } from '../shared/weather';
 import { FINISHES, fitsFurniture, validGarmentFinishes } from '../shared/finishes';
 import { ownsLook, validLook } from '../shared/avatar';
+import { SETTLEMENT, settleError, type SettlementDef } from '../shared/settlements';
+import { HOUSES } from '../shared/houses';
 import type { Access, ChatMessage, DirectoryEntry, Occupant, PlacedItem, RoomRecord, RoomShape, Rot } from '../shared/types';
-import { answerQuiz, quizList, startQuiz, submitPersona } from './activities';
+import { answerQuiz, combinationFurnitureChanges, markPlaySeen, playerQuizResults, quizList, revokeKeepsakes, seedPlaySeen, startQuiz, stripKeepsakes, submitPersona, type LostKeepsakes } from './activities';
 import { GAME_HANDLERS, GAME_OPS, releasePlayer, sweepSessions, type GameOp, type Player } from './minigames';
 import { buy, takeItem, addItem, toProfile } from './economy';
 import { limits } from './ratelimit';
@@ -125,6 +127,14 @@ export class Game {
     }
     const c: Client = { ws, user, roomId: null, blocked: new Set(this.store.blocked(user.id)) };
     this.clients.set(user.id, c);
+    const combo = combinationFurnitureChanges(user.data);
+    if (combo.lost.length) {
+      const lost = { items: combo.lost, garments: [], finishes: [] };
+      revokeKeepsakes(user.data, lost);
+      this.clearKeepsakes(c, lost);
+    }
+    for (const id of combo.earned) addItem(user.data, id);
+    if (seedPlaySeen(user.data) || combo.earned.length || combo.lost.length) this.store.saveUserData(user.id, user.data);
     this.send(c, { t: 'welcome', profile: toProfile(user), blocked: [...c.blocked], serverTime: Date.now() });
 
     ws.on('message', async (raw) => {
@@ -294,6 +304,19 @@ export class Game {
     this.send(c, { t: 'profile', profile: toProfile(c.user) });
   }
 
+  /** Take lost quiz keepsakes out of the player's apartment, live or saved. Anything stacked
+   *  on a removed piece goes back to their inventory; the caller saves the player. */
+  private clearKeepsakes(c: Client, lost: LostKeepsakes) {
+    const id = c.user.data.apartmentId;
+    const live = this.rooms.get(id);
+    const record = live?.record ?? this.store.room(id);
+    if (!record) return;
+    const { returned, changed } = stripKeepsakes(record.layout, lost);
+    for (const def of returned) addItem(c.user.data, def);
+    if (!changed) return;
+    if (live) this.saveLayout(live); else this.store.saveRoom(record);
+  }
+
   private checkFinish(c: Client, defId: string, id: string) {
     const finish = FINISHES.get(id);
     if (!finish || !c.user.data.finishes?.includes(id)) return err('Earn that finish first');
@@ -403,6 +426,19 @@ export class Game {
       const room = c.roomId ? this.rooms.get(c.roomId) : null;
       if (room) this.broadcast(room, { t: 'avatar.look', userId: c.user.id, avatar: c.user.data.avatar });
       return toProfile(c.user);
+    },
+
+    // ---------------------------------------------------------- settling
+    'settle.list': () => this.store.settlementCounts(),
+
+    'settle.choose': (c, { id }) => {
+      if (!limits.social.take(`settle:${c.user.id}`)) err('Slow down');
+      const key = String(id);
+      // Counting and saving run in one synchronous step, so two players can't both take the last home.
+      const problem = settleError(key, this.store.settlementCounts(), c.user.data.settlement);
+      if (problem) err(problem);
+      this.rehouse(c, SETTLEMENT[key]);
+      return { profile: toProfile(c.user), counts: this.store.settlementCounts() };
     },
 
     // ---------------------------------------------------------- editing
@@ -548,6 +584,7 @@ export class Game {
     },
 
     'quiz.list': () => quizList(),
+    'quiz.results': (c) => playerQuizResults(this.store, c.user.id),
     'quiz.start': (c, { quizId }) => {
       try { return startQuiz(c.user.id, String(quizId)); } catch (e) { return err((e as Error).message); }
     },
@@ -560,12 +597,24 @@ export class Game {
     },
 
     'persona.submit': (c, { quizId, answers, month, day }) => {
+      const lookBefore = JSON.stringify(c.user.data.avatar);
       let res;
       try { res = submitPersona(c.user.data, String(quizId), Array.isArray(answers) ? answers : undefined, month, day); }
       catch (e) { return err((e as Error).message); }
+      if (res.lost.items.length || res.lost.finishes.length) this.clearKeepsakes(c, res.lost);
       this.saveUser(c);
       this.broadcastTraits(c);
+      const room = c.roomId ? this.rooms.get(c.roomId) : null;
+      if (room && JSON.stringify(c.user.data.avatar) !== lookBefore) {
+        this.broadcast(room, { t: 'avatar.look', userId: c.user.id, avatar: c.user.data.avatar });
+      }
       return res;
+    },
+
+    'play.seen': (c, { ids }) => {
+      try { markPlaySeen(c.user.data, ids); } catch (e) { return err((e as Error).message); }
+      this.saveUser(c);
+      return { ok: true as const };
     },
 
     'persona.visibility': (c, p) => {
@@ -713,6 +762,50 @@ export class Game {
       return { ok: true as const };
     },
   };
+
+  /** Move a player to a settlement and into its kind of house. Everything in the old home
+   *  goes back to their inventory, and the new house is laid out with its default furniture.
+   *  That furniture is a gift only the first time they live in that kind of house; after
+   *  that it's laid out from what they own. Player and home are saved together. */
+  private rehouse(c: Client, place: SettlementDef) {
+    const house = HOUSES[place.house];
+    const data = structuredClone(c.user.data);
+    data.settlement = place.id;
+    const old = this.store.room(data.apartmentId);
+    if (!old) { c.user.data = data; this.saveUser(c); return; }
+    for (const it of [...old.layout.items, ...old.layout.wallItems, ...(old.layout.pets ?? [])]) addItem(data, it.def);
+    const fresh = house.layout();
+    data.furnished ??= [];
+    if (!data.furnished.includes(house.id)) {
+      data.furnished.push(house.id);
+      for (const [def, n] of Object.entries(layoutItemCounts({ ...fresh, floor: '', wall: '' }))) addItem(data, def, n);
+    }
+    // Lay out what they own, in order, so a piece is placed only if what it stands on was.
+    const placed = new Set<string>();
+    const items = fresh.items.filter((it) => (!it.parent || placed.has(it.parent)) && takeItem(data, it.def) && placed.add(it.uid));
+    const wallItems = fresh.wallItems.filter((it) => takeItem(data, it.def));
+    for (const m of [place.floor, place.wall]) if (!data.materials.includes(m)) data.materials.push(m);
+    const defaultName = new RegExp(`^${c.user.username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'s (flat|house|cottage|farmhouse)$`);
+    const record: RoomRecord = {
+      ...old, shape: house.shape.id,
+      name: defaultName.test(old.name) ? `${c.user.username}'s ${house.word}` : old.name,
+      layout: { floor: place.floor, wall: place.wall, items, wallItems, pets: [] },
+    };
+    this.store.saveUserWithRoom(c.user.id, data, record);
+    c.user.data = data;
+    // Anyone inside the old home, owner included, is sent off: the room they knew is gone.
+    const live = this.rooms.get(record.id);
+    if (live) {
+      for (const uid of [...live.occupants.keys()]) {
+        const o = this.clients.get(uid);
+        if (!o) continue;
+        this.leaveRoom(o);
+        this.send(o, { t: 'room.closed', roomId: record.id, text: o === c ? `Welcome to your new ${house.word}!` : `${c.user.username} has moved house.` });
+      }
+      this.rooms.delete(record.id);
+    }
+    this.send(c, { t: 'profile', profile: toProfile(c.user) });
+  }
 
   private broadcastTraits(c: Client) {
     const room = c.roomId ? this.rooms.get(c.roomId) : null;

@@ -1,19 +1,33 @@
 // Small rounded avatars with big heads, built from primitives, plus their
 // bouncy walk, wave, dance and sit animations.
+//
+// Human, alien and robot bodies share one skeleton: the same hips, shoulders, head height,
+// neck anchor and pivots, built by the same code. Only the head's features, the materials
+// and the skin palette differ, so every garment, seat and animation fits every body. Keep
+// it that way: a new body changes `buildFace` and materials, never the skeleton numbers.
 
 import * as THREE from 'three';
-import { BOTTOMS, NECKWEAR, TOPS } from '../../../shared/clothing';
-import type { AvatarLook, AvatarState } from '../../../shared/types';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { bodyOf, hasHair } from '../../../shared/avatar';
+import { BOTTOMS, HATS, NECKWEAR, TOPS } from '../../../shared/clothing';
+import type { AvatarLook, AvatarState, Part } from '../../../shared/types';
 import { blobTexture } from './textures';
 import { facet } from './lowpoly';
 import { buildPart, finishMaterial } from './models';
-import { lowPoly, style } from './style';
+import { boubaCurves, kikiEdges, lowPoly, styleRadius } from './style';
 
 const mats = new Map<string, THREE.MeshStandardMaterial>();
-function mat(colour: string, rough = 0.8) {
-  const key = `${colour}|${rough}`;
+function mat(colour: string, rough = 0.8, metal = 0) {
+  const key = `${colour}|${rough}|${metal}`;
   let m = mats.get(key);
-  if (!m) { m = new THREE.MeshStandardMaterial({ color: colour, roughness: rough }); mats.set(key, m); }
+  if (!m) { m = new THREE.MeshStandardMaterial({ color: colour, roughness: rough, metalness: metal }); mats.set(key, m); }
+  return m;
+}
+/** A self-lit material for robot eyes and lights. */
+function glow(colour: string) {
+  const key = `glow|${colour}`;
+  let m = mats.get(key);
+  if (!m) { m = new THREE.MeshStandardMaterial({ color: colour, emissive: colour, emissiveIntensity: 0.9, roughness: 0.4 }); mats.set(key, m); }
   return m;
 }
 
@@ -32,23 +46,42 @@ const G = {
   hood: new THREE.TorusGeometry(0.12, 0.05, 8, 16),
   bib: new THREE.BoxGeometry(0.16, 0.13, 0.04),
   stripe: new THREE.CylinderGeometry(0.152, 0.152, 0.025, 18),
+  /** Unit-height stalk for antennae, scaled to length. */
+  stalk: new THREE.CylinderGeometry(0.013, 0.013, 1, 8),
+  bolt: new THREE.CylinderGeometry(0.05, 0.05, 0.05, 12),
+  bobble: new THREE.SphereGeometry(0.035, 10, 8),
 };
 
-// ---------------------------------------------------------------- low-poly heads
-// Both trial heads share one ten-sided silhouette, with a broad plane facing front and
-// the eye line in the middle of a band. 'planes' shades each facet flat; 'soft' smooths
-// the same facets, so the comparison is only about how the face turns into shadow.
-const HEAD_R = 0.27, HEAD_SCALE: [number, number, number] = [1, 0.95, 0.95];
-const lowHeads = new Map<string, THREE.BufferGeometry>();
-function headGeometry() {
-  if (!lowPoly()) return G.head;
-  let g = lowHeads.get(style.head);
+// The robot's head fills the same envelope as the round head (0.54 wide, scaled 0.95 in
+// height and depth), a little inside it so hats and hoods sit the same. Its front face is
+// at ROBOT_FRONT. The low-poly style gives it one bevel and flat planes, like furniture.
+const ROBOT_HEAD: [number, number, number] = [0.5, 0.47, 0.47];
+const ROBOT_FRONT = ROBOT_HEAD[2] / 2;
+const robotHeads = new Map<string, THREE.BufferGeometry>();
+function robotHeadGeometry() {
+  const key = lowPoly() ? (kikiEdges() ? 'kiki' : 'lp') : (boubaCurves() ? 'bouba' : 'c');
+  let g = robotHeads.get(key);
   if (!g) {
-    g = new THREE.SphereGeometry(HEAD_R, 10, 7, Math.PI / 2 - Math.PI / 10);
-    if (style.head === 'planes') g = facet(g);
-    lowHeads.set(style.head, g);
+    const [w, h, d] = ROBOT_HEAD;
+    // Keep a flat front around the visor, even with the softer profile.
+    g = lowPoly() ? facet(new RoundedBoxGeometry(w, h, d, 1, styleRadius(0.08)))
+      : new RoundedBoxGeometry(w, h, d, 4, Math.min(0.13, styleRadius(0.09)));
+    robotHeads.set(key, g);
   }
   return g;
+}
+const visorGeo = new RoundedBoxGeometry(0.4, 0.22, 0.04, 3, 0.018);
+
+// ---------------------------------------------------------------- low-poly head
+// A ten-sided silhouette with a broad plane facing front and the eye line in the middle
+// of a band. Its normals stay smooth, so the outline reads as low-poly while the face
+// turns gently into shadow, like upholstery. (Flat-shaded cheek planes were trialled and
+// set aside: see docs/plan-low-poly-style.md.)
+const HEAD_R = 0.27, HEAD_SCALE: [number, number, number] = [1, 0.95, 0.95];
+let lowHead: THREE.BufferGeometry | null = null;
+function headGeometry() {
+  if (!lowPoly()) return G.head;
+  return lowHead ??= new THREE.SphereGeometry(HEAD_R, 10, 7, Math.PI / 2 - Math.PI / 10);
 }
 
 /** Depth for a face feature authored against the round head. On the faceted head the
@@ -57,7 +90,7 @@ const faceDepth = new Map<string, number>();
 const faceRay = new THREE.Raycaster();
 function onFace(x: number, y: number, z: number) {
   if (!lowPoly()) return z;
-  const key = `${style.head}|${x}|${y}|${z}`;
+  const key = `${x}|${y}|${z}`;
   let out = faceDepth.get(key);
   if (out === undefined) {
     const head = new THREE.Mesh(headGeometry());
@@ -78,6 +111,8 @@ function shade(hex: string, amt: number) {
   c.offsetHSL(0, 0, amt);
   return `#${c.getHexString()}`;
 }
+
+type Add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, s?: [number, number, number]) => THREE.Mesh;
 
 const blobMat = new THREE.MeshBasicMaterial({ color: '#4a3020', transparent: true, opacity: 0.25, depthWrite: false });
 
@@ -131,12 +166,18 @@ export class AvatarModel {
   }
 
   private build(l: AvatarLook) {
-    const topRecipe = TOPS.find(g => g.id === l.top)?.recipe;
-    const bottomRecipe = BOTTOMS.find(g => g.id === l.bottom)?.recipe;
-    const skin = mat(l.skin);
-    const top = finishMaterial(l.topFinish, 'fabric') ?? mat(l.topColor);
-    const bottom = finishMaterial(l.bottomFinish, 'fabric') ?? mat(l.bottomColor);
-    const shoe = mat(shade(l.bottomColor, -0.3));
+    const topGarment = TOPS.find(g => g.id === l.top);
+    const bottomGarment = BOTTOMS.find(g => g.id === l.bottom);
+    const hat = HATS.find(g => g.id === l.hat);
+    const topRecipe = topGarment?.recipe;
+    const bottomRecipe = bottomGarment?.recipe;
+    const body = bodyOf(l);
+    // Robot "skin" is plating: the same parts (head, hands, bare legs), but metal.
+    const skin = body === 'robot' ? mat(l.skin, 0.35, 0.55) : mat(l.skin);
+    const top = finishMaterial(l.topFinish, 'fabric') ?? mat(topGarment && 'color' in topGarment ? topGarment.color : l.topColor);
+    const bottomColor = bottomGarment && 'color' in bottomGarment ? bottomGarment.color : l.bottomColor;
+    const bottom = finishMaterial(l.bottomFinish, 'fabric') ?? mat(bottomColor);
+    const shoe = mat(shade(bottomColor, -0.3));
     const hair = mat(l.hairColor, 0.7);
     const add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, s?: [number, number, number]) => {
       const mesh = new THREE.Mesh(geo, m);
@@ -146,12 +187,25 @@ export class AvatarModel {
       parent.add(mesh);
       return mesh;
     };
+    const addGarmentPart = (parent: THREE.Object3D, part: Part) => {
+      const mesh = buildPart(part);
+      mesh.position.y = part.at[1];
+      mesh.castShadow = true;
+      parent.add(mesh);
+    };
 
     // legs pivot at the hip
     for (const [leg, side] of [[this.legL, -1], [this.legR, 1]] as const) {
       leg.position.set(side * 0.075, 0.24, 0);
       const legMat = bottomRecipe === 'trousers' ? bottom : skin;
-      add(leg, G.limb, legMat, 0, -0.1, 0);
+      const cut = bottomGarment && 'cut' in bottomGarment ? bottomGarment.cut : undefined;
+      add(leg, G.limb, legMat, 0, -0.1, 0, cut === 'wide' ? [1.3,1,1.2] : undefined);
+      if (bottomGarment && 'trim' in bottomGarment) {
+        const trim = mat(bottomGarment.trim);
+        if (cut === 'patched') add(leg, G.bib, trim, 0, -0.105, 0.058, [.47,.43,.35]);
+        else if (cut === 'straight') add(leg, G.bib, trim, side * .052, -.095, 0, [.12,1,.85]);
+        else add(leg, G.stripe, trim, 0, cut === 'shorts' ? -.079 : -.164, 0, cut === 'wide' ? [.43,.8,.41] : [.41,.8,.41]);
+      }
       add(leg, G.foot, shoe, 0, -0.2, 0.03, [1, 0.7, 1.25]);
       this.body.add(leg);
     }
@@ -176,6 +230,7 @@ export class AvatarModel {
       const hood = add(this.body, G.hood, top, 0, 0.55, -0.06);
       hood.rotation.x = Math.PI / 2.4;
     }
+    if (topGarment && 'parts' in topGarment) for (const part of topGarment.parts) addGarmentPart(this.body, part);
     // arms pivot at the shoulder
     for (const [arm, side] of [[this.armL, -1], [this.armR, 1]] as const) {
       arm.position.set(side * 0.17, 0.5, 0);
@@ -184,22 +239,21 @@ export class AvatarModel {
       add(arm, G.hand, skin, side * 0.03, -0.19, 0);
       this.body.add(arm);
     }
-    // head
+    // head: the same place for every body; the face is the body's own
     this.head.position.set(0, 0.8, 0);
-    add(this.head, headGeometry(), skin, 0, 0, 0, HEAD_SCALE);
-    const eyeMat = mat('#3a2f33', 0.4);
-    add(this.head, G.eye, eyeMat, -0.09, 0.0, onFace(-0.09, 0, 0.24), [1, 1.3, 0.6]);
-    add(this.head, G.eye, eyeMat, 0.09, 0.0, onFace(0.09, 0, 0.24), [1, 1.3, 0.6]);
-    const cheekMat = new THREE.MeshBasicMaterial({ color: '#f29a9a', transparent: true, opacity: 0.45, depthWrite: false });
-    for (const side of [-1, 1]) {
-      const ch = new THREE.Mesh(G.cheek, cheekMat);
-      ch.position.set(side * 0.15, -0.06, onFace(side * 0.15, -0.06, 0.215));
-      ch.rotation.y = side * 0.55;
-      this.head.add(ch);
+    this.buildFace(l, body, skin, add, !!hat);
+    if (hasHair(body)) {
+      if (!hat || hat.keepsHair) this.buildHair(l, hair, add);
+      else if (l.hair !== 'none') add(this.head, G.sphere, hair, .03, .137, .15, [.18,.059,.09]);
     }
-    const smile = add(this.head, G.smile, eyeMat, 0, -0.07, onFace(0, -0.07, 0.25));
-    smile.rotation.z = Math.PI;
-    this.buildHair(l, hair, add);
+    if (hat) {
+      // Hats are authored on the round head. The robot's box head is a little lower on top,
+      // so its hats sit down by the difference.
+      const holder = new THREE.Group();
+      if (body === 'robot') holder.position.y = ROBOT_HEAD[1] / 2 - HEAD_R * HEAD_SCALE[1];
+      for (const part of hat.parts) addGarmentPart(holder, part);
+      this.head.add(holder);
+    }
     this.body.add(this.head);
     const accessory = NECKWEAR.find(g => g.id === l.neck);
     if (accessory) {
@@ -211,7 +265,69 @@ export class AvatarModel {
     }
   }
 
-  private buildHair(l: AvatarLook, hair: THREE.Material, add: (p: THREE.Object3D, g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, s?: [number, number, number]) => THREE.Mesh) {
+  /** The head and its face. Every body's head sits inside the round head's envelope, so
+   *  hair, hoods and the speech bubble line up the same. */
+  private buildFace(l: AvatarLook, body: ReturnType<typeof bodyOf>, skin: THREE.Material, add: Add, hatOn = false) {
+    const h = this.head;
+    const eyeMat = mat('#3a2f33', 0.4);
+    const cheeks = () => {
+      const cheekMat = new THREE.MeshBasicMaterial({ color: '#f29a9a', transparent: true, opacity: 0.45, depthWrite: false });
+      for (const side of [-1, 1]) {
+        const ch = new THREE.Mesh(G.cheek, cheekMat);
+        ch.position.set(side * 0.15, -0.06, onFace(side * 0.15, -0.06, 0.215));
+        ch.rotation.y = side * 0.55;
+        h.add(ch);
+      }
+    };
+    if (body === 'robot') {
+      add(h, robotHeadGeometry(), skin, 0, 0, 0);
+      const light = glow('#8ff0ff');
+      add(h, visorGeo, mat('#2d3440', 0.3), 0, 0.01, ROBOT_FRONT);
+      for (const side of [-1, 1]) {
+        add(h, G.eye, light, side * 0.085, 0.025, ROBOT_FRONT + 0.022, [1.1, 1.1, 0.4]);
+        const bolt = add(h, G.bolt, mat(shade(l.skin, -0.18), 0.35, 0.55), side * (ROBOT_HEAD[0] / 2 + 0.01), 0, 0);
+        bolt.rotation.z = Math.PI / 2;
+      }
+      const smile = add(h, G.smile, light, 0, -0.045, ROBOT_FRONT + 0.022, [0.85, 0.85, 0.6]);
+      smile.rotation.z = Math.PI;
+      // Antenna: a short stalk with a lit tip, kept below the speech-bubble line. A hat covers it.
+      if (!hatOn) {
+        add(h, G.stalk, mat(shade(l.skin, -0.18), 0.35, 0.55), 0, ROBOT_HEAD[1] / 2 + 0.05, 0, [1, 0.1, 1]);
+        add(h, G.bobble, light, 0, ROBOT_HEAD[1] / 2 + 0.11, 0);
+      }
+      return;
+    }
+    add(h, headGeometry(), skin, 0, 0, 0, HEAD_SCALE);
+    if (body === 'alien') {
+      // Big almond eyes tilted up at the outer corners, each with a highlight.
+      for (const side of [-1, 1]) {
+        const eye = add(h, G.eye, eyeMat, side * 0.095, 0.01, onFace(side * 0.095, 0.01, 0.235), [2, 2.8, 0.8]);
+        eye.rotation.z = side * 0.4;
+        add(h, G.eye, mat('#ffffff', 0.3), side * 0.095 + 0.02, 0.045, onFace(side * 0.095 + 0.02, 0.045, 0.262), [0.4, 0.4, 0.4]);
+      }
+      cheeks();
+      const smile = add(h, G.smile, eyeMat, 0, -0.09, onFace(0, -0.09, 0.25), [0.7, 0.7, 0.7]);
+      smile.rotation.z = Math.PI;
+      // Two antennae leaning out, tipped in the hair colour. They rise clear of every hairstyle,
+      // and are left off under a hat rather than poking through it.
+      if (!hatOn) for (const side of [-1, 1]) {
+        const a = new THREE.Group();
+        a.position.set(side * 0.09, 0.22, 0);
+        a.rotation.z = -side * 0.35;
+        add(a, G.stalk, mat(shade(l.skin, -0.12)), 0, 0.08, 0, [1, 0.16, 1]);
+        add(a, G.bobble, mat(l.hairColor, 0.6), 0, 0.17, 0);
+        h.add(a);
+      }
+      return;
+    }
+    add(h, G.eye, eyeMat, -0.09, 0.0, onFace(-0.09, 0, 0.24), [1, 1.3, 0.6]);
+    add(h, G.eye, eyeMat, 0.09, 0.0, onFace(0.09, 0, 0.24), [1, 1.3, 0.6]);
+    cheeks();
+    const smile = add(h, G.smile, eyeMat, 0, -0.07, onFace(0, -0.07, 0.25));
+    smile.rotation.z = Math.PI;
+  }
+
+  private buildHair(l: AvatarLook, hair: THREE.Material, add: Add) {
     const h = this.head;
     switch (l.hair) {
       // Hair is a cap set up and back on the head, so the face stays clear.
@@ -252,7 +368,7 @@ export class AvatarModel {
   wave() { this.waveT = 1.8; }
 
   /** Height just above the head, for speech bubbles. */
-  topY() { return this.bob.position.y + 1.18; }
+  topY() { return this.bob.position.y + (this.look.hat ? 1.29 : bodyOf(this.look) === 'human' ? 1.18 : 1.24); }
 
   setSit(y: number | null) {
     if (y === null) { this.state = this.state === 'sit' ? 'stand' : this.state; return; }

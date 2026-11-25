@@ -11,12 +11,14 @@ import type { AvatarLook, FurnitureDef, Occupant, Partition, PlacedItem, PlacedW
 import { PetView } from './pets';
 import { AvatarModel } from './avatar';
 import { LampLights } from './lamps';
+import { fitWindowLight } from './windows';
 import { facet } from './lowpoly';
 import { borderTexture } from './lowpolyTextures';
 import { buildFurniture, ghostMaterial, materialFor } from './models';
-import { lightBalance, lowPoly, styleKey, tone } from './style';
+import { lightBalance, lowPoly, styleKey, styleRadius, tone } from './style';
 import { edgeTexture, facadeTexture, groundTexture, materialTexture } from './textures';
 import { outdoorMaterial, WeatherView } from './weather';
+import { dayLook, sunOffset } from './daylight';
 
 const WALL_T = 0.22;
 const ELEVATION = THREE.MathUtils.degToRad(33);
@@ -25,7 +27,8 @@ const VIEW_HEIGHT = 12.5; // world units visible vertically at zoom 1
 /** A bevelled box for the room's own pieces: rounded in the classic style, a single flat
  *  chamfer in the low-poly one. */
 function roomBox(w: number, h: number, d: number, r: number, segments = 2) {
-  return lowPoly() ? facet(new RoundedBoxGeometry(w, h, d, 1, r)) : new RoundedBoxGeometry(w, h, d, segments, r);
+  const radius = styleRadius(r);
+  return lowPoly() ? facet(new RoundedBoxGeometry(w, h, d, 1, radius)) : new RoundedBoxGeometry(w, h, d, segments, radius);
 }
 
 export interface PickResult {
@@ -60,6 +63,7 @@ export class World {
   private avatarGroup = new THREE.Group();
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
+  private sunTmp = new THREE.Vector3();
   /** Sky, rain, snow and lightning; also read by the ambience. */
   weather: WeatherView;
   /** Server clock minus local clock, so the weather lines up for everyone. */
@@ -568,7 +572,8 @@ export class World {
       if (!def || !wall) continue;
       if (obj) this.itemGroup.remove(obj);
       obj = buildFurniture(def, { shadows: true, finish: it.finish });
-      obj.userData = { key, uid: it.uid, wallItem: true, wall: it.wall, pop: 1 };
+      // Merge, so what buildFurniture set (a window's light, animations) survives.
+      Object.assign(obj.userData, { key, uid: it.uid, wallItem: true, wall: it.wall, pop: 1 });
       this.placeWallObject(obj, def, wall, it.u, it.v);
       this.itemGroup.add(obj);
       this.wallItems.set(it.uid, obj);
@@ -596,6 +601,8 @@ export class World {
     const y = v * WALL_ROW_HEIGHT;
     if (wall.axis === 'x') { obj.position.set(wall.x + along, y, wall.z + 0.01); obj.rotation.y = 0; }
     else { obj.position.set(wall.x + 0.01, y, wall.z + along); obj.rotation.y = Math.PI / 2; }
+    // In the item's frame the wall runs from -along to length - along (less its thickness at the corner).
+    fitWindowLight(obj, y, -along + WALL_T, wall.length - along);
   }
 
   // ------------------------------------------------------------ edit visuals
@@ -809,7 +816,13 @@ export class World {
         g.scale.y = Math.max(0.12 / H, next);
         for (const child of g.children) if (child.userData.frieze) child.visible = next > 0.6;
       }
-      for (const obj of this.wallItems.values()) if (obj.userData.wall === wall.id) obj.visible = next > 0.6 && obj.userData.uid !== this.hiddenUid;
+      const up = next > 0.6;
+      for (const obj of this.wallItems.values()) {
+        if (obj.userData.wall !== wall.id) continue;
+        // A window's sunlit patch is on the floor, so it stays when its wall is cut away.
+        obj.visible = obj.userData.uid !== this.hiddenUid && (up || !!obj.userData.floorLight);
+        if (obj.userData.floorLight) for (const child of obj.children) child.visible = up || !!child.userData.floorLight;
+      }
     }
   }
 
@@ -911,10 +924,14 @@ export class World {
     this.updateWallVisibility();
     this.updateOccluders();
     this.updatePartitions(dt);
-    this.lamps.update(this.focus, dt, t);
+    // Time of day: the sun (the moon after dark) circles the room once a game day, and lamps glow brighter at night.
+    const day = dayLook(Date.now() + this.serverOffset);
+    this.sun.position.copy(this.sun.target.position).add(sunOffset(day.minute, this.sunTmp));
+    this.lamps.update(this.focus, dt, t, day.day);
 
     // Pop-in for newly placed items.
     for (const obj of [...this.items.values(), ...this.wallItems.values()]) {
+      obj.userData.animateFurniture?.(t);
       if (obj.userData.pop > 0) {
         obj.userData.pop = Math.max(0, obj.userData.pop - dt * 4);
         const k = Math.sin(obj.userData.pop * Math.PI);

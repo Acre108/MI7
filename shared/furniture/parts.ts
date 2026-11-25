@@ -25,7 +25,7 @@ export function fronds(n: number, y: number, reach: number, size: Part['size'], 
   const out: Part[] = [];
   for (let i = 0; i < n; i++) {
     const yaw = yaw0 + (360 / n) * i;
-    out.push(S(size, [Math.sin(rad(yaw)) * reach, y, Math.cos(rad(yaw)) * reach], c, { rot: [tilt, yaw, 0], t: 'leaf' }));
+    out.push(S(size, [Math.sin(rad(yaw)) * reach, y, Math.cos(rad(yaw)) * reach], c, { rot: [tilt, yaw, 0], t: 'leaf', role: 'natural' }));
   }
   return out;
 }

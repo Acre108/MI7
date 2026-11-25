@@ -1,7 +1,7 @@
 // Personality quiz runner. Questions are public data; the server does the scoring
 // so results and rewards can't be invented on the client.
 
-import { outcomeLabel, scoreRange, type PersonaQuiz } from '../../../shared/personality';
+import { outcomeLabel, PERSONA_RETAKE_DAYS, scoreRange, type PersonaQuiz } from '../../../shared/personality';
 import type { Reward } from '../../../shared/types';
 import { FURNITURE } from '../../../shared/catalogue';
 import { FINISHES } from '../../../shared/finishes';
@@ -22,11 +22,16 @@ export function openPersona(quiz: PersonaQuiz, onDone?: () => void) {
     body.replaceChildren(h('p', { class: 'muted-text', style: { textAlign: 'center' } }, 'Working you out…'));
     try {
       const res = await net.request('persona.submit', { quizId: quiz.id, ...p });
-      showResult(res.outcome, res.scores, res.reward);
+      showResult(res.outcome, res.scores, res.reward, res.lost);
     } catch (e) { toast((e as Error).message, 'warn'); m.close(); }
   };
 
-  const showResult = (outcome: string, scores: Record<string, number>, reward: Reward) => {
+  const showResult = (outcome: string, scores: Record<string, number>, reward: Reward, lost: { items: string[]; garments: string[]; finishes: string[] }) => {
+    const lostNames = [
+      ...lost.items.map(id => FURNITURE[id]?.name),
+      ...GARMENTS.filter(g => lost.garments.includes(g.id)).map(g => g.name),
+      ...lost.finishes.map(id => FINISHES.get(id)?.name),
+    ].filter(Boolean);
     const { tokens, label, garments = [], finishes = [] } = reward;
     sfx.chime();
     const o = quiz.outcomes[outcome];
@@ -41,11 +46,13 @@ export function openPersona(quiz: PersonaQuiz, onDone?: () => void) {
         ...reward.items.map(id => h('p', null, FURNITURE[id].name + ' added to Decorate.')),
         ...finishes.map(id => h('p', null, `${FINISHES.get(id)?.name} unlocked. Apply it in Decorate or Your look.`)),
         ...GARMENTS.filter(g => garments.includes(g.id)).map(g => h('p', null, `${g.name} added to your wardrobe. Equip it in Your look.`)),
-        h('div', { class: 'row tight persona-reward' }, icon('pebble', 20), h('b', null, `+${tokens}`), h('small', { class: 'muted-text' }, label)),
+        lostNames.length ? h('p', { class: 'muted-text' }, `${lostNames.join(', ')} went with your old result.`) : null,
+        tokens > 0
+          ? h('div', { class: 'row tight persona-reward' }, icon('pebble', 20), h('b', null, `+${tokens}`), h('small', { class: 'muted-text' }, label))
+          : h('small', { class: 'muted-text' }, `${label}. Pebbles come with the first take only.`),
+        h('small', { class: 'muted-text' }, `You can retake this quiz in ${PERSONA_RETAKE_DAYS} days.`),
         h('small', { class: 'muted-text' }, quiz.basedOn, '. Just for fun, not a diagnosis.')),
-      h('div', { class: 'row end' },
-        quiz.kind === 'birthday' ? null : btn('Take it again', () => { answers.length = 0; ask(0); }, 'ghost'),
-        btn('Lovely', () => m.close(), 'primary')));
+      h('div', { class: 'row end' }, btn('Lovely', () => m.close(), 'primary')));
   };
 
   const ask = (i: number) => {

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { randomLook } from '../shared/avatar';
 import { FURNITURE, FURNITURE_LIST, MATERIALS_LIST } from '../shared/catalogue';
 import { FINISH_LIST, FINISHES, fitsFurniture, MATERIAL_PALETTE_SIZE, validGarmentFinishes } from '../shared/finishes';
-import { PERSONA_BY_ID } from '../shared/personality';
+import { PERSONA_BY_ID, PERSONA_RETAKE_DAYS } from '../shared/personality';
 import { submitPersona } from '../server/activities';
 import { testUser } from './helpers';
 
@@ -30,8 +30,9 @@ test('Dip-Dye is earned once and fits fabric and hard parts on mixed-material pi
   assert.ok(!validGarmentFinishes({ ...avatar, topFinish: 'dip-dye' }, []));
   const quiz = PERSONA_BY_ID.conflict;
   const answers = quiz.questions.map(q => q.options.findIndex(o => (o.s.compromise ?? 0) > 0));
-  assert.deepEqual(submitPersona(user, quiz.id, answers).reward.finishes, ['dip-dye']);
-  assert.deepEqual(submitPersona(user, quiz.id, answers).reward.finishes, []);
+  assert.deepEqual(submitPersona(user, quiz.id, answers, undefined, undefined, 0).reward.finishes, ['dip-dye']);
+  const week = PERSONA_RETAKE_DAYS * 24 * 60 * 60 * 1000;
+  assert.deepEqual(submitPersona(user, quiz.id, answers, undefined, undefined, week).reward.finishes, []);
   assert.ok(validGarmentFinishes({ ...avatar, bottomFinish: 'dip-dye' }, user.finishes!));
   assert.ok(!validGarmentFinishes({ ...avatar, neckFinish: 'dip-dye' }, user.finishes!));
   const dye = FINISHES.get('dip-dye')!;
@@ -40,4 +41,11 @@ test('Dip-Dye is earned once and fits fabric and hard parts on mixed-material pi
   for (const id of ['shell-lamp', 'pill-sofa']) {
     assert.ok(FURNITURE[id].parts.some(p => p.role && !dye.roles.includes(p.role)));
   }
+});
+
+test('foliage is marked natural, and no finish targets natural parts', () => {
+  for (const def of FURNITURE_LIST) {
+    for (const p of def.parts) if (p.t === 'leaf') assert.equal(p.role, 'natural', def.id);
+  }
+  for (const f of FINISH_LIST) assert.ok(!f.roles.includes('natural'), f.id);
 });

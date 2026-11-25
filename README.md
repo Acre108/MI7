@@ -15,7 +15,7 @@ npm install
 npm run dev          # game server on :8787 + Vite on :5173
 ```
 
-Open <http://localhost:5173>, create an account, and you'll land in your own flat with a starter set of furniture and 200 pebbles. To see two players together, open a second browser profile or a private window, make another account, and use **Visit**.
+Open <http://localhost:5173>, create an account, pick where to live on the map of the Commons, and you'll land in your own flat with a starter set of furniture and 200 pebbles. To see two players together, open a second browser profile or a private window, make another account, and use **Visit**.
 
 | Command | What it does |
 | --- | --- |
@@ -29,11 +29,16 @@ Environment variables: `PORT` (default 8787) and `DB_FILE` (default `data/pebble
 
 **Showroom.** Open `/?showroom` (or `/?showroom&theme=seaside`, `&floor=terrazzo`, `&wall=fern-paper`) to see every catalogue item laid out in one room, with no server or account needed. It's the quickest way to check a new model.
 
+**Region map.** Open `/?settle` to see the settlement picker's 3D map with no server (`/?settle=1` to `3` start it turned, for checking each side). Open `/?showroom&house=gwern` (any settlement id, or `flat`, `terrace`, `cottage`, `farmhouse`) to see a furnished home, with `&turn=1` to `3` for the other sides.
+
+**Debug menu.** On the dev server, or with `?debug` in the address (remembered until `?debug=off`), a Debug button sits at the top of the game and the house previews; the `` ` `` key opens it too, and `?debug=menu` opens it straight away. It links to a preview of every house in every settlement, the starter studio, the region map and the showroom (`client/src/ui/debugMenu.ts`).
+
 ## Playing
 
 - **Walk** by clicking or tapping a tile. Click a chair, stool, bench or bed to sit on it. Drag to pan, scroll or pinch to zoom, and press **Q**/**E** (or use the side buttons) to turn the view in 90° steps. A wall that would block the view drops down to a stub.
 - **Chat** with Enter. Messages appear as bubbles and in the chat log. The hand, note and chair buttons wave, dance and sit.
 - **Decorate** (your own flat only): pick something from the drawer, and the ghost turns green where it fits and red where it doesn't. Click to place it. Click placed items to **Move**, **Turn** (R) or **Store** them (Delete). Small things (lamps, vases, plants) can stand on tables, and the floor and wall tabs swap materials. **Ctrl+Z** undoes the last change, including stores and material swaps.
+- **Choose where to live** when you first sign in: the Commons has one city (Port Schelling), two towns and five villages and farms, shown on a 3D map you can turn and zoom. Each place has a resident cap, which the server checks when you move in, so a full place can't take anyone else (`shared/settlements.ts`). Your home becomes that place's kind of house: a city flat, a terraced town house with a kitchen, a village cottage with a bedroom, or a farmhouse with a long kitchen table, in the settlement's own materials (`shared/houses.ts`). Moving packs everything into your inventory and lays the new house out with its default furniture, which is free the first time you live in that kind of house.
 - **Outside** takes you to **the Court**, the shared garden in the middle of the block. It has benches, a bandstand, a parasol table and a pond. Nobody can decorate it.
 - **The Lantern House** (in Visit) is a shared indoor house with four rooms off one front door: a front hall, a café, a library and a music room, joined by doorways. Interior walls drop to a stub whenever they'd hide someone, so you can always see everyone, from any of the four views.
 - **Weather** is the same for the whole block and changes every 20 minutes or so: clear, cloudy, breezy, drizzle, rain, storms, fog, and snow in winter. Outdoors you see it and hear it. Rain wets the ground and leaves puddles, snow settles, and the bandstand, the parasol, the trees and the eaves keep you dry. In a flat you hear it muffled, and the chip by the room name says what it's doing outside. The speaker button sets the volume for sound effects and ambience separately, and how much weather to draw (Full, Light or Off).
@@ -187,6 +192,15 @@ The **About you** tab has fifteen quizzes with no right answers. Each result app
 **On names and rights.** All questions and result names are written for this game. Where a quiz follows a known framework it uses the public idea and credits that, not a branded test: *Myers-Briggs*, *MBTI*, *DiSC*, *16Personalities*, *Keirsey* and *The 5 Love Languages* are trademarks with copyrighted questionnaires, so none of their names, type nicknames or items appear. (Love languages and the animal chronotypes were left out because they're too close to someone else's product.) This is a sensible line rather than legal advice.
 
 **Privacy.** Only the outcome key is stored (`traits` in the user's data). Answers aren't kept, and Star Sign never stores the birthday, only the sign. The server does the scoring (`submitPersona` in `server/activities.ts`), so results and rewards can't be invented on the client.
+
+**Quiz results by player.** The server creates a `quiz_results` view in its SQLite database (`DB_FILE`, default `data/pebble-court.db`). It shows the latest saved outcome for each personality quiz and the latest completed score for each trivia quiz. Existing personality results appear as soon as the server opens the database. A legacy result can have a blank completion time. Trivia scores appear after the next completion. This is a database-side report. The player-card visibility setting still controls what other players see in the game.
+
+```sql
+SELECT username, kind, quiz_id, outcome, score, question_count,
+       datetime(completed_at / 1000.0, 'unixepoch') AS completed_at_utc
+FROM quiz_results
+ORDER BY username, kind, quiz_id;
+```
 
 **Adding one.** Append to `PERSONA_QUIZZES` in `shared/personality.ts`. Use `pick(question, [text, outcomeKey], …)` for one-point choices, or `agree(statement, trait, reversed?)` for a four-point "that's me / not me" scale. Set `kind: 'top'` (highest score wins; ties go to the outcome picked most recently) or `kind: 'axes'` with letter pairs (keep an odd number of questions per axis so there are no ties), and `showBars: true` if the breakdown is interesting. `npm test` checks that every option points at a real outcome and that every outcome can actually be reached.
 

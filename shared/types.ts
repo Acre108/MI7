@@ -15,8 +15,12 @@ export type RoomKind = 'apartment' | 'public';
 export type HairStyle = 'crop' | 'bob' | 'bun' | 'curly' | 'tuft' | 'none';
 export type TopStyle = import('./clothing').GarmentId<'top'>;
 export type BottomStyle = import('./clothing').GarmentId<'bottom'>;
+/** Every body shares one skeleton and head envelope, so clothes, seats and animations fit all. */
+export type BodyKind = 'human' | 'alien' | 'robot';
 
 export interface AvatarLook {
+  /** Missing on older saves, which are human. */
+  body?: BodyKind;
   topFinish?: string;
   bottomFinish?: string;
   neckFinish?: string;
@@ -28,6 +32,7 @@ export interface AvatarLook {
   bottom: BottomStyle;
   bottomColor: string;
   neck?: import('./clothing').GarmentId<'neck'>;
+  hat?: import('./clothing').GarmentId<'hat'>;
 }
 
 // ---------------------------------------------------------------- room shapes
@@ -146,7 +151,9 @@ export type PartTexture =
 /** One chunk of a code-built model. Units are tiles (1 tile = 1 world unit).
  *  `at` is [x, bottom-y, z] relative to the footprint centre at floor level;
  *  for wall items it is [along wall, bottom-y above the item's slot, out from wall]. */
-export type PartRole = 'fabric' | 'wood' | 'metal' | 'hard' | 'glass';
+/** What a part is made of. Finishes target roles; 'natural' (leaves, bark, flowers, fruit,
+ *  soil) keeps its rounded classic shape in the low-poly style and takes no finish. */
+export type PartRole = 'fabric' | 'wood' | 'metal' | 'hard' | 'glass' | 'natural';
 
 export interface Part {
   /** Painted lettering on the +z face of a flat architectural panel. */
@@ -172,10 +179,12 @@ export interface Part {
 
 export type ItemSource = { id: string; label: string } & (
   | { type: 'quiz' | 'minigame' | 'set' | 'starter' }
-  | { type: 'persona'; outcome: string }
+  | { type: 'persona' | 'combination'; outcome: string }
 );
 
 export interface FurnitureDef {
+  /** Moving parts are modelled relative to the hinge or centre of rotation. */
+  animation?: { kind: 'turn-page' | 'hover-spin'; pivot: Part['at']; parts: Part[] };
   /** Fixed, opaque architecture with solid colours can use one draw per building. */
   batchParts?: boolean;
   id: string;
@@ -197,6 +206,10 @@ export interface FurnitureDef {
   rug?: boolean;
   /** Emits a warm glow (cosmetic). */
   light?: boolean;
+  /** Wall items only: a window onto the outside. Its glass part (`t: 'glow'`) shows a
+   *  little painted view under the live sky, and daylight falls through it onto the floor
+   *  (see shared/windows.ts and client/src/render/windows.ts). */
+  window?: import('./windows').WindowDef;
   /** Outdoors: the [width, depth] area (centred on the item, unrotated) that it keeps
    *  rain and snow off. Can be bigger than the footprint, like a parasol. */
   canopy?: [number, number];
@@ -246,8 +259,14 @@ export interface UserProfile {
   isNew: boolean;
   /** Personality quiz results: quiz id → outcome key. */
   traits: Record<string, string>;
+  /** When each quiz was last taken (quiz id → ms), so the Play screen can show when a retake opens. */
+  traitsTakenAt: Record<string, number>;
+  /** When each Play card was last seen (id → ms), for New badges and reopened retakes. */
+  playSeen: Record<string, number>;
   /** Whether visitors can see those results on the player card. */
   traitsPublic: boolean;
+  /** Settlement id (shared/settlements.ts), or null until the player picks one. */
+  settlement: string | null;
 }
 
 export type AvatarState = 'stand' | 'sit' | 'dance';

@@ -6,6 +6,7 @@ import type {
   PlacedItem, PlacedWallItem, QuizMeta, QuizQuestionPublic, Reward, RoomRecord, Rot, UserProfile,
 } from './types';
 import type { PetMotion, PlacedPet } from './pets';
+import type { SettlementCounts } from './settlements';
 import type { WeatherState } from './weather';
 
 export interface RoomSnapshot {
@@ -18,6 +19,17 @@ export interface RoomSnapshot {
   weather: WeatherState;
 }
 
+export type QuizResult = {
+  quizId: string;
+  title: string;
+  matchingPlayers: number;
+  comparedPlayers: number;
+} & (
+  | { kind: 'personality'; outcome: string; score: null; questionCount: null }
+  | { kind: 'combination'; outcome: string; score: null; questionCount: null }
+  | { kind: 'trivia'; outcome: null; score: number; questionCount: number }
+);
+
 /** op name → [params, result] */
 export interface Requests {
   'room.enter': [{ roomId: string }, RoomSnapshot];
@@ -27,6 +39,10 @@ export interface Requests {
   'chat': [{ text: string }, { ok: true }];
   'emote': [{ kind: 'wave' | 'dance' | 'stand' }, { ok: true }];
   'avatar.update': [{ avatar: AvatarLook }, UserProfile];
+  /** Residents per settlement id (shared/settlements.ts). */
+  'settle.list': [{}, SettlementCounts];
+  /** Move to a settlement. Fails if it's full. */
+  'settle.choose': [{ id: string }, { profile: UserProfile; counts: SettlementCounts }];
 
   'edit.place': [{ finish?: string; def: string; x: number; z: number; rot: Rot; parent?: string }, PlacedItem];
   'edit.move': [{ uid: string; x: number; z: number; rot: Rot; parent?: string }, PlacedItem];
@@ -43,13 +59,18 @@ export interface Requests {
   'shop.buy': [{ id: string; kind: 'item' | 'material' | 'pet' }, UserProfile];
 
   'quiz.list': [{}, QuizMeta[]];
+  'quiz.results': [{}, QuizResult[]];
   'quiz.start': [{ quizId: string }, { sessionId: string; questions: QuizQuestionPublic[] }];
   'quiz.answer': [{ sessionId: string; index: number; choice: number },
     { correct: boolean; correctIndex: number; score: number; done: boolean; reward?: Reward }];
 
   'persona.submit': [{ quizId: string; answers?: number[]; month?: number; day?: number },
-    { outcome: string; scores: Record<string, number>; reward: Reward }];
+    { outcome: string; scores: Record<string, number>; reward: Reward;
+      /** Keepsakes from an earlier result, taken back (and cleared from the apartment). */
+      lost: { items: string[]; garments: string[]; finishes: string[] } }];
   'persona.visibility': [{ public: boolean }, UserProfile];
+  /** Mark Play cards (quiz or game ids) as seen now. */
+  'play.seen': [{ ids: string[] }, { ok: true }];
 
   'memory.start': [{}, { sessionId: string; cards: number; cols: number; timeLimit: number; serverTime: number }];
   'memory.flip': [{ sessionId: string; index: number },
@@ -108,6 +129,8 @@ export type ServerEvent =
   | { t: 'guestbook.deleted'; postId: number; roomId: string }
   | { t: 'friends.changed' }
   | { t: 'kicked'; by: string; roomName: string }
+  /** The room you were in has changed into a different home (its owner moved house). */
+  | { t: 'room.closed'; roomId: string; text: string }
   | { t: 'notice'; text: string; tone?: 'info' | 'good' | 'warn' }
   | { t: 'reward'; reward: Reward }
   | { t: 'weather'; weather: WeatherState }

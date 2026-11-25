@@ -1,7 +1,44 @@
 import type { FurnitureDef } from '../types';
-import { B, C, S, T, PAL, game } from './parts';
+import { B, C, K, S, T, PAL, game } from './parts';
+import { fourLettersFurniture } from './fourLetters';
 
 export const keepsakeFurniture: FurnitureDef[] = [
+  {
+    id: 'wordcel-writing-desk', name: 'The Neverending Draft', theme: 'keepsakes',
+    desc: 'A walnut writing desk with an open book that turns its own pages.',
+    source: { type: 'combination', id: 'wordcel-shape-rotator', outcome: 'Wordcel', label: 'Unlock Wordcel in Quiz results' },
+    kind: 'floor', size: [2, 1], height: 1.26, price: null,
+    parts: [
+      ...[-.73,.73].flatMap(x => [-.31,.31].map(z => B([.095,.74,.095],[x,0,z],PAL.walnut,{role:'wood'}))),
+      B([1.65,.13,.62],[0,.58,0],PAL.walnut,{role:'wood'}),
+      B([1.84,.095,.86],[0,.73,0],PAL.honey,{role:'wood'}),
+      ...[-.42,.42].map(x => B([.13,.035,.03],[x,.63,.32],PAL.brass,{role:'metal'})),
+      B([.83,.035,.56],[0,.826,0],PAL.plum,{role:'fabric'}),
+      ...[-.2,.2].map(x => B([.39,.075,.52],[x,.859,0],PAL.linen)),
+      ...[-.2,.2].flatMap(x => [-.13,-.05,.03,.11].map(z => B([.23,.004,.012],[x,.935,z],PAL.bark))),
+      C([.13,.11,.13],[-.65,.826,-.13],PAL.navy), B([.025,.26,.025],[-.65,.91,-.13],PAL.brass,{rot:[0,0,16]}),
+    ],
+    animation: { kind: 'turn-page', pivot: [0,.943,0], parts: [
+      B([.30,.008,.49],[.15,0,0],PAL.cream),
+      ...[-.13,-.05,.03,.11].map(z => B([.21,.004,.012],[.15,.008,z],PAL.bark)),
+    ] },
+  },
+  {
+    id: 'orbiting-solid', name: 'The Orbiting Solid', theme: 'keepsakes',
+    desc: 'A two-tone crystal turns slowly in the air above its brass display stand.',
+    source: { type: 'combination', id: 'wordcel-shape-rotator', outcome: 'Shape Rotator', label: 'Unlock Shape Rotator in Quiz results' },
+    kind: 'floor', size: [1, 1], height: 1.41, price: null,
+    parts: [
+      C([.78,.10,.78],[0,0,0],PAL.navy,{seg:8,role:'hard'}),
+      C([.48,.30,.48],[0,.10,0],PAL.navy,{taper:.72,seg:8,role:'hard'}),
+      C([.50,.055,.50],[0,.40,0],PAL.brass,{role:'metal'}),
+    ],
+    animation: { kind: 'hover-spin', pivot: [0,.96,0], parts: [
+      K([.61,.37,.61],[0,0,0],PAL.sea,{seg:4,role:'hard'}),
+      K([.61,.37,.61],[0,-.37,0],PAL.plum,{seg:4,rot:[180,0,0],role:'hard'}),
+      C([.62,.028,.62],[0,-.014,0],PAL.brass,{seg:4,r:0,role:'metal'}),
+    ] },
+  },
   {
     id: 'paper-lantern-lamp', name: 'Paper Lantern Floor Lamp', theme: 'keepsakes',
     desc: 'Oak feet hold a ribbed paper shade just above the floor.',
@@ -28,6 +65,7 @@ export const keepsakeFurniture: FurnitureDef[] = [
       })),
     ],
   },
+  ...fourLettersFurniture,
   {
     id: 'chime-mobile', name: 'Chime Mobile', theme: 'keepsakes',
     desc: 'Five brass tubes on a wooden ring, tuned to the tune you played back. Won at Wind Chimes.',

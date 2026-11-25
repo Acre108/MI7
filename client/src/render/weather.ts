@@ -11,6 +11,8 @@ import { blendFx, stepGround, weatherMix, type GroundState, type WeatherFx, type
 import { settings, type WeatherDetail } from '../audio';
 import { cloudTexture, dotTexture, puddleTexture } from './textures';
 import { lightBalance } from './style';
+import { setWindowWeather } from './windows';
+import { dayLook } from './daylight';
 
 // ---------------------------------------------------------------- outdoor materials
 
@@ -107,6 +109,42 @@ const SKY: Record<WeatherKind, [string, string]> = {
   snow: ['#dbe4ee', '#f6f7fa'],
 };
 
+// Night and twilight tints, laid over whatever the weather is doing.
+const NIGHT = {
+  skyTop: new THREE.Color('#1b2140'), skyBottom: new THREE.Color('#3b3f6b'),
+  overcastTop: new THREE.Color('#2b2f40'), overcastBottom: new THREE.Color('#44465a'),
+  hemi: new THREE.Color('#7b88c9'), ground: new THREE.Color('#3e3b5c'), moon: new THREE.Color('#9fb2ff'),
+  /** Indoors after dark: the room fill turns a little warm, as if the lights were on. */
+  lamplit: new THREE.Color('#ead6c0'),
+};
+const GOLD = { top: new THREE.Color('#8a7bb8'), bottom: new THREE.Color('#f4a27e'), light: new THREE.Color('#ffc9a0'), sun: new THREE.Color('#ffab6e') };
+
+/** A scatter of stars as CSS layers, tiled at two odd sizes so the repeat doesn't show. */
+function starLayers(alpha: number): string {
+  if (alpha < 0.02) return '';
+  const a = alpha.toFixed(2), b = (alpha * 0.6).toFixed(2);
+  const dot = (x: number, y: number, r: number, op: string) => `radial-gradient(circle at ${x}px ${y}px, rgba(255,250,235,${op}) 0 ${r}px, transparent ${r + 0.8}px)`;
+  const tileA = [dot(23, 31, 1.1, a), dot(97, 12, 0.8, b), dot(141, 88, 1.2, a), dot(58, 104, 0.7, b), dot(160, 40, 0.8, b)];
+  const tileB = [dot(40, 150, 0.9, b), dot(190, 70, 1.3, a), dot(120, 180, 0.8, b), dot(220, 20, 0.7, b)];
+  return [...tileA.map((g) => `${g} 0 0 / 173px 131px`), ...tileB.map((g) => `${g} 0 0 / 241px 197px`)].join(', ') + ', ';
+}
+
+const skyCol = new THREE.Color();
+/** The sky's top and bottom colours for a blend of weathers at a time of day, as seen
+ *  through a window. (No lightning flash: indoors there is none.) */
+function skyColours(mix: Partial<Record<WeatherKind, number>>, fx: WeatherFx, look: { day: number; gold: number }, top: THREE.Color, bottom: THREE.Color) {
+  top.setRGB(0, 0, 0); bottom.setRGB(0, 0, 0);
+  for (const [k, wgt] of Object.entries(mix) as [WeatherKind, number][]) {
+    top.add(skyCol.set(SKY[k][0]).multiplyScalar(wgt));
+    bottom.add(skyCol.set(SKY[k][1]).multiplyScalar(wgt));
+  }
+  const night = 1 - look.day, clear = Math.max(0, 1 - fx.cloud * 0.6 - fx.fog);
+  top.lerp(skyCol.copy(NIGHT.skyTop).lerp(NIGHT.overcastTop, fx.cloud * 0.7), night);
+  bottom.lerp(skyCol.copy(NIGHT.skyBottom).lerp(NIGHT.overcastBottom, fx.cloud * 0.7), night);
+  top.lerp(GOLD.top, look.gold * 0.35 * clear);
+  bottom.lerp(GOLD.bottom, look.gold * 0.55 * clear);
+}
+
 const WIND_DIR = new THREE.Vector2(1, 0.45).normalize();
 const MAX = { full: { rain: 1400, snow: 700, leaves: 40, splash: 90 }, light: { rain: 500, snow: 260, leaves: 16, splash: 40 }, off: { rain: 0, snow: 0, leaves: 0, splash: 0 } };
 const TOP = 7.5;
@@ -129,6 +167,8 @@ export class WeatherView {
   private skyCheck = 0;
   private rainbow = 0;
   private detail: WeatherDetail = settings.detail;
+  /** The time of day this frame: `day` 1 = full daylight, `gold` peaks at dawn and dusk. */
+  private look = { minute: 720, day: 1, gold: 0 };
 
   // particles
   private rain!: THREE.LineSegments;
@@ -152,6 +192,8 @@ export class WeatherView {
   private shadeTex = cloudTexture();
   private water: THREE.Texture | null = null;
   private tmp = new THREE.Matrix4();
+  private skyTop = new THREE.Color();
+  private skyBottom = new THREE.Color();
 
   constructor(private scene: THREE.Scene, private hemi: THREE.HemisphereLight, private sun: THREE.DirectionalLight, private sky: HTMLElement) {
     scene.add(this.group);
@@ -277,6 +319,7 @@ export class WeatherView {
     const w = this.state;
     const mix = w ? weatherMix(w, serverNow) : { clear: 1 };
     const fx = this.fx = blendFx(mix);
+    this.look = dayLook(serverNow);
 
     // The ground keeps its own memory of the weather, indoors or out.
     if (w) {
@@ -288,6 +331,9 @@ export class WeatherView {
     U.uWind.value = THREE.MathUtils.lerp(U.uWind.value, this.outdoor ? fx.wind : 0, Math.min(1, dt * 2));
     U.uWet.value = this.outdoor ? this.ground.wet : 0;
     U.uSnow.value = this.outdoor ? this.ground.snow : 0;
+    // Windows show the sky and let the sun in, indoors as well as out.
+    skyColours(mix, fx, this.look, this.skyTop, this.skyBottom);
+    setWindowWeather(this.skyTop, this.skyBottom, fx, this.ground.snow, this.look, t, dt);
 
     // Lightning: a soft lift of the light, capped well below full white.
     this.flash = 0;
@@ -324,19 +370,27 @@ export class WeatherView {
 
   private light(fx: WeatherFx, dt: number) {
     const k = Math.min(1, dt * 3);
+    const { day, gold } = this.look, night = 1 - day;
+    const lerp = THREE.MathUtils.lerp;
     let hemi = 1.9, sun = 2.1, shadow = 1;
     const balance = lightBalance();
     const hemiCol = new THREE.Color(balance.sky);
     const groundCol = new THREE.Color(balance.ground);
     if (this.outdoor) {
-      hemi = 1.9 * (1 - 0.12 * fx.cloud) + this.flash * 0.38;
-      sun = 2.1 * (1 - 0.8 * fx.cloud) * (1 - 0.5 * fx.fog);
-      shadow = 1 - 0.8 * Math.max(fx.cloud, fx.fog);
+      // After dark a soft blue fill and a dim moon; never black, so everyone stays easy to see.
+      hemi = 1.9 * (1 - 0.12 * fx.cloud) * lerp(0.5, 1, day) + this.flash * 0.38;
+      sun = 2.1 * (1 - 0.8 * fx.cloud) * (1 - 0.5 * fx.fog) * lerp(0.3, 1, day);
+      shadow = (1 - 0.8 * Math.max(fx.cloud, fx.fog)) * lerp(0.55, 1, day);
       hemiCol.lerp(new THREE.Color('#dfe6f0'), fx.cloud * 0.8);
+      hemiCol.lerp(NIGHT.hemi, night * 0.85).lerp(GOLD.light, gold * 0.45 * (1 - fx.cloud * 0.6));
       groundCol.lerp(new THREE.Color('#eef2f6'), this.ground.snow * 0.7);
+      groundCol.lerp(NIGHT.ground, night * 0.7);
     } else {
-      // Indoors the weather only shows as a dimmer sun through the windows.
-      sun = 2.1 * (1 - 0.25 * fx.cloud);
+      // Indoors the weather only shows as a dimmer sun through the windows. After dark that
+      // fades to faint moonlight while the room's fill goes warm, as if the lights were on.
+      sun = 2.1 * (1 - 0.25 * fx.cloud) * lerp(0.2, 1, day);
+      hemi = 1.9 * lerp(0.75, 1, day);
+      hemiCol.lerp(NIGHT.lamplit, night * 0.5);
     }
     hemi *= balance.hemi; sun *= balance.sun;
     this.hemi.intensity += (hemi - this.hemi.intensity) * (Math.abs(this.flash) > 0.01 ? 1 : k);
@@ -344,6 +398,9 @@ export class WeatherView {
     this.sun.shadow.intensity += (shadow - this.sun.shadow.intensity) * k;
     this.hemi.color.lerp(hemiCol, k);
     this.hemi.groundColor.lerp(groundCol, k);
+    // Golden at dawn and dusk, silver-blue under the moon.
+    const sunCol = new THREE.Color(balance.sunColor).lerp(GOLD.sun, gold * 0.7).lerp(NIGHT.moon, night);
+    this.sun.color.lerp(sunCol, k);
   }
 
   private updateSky(mix: Partial<Record<WeatherKind, number>>, serverNow: number, perfNow: number) {
@@ -357,18 +414,25 @@ export class WeatherView {
     const white = new THREE.Color('#ffffff');
     if (this.flash > 0) { top.lerp(white, this.flash * 0.18); bottom.lerp(white, this.flash * 0.18); }
     if (this.flash < 0) { top.multiplyScalar(1 + this.flash * 0.15); bottom.multiplyScalar(1 + this.flash * 0.15); }
+    // Night and twilight sit over the weather's own colours.
+    const { day, gold } = this.look, night = 1 - day, clear = Math.max(0, 1 - this.fx.cloud * 0.6 - this.fx.fog);
+    top.lerp(NIGHT.skyTop.clone().lerp(NIGHT.overcastTop, this.fx.cloud * 0.7), night);
+    bottom.lerp(NIGHT.skyBottom.clone().lerp(NIGHT.overcastBottom, this.fx.cloud * 0.7), night);
+    top.lerp(GOLD.top, gold * 0.35 * clear);
+    bottom.lerp(GOLD.bottom, gold * 0.55 * clear);
     this.fog.color.copy(bottom);
     // Rainbow: fades in over a minute after rain, out over the last minute.
     const w = this.state;
     let rb = 0;
     if (w?.rainbowUntil && serverNow < w.rainbowUntil) rb = Math.min(1, (serverNow - w.since) / 60000, (w.rainbowUntil - serverNow) / 60000);
-    this.rainbow = Math.max(0, rb);
+    this.rainbow = Math.max(0, rb) * day;
     const a = (n: number) => (0.22 * this.rainbow * n).toFixed(3);
     const bands = this.rainbow > 0.01
       // A wide arc whose ends cross the open sky above the two facades.
       ? `radial-gradient(circle at 50% 90%, transparent 79%, rgba(235,120,120,${a(1)}) 80%, rgba(245,190,110,${a(1)}) 81.5%, rgba(240,230,130,${a(1)}) 83%, rgba(140,210,140,${a(1)}) 84.5%, rgba(120,170,230,${a(1)}) 86%, rgba(170,140,220,${a(0.8)}) 87.5%, transparent 89%), `
       : '';
-    const css = `${bands}linear-gradient(180deg, #${top.getHexString()} 0%, #${bottom.getHexString()} 85%)`;
+    const stars = starLayers(night * night * Math.max(0, 1 - this.fx.cloud * 1.2 - this.fx.fog));
+    const css = `${bands}${stars}linear-gradient(180deg, #${top.getHexString()} 0%, #${bottom.getHexString()} 85%)`;
     if (css !== this.lastSky) { this.sky.style.background = css; this.lastSky = css; }
   }
 

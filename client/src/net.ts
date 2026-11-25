@@ -14,27 +14,33 @@ export class Net {
   private closedByUs = false;
   onStatus: (s: 'open' | 'closed' | 'reconnecting' | 'replaced' | 'unauthorised') => void = () => {};
 
+  private reconnecting = false;
+
+  /** Resolves once connected and rejects only when the server rejects the
+   *  token (close code 4001). If the server can't be reached, for example
+   *  while it restarts, this keeps retrying and keeps the saved sign-in. */
   connect(token: string): Promise<void> {
     this.token = token;
     this.closedByUs = false;
-    return new Promise((resolve, reject) => {
-      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-      const ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(token)}`);
-      this.ws = ws;
-      let opened = false;
-      ws.onopen = () => { opened = true; this.retry = 0; this.onStatus('open'); resolve(); };
-      ws.onmessage = (e) => this.handle(JSON.parse(e.data) as ServerMessage);
-      ws.onclose = (e) => {
-        for (const p of this.pending.values()) p.reject(new Error('Connection lost'));
-        this.pending.clear();
-        if (!opened) { this.onStatus('unauthorised'); reject(new Error('Could not connect')); return; }
-        if (e.code === 4000) { this.onStatus('replaced'); return; }
-        if (this.closedByUs) return;
-        this.onStatus('reconnecting');
-        const delay = Math.min(8000, 500 * 2 ** this.retry++);
-        setTimeout(() => this.connect(this.token).catch(() => {}), delay);
-      };
-    });
+    return new Promise((resolve, reject) => this.open(resolve, reject));
+  }
+
+  private open(resolve: () => void, reject: (e: Error) => void) {
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const ws = new WebSocket(`${proto}://${location.host}/ws?token=${encodeURIComponent(this.token)}`);
+    this.ws = ws;
+    ws.onopen = () => { this.retry = 0; this.reconnecting = false; this.onStatus('open'); resolve(); };
+    ws.onmessage = (e) => this.handle(JSON.parse(e.data) as ServerMessage);
+    ws.onclose = (e) => {
+      for (const p of this.pending.values()) p.reject(new Error('Connection lost'));
+      this.pending.clear();
+      if (e.code === 4001) { this.onStatus('unauthorised'); reject(new Error('Session ended')); return; }
+      if (e.code === 4000) { this.onStatus('replaced'); return; }
+      if (this.closedByUs) return;
+      if (!this.reconnecting) { this.reconnecting = true; this.onStatus('reconnecting'); }
+      const delay = Math.min(8000, 500 * 2 ** this.retry++);
+      setTimeout(() => { if (!this.closedByUs) this.open(resolve, reject); }, delay);
+    };
   }
 
   close() { this.closedByUs = true; this.ws?.close(); }

@@ -1,5 +1,20 @@
 # Preparing Pebble Court for content expansion
 
+**Status:** Done, needs review. All seven sections have been built. Nobody has yet checked the build against each acceptance check below. Commits:
+
+- `6b1528f`: catalogue and content checks (sections 1–2)
+- `907b668`: wardrobe (section 3)
+- `3bd0733`: finishes (section 4)
+- `d4e4172`: quiz split and keepsakes (section 6)
+- `1365d54`: pets (section 5)
+- `fa0192d`: minigames (section 7)
+
+To review:
+- **Run each acceptance check.** Only section 7 records a run, in its "Minigame verification" notes.
+- **Save fixtures (section 1).** Confirm the representative pre-expansion saves exist as test fixtures. A search for "fixture" and "legacy" only finds `tests/helpers.ts` and the rules and wardrobe tests. Check whether those cover saved rooms and inventories.
+- **Catalogue performance (section 2).** The before-and-after measurements asked for in its acceptance check aren't recorded anywhere.
+- **Old saves.** Check that a real save from before the expansion still loads its room, avatar, inventory, finishes, pets and quiz results.
+
 The first milestone is a small content drop that exercises the whole path from definition to play. Use one piece of furniture, one wearable, one floor or wall material, one object finish, one pet, one quiz using an existing format, and a second minigame. These are proposed acceptance examples. The team can choose the actual content when it schedules each piece.
 
 ## 1. Make content changes safe to ship

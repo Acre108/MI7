@@ -45,6 +45,17 @@ Rules that follow from this:
   The same file checks the shape rules for every room: rule 1, ground data, water and beds off the walkable mask, and areas that don't overlap.
 - Run `npm test`.
 
+## Natural parts stay rounded
+
+The low-poly style facets every part except natural ones. Give `role: 'natural'` to each part that grows or comes from the ground: leaves, stems, trunks, branches, flowers, fruit and soil.
+
+- **Mark parts, not whole items.** A pot, planter box or vase is made, not grown, so it keeps its own role and gets faceted. Only the plant in it is natural.
+- **Use the helpers.** `fronds()` (`shared/furniture/parts.ts`) and the Court's `flowers()` set the role for you.
+- **Leave out imitations.** Embroidered, printed or carved plants are fabric, paper or wood. The Meadow Mat's daisies are an example.
+- **The test checks foliage.** A test in `tests/finishes.test.ts` fails if a part with `t: 'leaf'` isn't natural. It doesn't catch trunks, flowers or fruit, so mark those yourself.
+- **Finishes skip natural parts.** Never add `'natural'` to a finish's `roles`.
+- **Check it in the showroom.** Open `/?showroom&style=lowpoly` and turn the item through all four views. The plant should read as soft against the faceted furniture.
+
 ## Adding a minigame
 
 A new game needs three pieces:
@@ -64,6 +75,7 @@ The prize is a keepsake with `source: game('<id>', label)`, and its label quotes
   - `pets`
   - `wardrobe`
   - `finishes`
+  - `settlements`: resident caps and moving in
 - Shared fixtures (`emptyLayout`, `testUser`, `assertUniqueIds`) are in `tests/helpers.ts`. Use them rather than writing new ones.
 - Test rules, not content. Work out prices, bonuses and counts from the definitions, and don't hard-code a number that changes whenever someone moves a bench.
 - A test should be able to fail. Before relying on a new one, break the code it guards, check that the test fails, then put the code back.

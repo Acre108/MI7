@@ -4,6 +4,7 @@
 import type { RoomLayout, RoomShape, Rot, WallSegment } from './types';
 import { villageLayout, villageShape } from './village';
 import { lanternHouseLayout, lanternHouseShape } from './lanternHouse';
+import { HOUSES } from './houses';
 
 export const WALL_ROW_HEIGHT = 0.5;
 export const DOOR_ROWS = 4; // door opening is 1 slot wide and 2.0 units tall
@@ -31,6 +32,8 @@ export const COURT_ID = 'court';
 export const SHAPES: Record<string, RoomShape> = {
   [villageShape.id]: villageShape,
   [lanternHouseShape.id]: lanternHouseShape,
+  // Player homes, one design per kind of settlement (shared/houses.ts).
+  ...Object.fromEntries(Object.values(HOUSES).map((h) => [h.shape.id, h.shape])),
   apartment: {
     id: 'apartment',
     name: 'Studio apartment',

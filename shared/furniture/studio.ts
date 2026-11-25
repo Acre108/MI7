@@ -65,8 +65,8 @@ export const studioFurniture: FurnitureDef[] = [
     parts: [
       S([0.22, 0.24, 0.22], [0, 0, 0], PAL.blush, { role: 'hard' }),
       C([0.1, 0.08, 0.1], [0, 0.2, 0], PAL.blush, { role: 'hard' }),
-      ...[-20, 0, 20].map((a, i) => C([0.02, 0.18, 0.02], [Math.sin(rad(a)) * 0.04, 0.24, 0], PAL.fern, { rot: [0, 0, -a] })),
-      ...[-20, 0, 20].map((a, i) => S([0.08, 0.1, 0.08], [Math.sin(rad(a)) * 0.11, 0.39 + (i === 1 ? 0.03 : 0), 0], [PAL.coral, PAL.butter, PAL.rose][i])),
+      ...[-20, 0, 20].map((a, i) => C([0.02, 0.18, 0.02], [Math.sin(rad(a)) * 0.04, 0.24, 0], PAL.fern, { rot: [0, 0, -a], role: 'natural' })),
+      ...[-20, 0, 20].map((a, i) => S([0.08, 0.1, 0.08], [Math.sin(rad(a)) * 0.11, 0.39 + (i === 1 ? 0.03 : 0), 0], [PAL.coral, PAL.butter, PAL.rose][i], { role: 'natural' })),
     ],
   },
   {

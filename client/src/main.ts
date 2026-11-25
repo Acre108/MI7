@@ -10,10 +10,12 @@ import { app } from './app';
 import { Controller } from './controller';
 import { net } from './net';
 import { World } from './render/world';
+import { setShapeTraits } from './render/style';
 import { state } from './state';
 import { openAvatarEditor } from './ui/avatarEditor';
 import { h, toast } from './ui/dom';
 import { buildHud } from './ui/hud';
+import { installDebugMenu } from './ui/debugMenu';
 import { showLogin } from './ui/login';
 import { showReward } from './ui/panels';
 
@@ -23,6 +25,8 @@ const getToken = () => { try { return localStorage.getItem(TOKEN_KEY); } catch {
 const setToken = (t: string | null) => { try { t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY); } catch { /* private mode */ } };
 
 let started = false;
+/** Set once the server has accepted the token, so a later rejection signs out even before the game starts (e.g. on the settlement picker). */
+let signedIn = false;
 
 function handle(ev: ServerEvent) {
   switch (ev.t) {
@@ -78,6 +82,10 @@ function handle(ev: ServerEvent) {
       toast(`${ev.by} asked you to leave ${ev.roomName}. Heading home.`, 'warn');
       app.goHome();
       break;
+    case 'room.closed':
+      toast(ev.text);
+      app.goHome();
+      break;
     case 'notice': toast(ev.text, ev.tone ?? 'info'); break;
     case 'reward': showReward(ev.reward); break;
     case 'weather': state.setWeather(ev.weather); break;
@@ -96,7 +104,11 @@ function startGame() {
   const stage = h('div', { id: 'stage' });
   const hud = h('div', { id: 'hud' });
   root.append(stage, hud);
+  setShapeTraits(state.profile?.traits);
   const world = new World(stage);
+  state.on('profile', profile => {
+    if (setShapeTraits(profile.traits)) world.refreshRenderStyle();
+  });
   const ctrl = new Controller(world, world.renderer.domElement);
   app.world = world;
   app.ctrl = ctrl;
@@ -117,6 +129,7 @@ function startGame() {
   world.onFrame.push((dt) => ambience.update(world.weather.fx, world.weather.isOutdoor, world.sheltered(state.you), dt));
 
   buildHud(hud, logout);
+  installDebugMenu(hud);
 }
 
 async function connect(token: string) {
@@ -128,8 +141,14 @@ async function connect(token: string) {
     return;
   }
   setToken(token);
+  signedIn = true;
   // The welcome event arrives right after the socket opens.
   if (!state.profile) await new Promise<void>((resolve) => { const off = state.on('profile', () => { off(); resolve(); }); });
+  // Everyone picks a settlement before their first look at the game.
+  if (!started && !state.profile!.settlement) {
+    const { showSettle } = await import('./ui/settle');
+    await new Promise<void>((resolve) => showSettle(root, { current: null, onDone: () => resolve() }));
+  }
   if (!started) { started = true; startGame(); }
   await app.goTo(state.room?.id ?? state.profile!.apartmentId) || await app.goHome();
   if (state.profile?.isNew) openAvatarEditor(true);
@@ -148,6 +167,8 @@ function logout() {
 net.on(handle);
 net.onStatus = (s) => {
   if (s === 'reconnecting') toast('Connection lost — reconnecting…', 'warn');
+  // The server rejected the saved sign-in mid-session (e.g. signed out elsewhere).
+  if (s === 'unauthorised' && signedIn) { setToken(null); location.reload(); }
   if (s === 'open' && started && state.room) app.goTo(state.room.id);
   if (s === 'replaced') {
     document.body.append(h('div', { class: 'modal-back' }, h('div', { class: 'modal' }, h('h2', null, 'Signed in elsewhere'),
@@ -162,4 +183,9 @@ net.onStatus = (s) => {
 const saved = getToken();
 if (new URLSearchParams(location.search).has('showroom')) import('./showroom').then((m) => m.startShowroom(root));
 else if (new URLSearchParams(location.search).has('reference')) import('./reference').then((m) => m.startReference(root));
+// Preview of the region map with no server: counts stay empty and moving in is refused.
+// /?settle=2 starts the map turned twice, for checking each side.
+else if (new URLSearchParams(location.search).has('settle')) import('./ui/settle').then((m) => m.showSettle(root, {
+  current: null, onDone: () => location.reload(), turns: Number(new URLSearchParams(location.search).get('settle')) || 0,
+}));
 else if (saved) connect(saved); else showLogin(root, onToken);

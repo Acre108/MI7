@@ -8,7 +8,7 @@ const flowers = (n: number, y: number, w: number, d: number, seed: number) => {
   const colours = [PAL.coral, PAL.butter, PAL.lilac, PAL.blush, PAL.white];
   let s = seed;
   const rnd = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
-  return Array.from({ length: n }, () => S([0.13, 0.11, 0.13], [(rnd() - 0.5) * w, y + rnd() * 0.08, (rnd() - 0.5) * d], colours[Math.floor(rnd() * colours.length)]));
+  return Array.from({ length: n }, () => S([0.13, 0.11, 0.13], [(rnd() - 0.5) * w, y + rnd() * 0.08, (rnd() - 0.5) * d], colours[Math.floor(rnd() * colours.length)], { role: 'natural' }));
 };
 
 export const courtFurniture: FurnitureDef[] = [
@@ -74,12 +74,12 @@ export const courtFurniture: FurnitureDef[] = [
     id: 'court-tree', name: 'Old Plane Tree', theme: 'fixtures', kind: 'floor', size: [1, 1], height: 3.6, canopy: [3, 3], price: null,
     desc: 'Older than the building. The best shelter in the Court.',
     parts: [
-      C([0.42, 0.18, 0.42], [0, 0, 0], PAL.bark, { taper: 0.7 }),
-      C([0.26, 1.7, 0.26], [0, 0.1, 0], PAL.bark, { taper: 0.75, t: 'wood' }),
-      ...[0, 120, 240].map((a) => C([0.1, 0.7, 0.1], [Math.sin(rad(a)) * 0.18, 1.4, Math.cos(rad(a)) * 0.18], PAL.bark, { rot: [-35, a, 0] })),
-      S([2.2, 1.4, 2.2], [0, 1.75, 0], PAL.leaf, { t: 'leaf' }),
-      S([1.5, 1.1, 1.5], [0.45, 2.4, -0.3], PAL.moss, { t: 'leaf' }),
-      S([1.4, 1.0, 1.4], [-0.5, 2.3, 0.35], PAL.fern, { t: 'leaf' }),
+      C([0.42, 0.18, 0.42], [0, 0, 0], PAL.bark, { taper: 0.7, role: 'natural' }),
+      C([0.26, 1.7, 0.26], [0, 0.1, 0], PAL.bark, { taper: 0.75, t: 'wood', role: 'natural' }),
+      ...[0, 120, 240].map((a) => C([0.1, 0.7, 0.1], [Math.sin(rad(a)) * 0.18, 1.4, Math.cos(rad(a)) * 0.18], PAL.bark, { rot: [-35, a, 0], role: 'natural' })),
+      S([2.2, 1.4, 2.2], [0, 1.75, 0], PAL.leaf, { t: 'leaf', role: 'natural' }),
+      S([1.5, 1.1, 1.5], [0.45, 2.4, -0.3], PAL.moss, { t: 'leaf', role: 'natural' }),
+      S([1.4, 1.0, 1.4], [-0.5, 2.3, 0.35], PAL.fern, { t: 'leaf', role: 'natural' }),
     ],
   },
   {
@@ -87,7 +87,7 @@ export const courtFurniture: FurnitureDef[] = [
     desc: 'Tended by whoever remembers. Mostly geraniums.',
     parts: [
       B([1.8, 0.5, 0.66], [0, 0, 0], PAL.honey, { t: 'wood', r: 0.05 }),
-      B([1.66, 0.04, 0.52], [0, 0.48, 0], PAL.bark),
+      B([1.66, 0.04, 0.52], [0, 0.48, 0], PAL.bark, { role: 'natural' }),
       ...fronds(6, 0.5, 0.18, [0.16, 0.06, 0.4], PAL.leaf, -30).map((p, i) => ({ ...p, at: [p.at[0] + (i % 3 - 1) * 0.55, p.at[1], p.at[2]] as [number, number, number] })),
       ...flowers(14, 0.62, 1.5, 0.4, 7),
     ],

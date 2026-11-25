@@ -9,6 +9,7 @@
 
 import * as THREE from 'three';
 import { lowPoly } from './style';
+import { windowClearSky } from './windows';
 
 const POOL = 6;
 const RECHECK = 0.3; // seconds between re-picking the nearest sources
@@ -57,7 +58,15 @@ export class LampLights {
     for (const light of this.lights) light.visible = lowPoly();
   }
 
-  update(focus: THREE.Vector3, dt: number, t: number) {
+  /** `day` is 1 in full daylight and 0 at night (shared/daytime.ts). */
+  update(focus: THREE.Vector3, dt: number, t: number, day = 1) {
+    const night = 1 - day;
+    // Halos show in both looks: bulbs bloom after dark, and windows lose their daylight glow.
+    for (const s of this.sources) {
+      const mat = (s.halo as THREE.Sprite).material as THREE.SpriteMaterial;
+      const base = (s.halo.userData.baseOpacity ??= mat.opacity) as number;
+      mat.opacity = s.daylight ? base * (0.15 + 0.85 * day) : Math.min(1, base * (1 + (this.outdoor ? 0.6 : 0.35) * night));
+    }
     if (!lowPoly()) return;
     this.recheck -= dt;
     if (this.recheck <= 0) {
@@ -78,13 +87,15 @@ export class LampLights {
       if (s.daylight) {
         light.color.set('#d4e6ff');
         light.distance = 6;
-        light.intensity = 2.0;
+        // Grey weather leaves the softer skylight (client/src/render/windows.ts).
+        light.intensity = 2.0 * (0.1 + 0.9 * day) * (0.45 + 0.55 * windowClearSky());
       } else {
         // Warm the bulb's colour towards amber; flames flicker a touch.
         light.color.set(s.tag.color).lerp(new THREE.Color('#ffa65c'), 0.45);
         light.distance = 6.5;
         const flicker = 1 + Math.sin(t * 7.3 + s.seed) * 0.025 + Math.sin(t * 13.1 + s.seed * 2) * 0.015;
-        light.intensity = (this.outdoor ? 1.5 : 5) * flicker;
+        // Street lamps barely show at noon and light the path after dark; indoor lamps get a lift too.
+        light.intensity = (this.outdoor ? 1.5 + 3.5 * night : 5 * (1 + 0.4 * night)) * flicker;
       }
     });
   }

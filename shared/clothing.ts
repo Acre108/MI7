@@ -1,11 +1,12 @@
 import { B, S } from './furniture/parts';
+import { fourLettersGarments } from './fourLettersClothing';
 import type { Part } from './types';
 
 type Availability = 'free' | { quizId: string; outcome: string; label: string };
 type Garment = { id: string; name: string; availability: Availability } & (
   | { slot: 'top'; recipe: 'tee' | 'hoodie' | 'stripe' | 'pinafore' }
   | { slot: 'bottom'; recipe: 'trousers' | 'shorts' | 'skirt' }
-  | { slot: 'neck'; parts: readonly Part[] }
+  | { slot: 'neck' | 'hat'; parts: readonly Part[] }
 );
 
 export const GARMENTS = [
@@ -26,6 +27,7 @@ export const GARMENTS = [
       ...[-0.07, -0.035, 0.075].map((x) => S([0.017, 0.017, 0.012], [x, -0.005, Math.sqrt(0.15 ** 2 - x ** 2)], '#fff1d6')),
     ],
   },
+  ...fourLettersGarments,
 ] as const satisfies readonly Garment[];
 
 type Entry = typeof GARMENTS[number];
@@ -33,6 +35,10 @@ export type GarmentId<S extends Garment['slot']> = Extract<Entry, { slot: S }>['
 export const TOPS = GARMENTS.filter(g => g.slot === 'top');
 export const BOTTOMS = GARMENTS.filter(g => g.slot === 'bottom');
 export const NECKWEAR = GARMENTS.filter(g => g.slot === 'neck');
+export const HATS = GARMENTS.filter(g => g.slot === 'hat');
+
+/** What each slot falls back to when an earned garment is taken away. Neck falls back to nothing. */
+export const DEFAULT_OUTFIT = { top: 'tee', bottom: 'trousers' } as const satisfies { top: GarmentId<'top'>; bottom: GarmentId<'bottom'> };
 
 export function canWear(garment: Garment, wardrobe: readonly string[]) {
   return garment.availability === 'free' || wardrobe.includes(garment.id);

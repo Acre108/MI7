@@ -1,15 +1,17 @@
 # Plan: a reward for every personality result
 
-**Status:** Partially implemented. Four Letters awards the INFJ lamp and ISTJ cabinet, Four Humours awards the Sanguine neckerchief, and Conflict Style awards the Fair Splitter finish. The shared payout rules now track when each quiz last awarded a cosmetic.
-**Scope:** 15 personality quizzes, 88 possible results, 88 rewards. Each quiz rewards from exactly one category.
+**Status:** Four Letters is implemented for all 16 results, with 16 furniture pieces and 48 individually wearable garments. Four Humours also awards the Sanguine neckerchief, and Conflict Style awards the Fair Splitter finish. Pebbles come with the first take and the rewards follow the latest result on a weekly retake.
+
+**Visual review pending:** inspect the Four Letters furniture in the Keepsakes showroom and the outfits in the wardrobe from all four sides at normal play zoom. Automated checks covered bundle awards, independent equip eligibility, retake cleanup, mesh bounds, placement and garment model construction.
+**Scope:** 16 personality quizzes, 91 possible results, 175 reward items. Four Letters and Star Sign each award a bundle for every result: one furniture piece, one chest piece (`top`), one hat and one leg piece (`bottom`). The 63 results from the other quizzes each award one item.
 
 | Category | Quizzes | Rewards |
 | --- | --- | --- |
-| **Furniture** (anything placed in a room: floor, table-top or wall) | Four Letters, Work Compass, Which Set Are You?, Which Houseplant?, What Kind of Guest? | 35 |
-| **Clothing** (worn by avatars) | Star Sign, Which Season?, Four Humours, Lark or Owl, Social Battery | 26 |
-| **Materials** (finishes that restyle furniture parts and clothes) | Nine Points, The Big Five, Conflict Style, Your Element, Four Styles | 27 |
+| **Furniture** (anything placed in a room: floor, table-top or wall) | Four Letters, Star Sign, Nine Points, Which Set Are You?, Which Houseplant?, What Kind of Guest? | 50 |
+| **Clothing** (worn by avatars) | Four Letters, Star Sign, Which Season?, Four Humours, Lark or Owl, Social Battery | 98 |
+| **Materials** (finishes that restyle furniture parts and clothes) | Work Compass, The Big Five, Conflict Style, Your Element, Four Styles, Market Day | 27 |
 
-The split follows the quizzes. Quizzes about what you do and where you spend time get objects. Quizzes about mood, rhythm and identity get things you wear. Quizzes about underlying temperament get materials, because a temperament is less a thing than a texture running through everything.
+Four Letters and Star Sign get the most visible rewards: furniture for apartment visits and clothes for the Court. The furniture and three garments for each result share a silhouette, motif or palette. Each garment has its own wardrobe entry and can be worn on its own, with everyday clothes or with pieces from another quiz. Nine Points gets a series of distinctive floor lamps. Work Compass turns its trade motifs into finishes.
 
 ---
 
@@ -17,49 +19,43 @@ The split follows the quizzes. Quizzes about what you do and where you spend tim
 
 The point is a keepsake that says something true about you, and the risk is people answering dishonestly to collect the set. Personality quizzes have no right answers, so nothing stops a player picking options to steer the result. The rules below make honest play the easy path without trying to police it.
 
-1. **Your result earns its reward straight away**, the first time you get it. This is on top of the existing 30 pebbles.
-2. **A different result on a retake earns its reward only if 7 days have passed** since that quiz last paid an item. People do change, so a later result can still pay out, but collecting all sixteen types becomes a four-month project rather than an afternoon of clicking. Retakes inside the window still update your card.
-3. **Star Sign pays once, ever.** Birthdays don't change, and without this rule anyone could type in twelve dates.
-4. **You keep everything you've earned.** Changing result never takes an item away.
-5. **None of these rewards can be bought, and none count towards theme sets.** Owning one means you got that result, which is what makes it worth showing off.
-6. **They are listed in the catalogue** under a new *Keepsakes* tab, each labelled with how to earn it (for example "Get INFJ in Four Letters"). The other results' rewards are visible, so the quizzes advertise themselves.
+1. **Pebbles come once: the first time you take a quiz.** That's the existing 30.
+2. **Your rewards always match your latest result.** You get every item for that result straight away. If a retake gives a different result, all rewards tied to the old result are taken back and the new result's rewards are given together:
+   - **Furniture** leaves your inventory and disappears from your apartment. Anything stacked on it goes back to your inventory.
+   - **A garment** leaves your wardrobe. If you're wearing it, only its slot falls back to the default: Tee for chest, Trousers for legs, and an empty slot for hats and accessories.
+   - **A finish** is removed, and comes off any furniture or clothing wearing it.
 
-*Recommended alternative if 7 days feels stingy:* drop the window and accept collecting. It's all cosmetic, so the cost is only that a Paper Lantern says less about its owner.
+   The result screen lists the items earned and names any removed items. If a retake gives the same result, existing items stay in place and any newly released pieces for that result are awarded once. This lets existing INFJ and ISTJ players add the three garments without moving or duplicating their furniture.
+3. **You can retake each quiz once a week.** The Play screen shows how many days are left before a retake opens.
+4. **None of these rewards can be bought, and none count towards theme sets.** Owning one means that's your result now, which is what makes it worth showing off.
+5. **They are listed in the catalogue** under a new *Keepsakes* tab, each labelled with how to earn it (for example "Get INFJ in Four Letters"). The other results' rewards are visible, so the quizzes advertise themselves.
 
-Server change: in `submitPersona` (`server/activities.ts`), after scoring, call `grantPersonaReward(user, quizId, outcome)`. It looks up the reward, checks the rules above against a new `user.personaRewardAt[quizId]` timestamp, and goes through the existing `grant()`. The reward appears in the existing reward popup.
+How it's built: `submitPersona` (`server/activities.ts`) refuses a retake within `PERSONA_RETAKE_DAYS` of `user.personaTakenAt[quizId]`. It pays pebbles only when the quiz has no earlier result on the card. It also swaps keepsakes, using `revokeKeepsakes` for the player's own data. The `persona.submit` handler in `server/game.ts` then runs `stripKeepsakes` on the player's apartment, live or saved, and broadcasts the new layout and look. The Play screen reads the retake rule from `shared/personality.ts` through the profile's `traitsTakenAt`.
 
 ---
 
 ## 2. System changes needed first
 
-Furniture fits today's pipeline. Clothing and object materials don't exist yet and need their own groundwork.
+Furniture and finishes already fit the reward pipeline. Chest and leg clothing can build on the existing wardrobe slots. Hats need their own slot, renderer anchor and editor controls.
 
 ### 2a. Furniture (no new systems)
-- New entries in `FURNITURE_LIST` with `price: null` and `source: { type: 'persona', id: quizId, label }`. This adds `'persona'` to `ItemSource.type`.
-- A new `theme: 'keepsake'`, outside `THEMES`, so set bonuses are untouched. `ThemeId` gains `'keepsake'`.
+- Add furniture entries with `price: null`, `theme: 'keepsake'` and `source: { type: 'persona', id: quizId, outcome, label }`.
 - Wall-mounted pieces use the existing wall grid. Table-top pieces use `small: true`.
-- The catalogue test that asserts exactly 40 items becomes "40 themed + 35 keepsakes".
+- Review the featured pieces at normal play zoom from all four rotations. Match their visibility across outcomes and place tall models near back walls in showroom checks.
 
-### 2b. Clothing (new)
-- **Slots.** Keep the existing `top`/`bottom` styles and add three optional slots: `hat`, `neck` (scarves, collars, pendants, sashes) and `back` (capes, backpacks). Add `feet` for the slippers. `outfit` covers one-piece sets like pyjamas, which replace both top and bottom.
-- **Data.** A new `CLOTHING_LIST` in `shared/clothing.ts`, mirroring furniture:
-  `{ id, name, slot, parts: Part[], tint?: 'top' | 'bottom' | 'fixed', source }`.
-  Parts are built with the same `B/C/S/K/T` helpers, positioned relative to the slot's anchor (head centre, neck, upper back, feet).
-- **Avatar look.** `AvatarLook` gains `hat?`, `neck?`, `back?`, `feet?`, `outfit?` (clothing ids). `validLook()` checks the player owns them, using a new `wardrobe: string[]` on `UserData`. Old looks stay valid because every new field is optional.
+### 2b. Clothing
+- **Slots.** Use the existing `top` and `bottom` slots for chest and legs, and add optional `hat`. Keep `neck`. Add `feet` for slippers and `outfit` for one-piece rewards such as pyjamas when those quizzes ship.
+- **Data.** Extend `GARMENTS` in `shared/clothing.ts`. Each bundle supplies three garment IDs, each in one slot, with the same `quizId` and `outcome` in its availability data. Reuse garment recipes where they fit and add distinct geometry for details that need to read at normal play zoom.
+- **Avatar look.** Add `hat?` to `AvatarLook`, validate ownership through the existing wardrobe and clear it when an equipped reward hat is revoked. Existing looks can leave the slot empty.
 - **Renderer.** `AvatarModel.build()` attaches slot groups to the head, torso and feet so items animate with the body. Hats hide the hair cap and keep the fringe, so the face stays clear.
 - **UI.** The avatar editor gets a *Wardrobe* row per slot, with locked items greyed out and showing how to earn them. A `?wardrobe` showroom mode, like `?showroom`, would make authoring easier.
 
-### 2c. Materials for objects and clothes (new)
-Today, materials only cover whole floors and walls. These new ones are **finishes**: you apply one to a single placed object, or to a garment.
+### 2c. Materials for objects and clothes
+Finishes already apply to individual placed objects and compatible garments. Add recipes and part roles as needed for the remaining rewards.
 
-- **Part roles.** Each `Part` in the catalogue gains an optional `role: 'fabric' | 'wood' | 'metal' | 'hard' | 'glass'`. A finish declares which roles it fits (a velvet fits `fabric`; a glaze fits `hard` and `glass`). Tagging the existing 40 items is a one-off pass, about two hours, and is mostly mechanical: `t: 'fabric'` means fabric, `t: 'wood'` means wood, brass and iron colours mean metal.
-- **Data.** `FINISH_LIST` in `shared/finishes.ts`:
-  `{ id, name, roles, pattern, colors, sheen?: 'matte' | 'soft' | 'gloss', source }`.
-  Patterns reuse and extend the canvas recipes in `textures.ts`.
-- **Layout.** `PlacedItem` and `PlacedWallItem` gain `finish?: string`. The renderer swaps the material on every part whose role the finish supports. The server checks that the player owns the finish and that the item has at least one matching role.
-- **Clothing.** `AvatarLook` gains `topFinish?` and `bottomFinish?`, plus one per new slot. Only `fabric` finishes apply to clothes.
-- **Ownership.** A new `finishes: string[]` on `UserData`. A finish is unlimited once owned: it's a recipe, not a pot of paint.
-- **UI.** In Decorate, the selected-item toolbar gains a *Finish* button that opens a swatch strip of owned finishes that fit, plus "Original". The wardrobe gets the same strip per garment. Undo already handles moves, so a `finish` undo entry joins it.
+- **Part roles.** Use the existing `fabric`, `wood`, `metal`, `hard` and `glass` roles. Confirm each new finish has a compatible item where the treatment will be visible.
+- **Data.** Add entries to `FINISH_LIST` in `shared/finishes.ts`. Reuse and extend the canvas recipes in `textures.ts`.
+- **Ownership and application.** Use the existing finish ownership, compatible-part validation, swatches and undo. Extend fabric finish support to new wardrobe slots where it fits their garment designs.
 
 ---
 
@@ -69,35 +65,41 @@ Build notes are rough part sketches in the style of `shared/catalogue.ts`. Sizes
 
 ### Furniture
 
-#### Four Letters (16): a desk-side keepsake per type
+#### Four Letters (16 furniture pieces, implemented)
 | Result | Reward | Kind | Build notes |
 | --- | --- | --- | --- |
 | ISTJ · Keeper of Lists | **Card-Index Cabinet** | 1×1, surface 0.9 | Honey box, 3×2 small drawers, brass label plates, round pulls |
 | ISFJ · Quiet Host | **Tea Trolley** | 2×1, surface 0.8 | Two-tier frame on castors; teapot and stacked cups on the lower tier |
 | INFJ · Lantern | **Paper Lantern Floor Lamp** | 1×1, light | Tall cylinder of ribbed paper (glow) on thin oak legs |
 | INTJ · Planner in the Attic | **Drafting Table** | 2×1 | Tilted top with a blueprint sheet, angle-poise lamp clamped to the edge |
-| ISTP · Tinkerer | **Pegboard of Tools** | Wall 2×3 | Dotted board with spanner, hammer and coiled cable silhouettes |
+| ISTP · Tinkerer | **Tinkerer's Tool Station** | 2×1 | Low tool bench with oversized spanner, hammer and coiled cable |
 | ISFP · Gentle Maker | **Pottery Wheel** | 1×1 | Low bench, spinning wheel head, half-thrown clay pot |
 | INFP · Daydreamer | **Window-Seat Nook** | 2×1, seat 0.45 | Padded bench, heap of cushions, one with a crescent moon |
 | INTP · Puzzler | **Half-Done Jigsaw Table** | 2×2, surface 0.45 | Low table; jigsaw texture with a missing-piece gap; loose pieces |
 | ESTP · Spark | **Skateboard Rack** | Wall 2×2 | Two decks on brackets, coral and sky wheels |
 | ESFP · Life of the Lobby | **Bulb Garland** | Wall 3×1, light | Swagged cord with soft warm bulbs (not neon) |
 | ENFP · Kite | **Hanging Kite** | Wall 2×3 | Diamond kite in four pastel panels, bow-tied tail |
-| ENTP · Debater | **Soapbox** | 1×1, seat 0.4 | Stencilled wooden crate with a small step |
+| ENTP · Debater | **Speaker's Stand** | 1×1 | Painted platform with a step, striped lectern and a small brass microphone |
 | ESTJ · Building Manager | **Pigeonhole Post Rack** | Wall 2×2 | 3×3 cubbies with letters poking out, brass number plates |
 | ESFJ · Welcome Mat | **Hall Bench & Shoe Rack** | 2×1, seat 0.45 | Bench over a slatted shelf of tiny shoes |
 | ENFJ · Rallying Bell | **Bell Post** | 1×1 | Turned oak post holding a brass hand-bell |
 | ENTJ · Captain of the Block | **Captain's Desk** | 2×1, surface 0.8 | Leather-topped walnut desk with a small globe |
 
-#### Work Compass (6): the tool of each trade
-| Result | Reward | Kind | Build notes |
-| --- | --- | --- | --- |
-| Realistic · Maker | **Rolling Tool Chest** | 1×1, surface 0.8 | Tomato-red chest, stacked drawers, castors |
-| Investigative · Investigator | **Brass Telescope** | 1×1 | Tripod, angled brass tube, eyepiece |
-| Artistic · Creator | **Painter's Easel** | 1×1 | A-frame, canvas with three blobs of colour, palette on the ledge |
-| Social · Helper | **Classroom Chalkboard** | Wall 2×2 | Framed board with a doodled sun and "hello", chalk tray |
-| Enterprising · Persuader | **Market Stall** | 2×1, surface 0.85 | Counter with striped awning on poles; crates of fruit |
-| Conventional · Organiser | **Rolltop Desk** | 2×1, surface 0.8 | Curved slatted top, pigeonholes inside |
+#### Nine Points (9): one floor lamp per type
+
+Each lamp fits a 1×1 floor tile. Give every type a distinct shade and base that read from all four sides.
+
+| Type | Lamp | Build notes |
+| --- | --- | --- |
+| 1 · Straightener | **Pinstripe Pleat Lamp** | Cream pleated shade, charcoal edging, precise square base |
+| 2 · Kettle-On | **Gingham Kitchen Lamp** | Red-check flared shade on a rounded enamel base |
+| 3 · Go-Getter | **Gold-Thread Spotlight** | Angled butter-yellow shade with brass trim on a stepped plinth |
+| 4 · Original | **Marbled Petal Lamp** | Uneven lilac and plum petals around a frosted bulb |
+| 5 · Observer | **Blueprint Task Lamp** | Navy swivelling shade, white grid, articulated arm |
+| 6 · Steady Friend | **Patchwork Lantern** | Box shade in sage, sky and butter on a broad oak frame |
+| 7 · Adventurer | **Map Tripod Lamp** | Angular parchment shade with contour lines on a folding tripod |
+| 8 · Protector | **Waxed Canvas Beacon** | Olive canvas shade wrapped in a protective metal cage |
+| 9 · Calm Harbour | **Sea-Mist Dome Lamp** | Broad blue-grey velvet dome on a rounded pebble base |
 
 #### Which Set Are You? (4): a signature piece per theme
 | Result | Reward | Kind | Build notes |
@@ -124,23 +126,49 @@ Build notes are rough part sketches in the style of `shared/catalogue.ts`. Sizes
 | Dancefloor Starter | **Pastel Jukebox** | 1×1, light | Rounded cabinet, glowing arch, chrome grille |
 | Last to Leave | **Dish Rack & Teacups** | Small (table-top) | Wire rack holding drying cups and a teapot |
 
-### Clothing
+### Four Letters clothing (48 garments, implemented)
 
-#### Star Sign (12): each garment carries a small embroidered constellation patch
-| Sign | Reward | Slot |
-| --- | --- | --- |
-| Aries | **Ram-Horn Earmuffs**: curled woollen horns on a band | hat |
-| Taurus | **Velvet Cardigan** with daisy buttons | top |
-| Gemini | **Two-Tone Split Jumper**: each half a different colour | top |
-| Cancer | **Shell-Pocket Dungarees** | outfit |
-| Leo | **Sun-Mane Bobble Hat**: orange pompom ring round the brim | hat |
-| Virgo | **Wheat-Sprig Collar**: embroidered Peter Pan collar | neck |
-| Libra | **Balance Pendant**: brass scales on a ribbon | neck |
-| Scorpio | **Midnight Cape**: short navy cape, starry lining | back |
-| Sagittarius | **Archer's Satchel**: leather backpack with a feather | back |
-| Capricorn | **Mountain Beanie**: knitted peaks pattern | hat |
-| Aquarius | **Wave-Hem Skirt**: scalloped blue hem | bottom |
-| Pisces | **Scale-Print Raincoat** | top |
+Each row pairs with the furniture for that type. Reuse its colours and shapes so the pieces still evoke the result when mixed with other clothes.
+
+| Type | Chest | Hat | Legs |
+| --- | --- | --- | --- |
+| ISTJ | Honey corduroy organiser's jacket with brass tabs | Square tan cap with a label-plate buckle | Charcoal box-pleat trousers |
+| ISFJ | Cream tea-service cardigan with stacked-cup buttons | Sage baker's cap with a teapot-shaped tab | Sage checked trousers |
+| INFJ | Amber ribbed lantern jumper | Soft cream lantern-panel cap | Warm oak trousers with amber cuffs |
+| INTJ | Navy drafting jacket with blueprint lines | Navy engineer's cap with a chalk-white seam | Graphite trousers with ruler-stripe seams |
+| ISTP | Rust work jacket with oversized tool pockets | Ochre workshop cap with a spanner pin | Charcoal reinforced work trousers |
+| ISFP | Clay-red potter's smock with a slip-glaze hem | Lilac beret with a clay spiral | Wide clay-stained linen trousers |
+| INFP | Dusky-blue crescent cardigan | Plum moon-shaped sleep cap | Soft lilac gathered trousers |
+| INTP | Teal puzzle-panel jumper with interlocking blocks | Offset-panel puzzle cap | Navy trousers with interlocking knee patches |
+| ESTP | Coral and sky skate jacket with wheel patches | Two-tone skate cap with a wheel badge | Loose asphalt skate shorts |
+| ESFP | Plum party jacket with warm bulb-shaped trim | Garland headband with chunky amber beads | Shimmering rose flares |
+| ENFP | Four-panel kite windbreaker | Diamond-panel cap with a bow tab | Sky trousers with bright ribbon stripes |
+| ENTP | Tomato striped speaker's vest | Tilted stripe porkpie hat | Dark trousers with tomato turn-ups |
+| ESTJ | Postkeeper's jacket with brass pocket labels | Structured ochre post cap | Navy pressed trousers with contrast piping |
+| ESFJ | Warm rose host's cardigan with a scalloped hem | Soft rose cloche with a welcome-bow band | Cream trousers with slatted stripe cuffs |
+| ENFJ | Honey rally jacket with bell-shaped toggles | Brass-bell cloche | Walnut trousers with honey side stripes |
+| ENTJ | Walnut captain's coat with brass shoulders | Structured navy captain's cap | Deep navy tailored trousers with a gold seam |
+
+### Star Sign (12 furniture pieces and 36 garments)
+
+Use the sign's symbol in the furniture and clothing silhouettes. A constellation patch is a close-up detail.
+
+| Sign | Furniture | Chest | Hat | Legs |
+| --- | --- | --- | --- | --- |
+| Aries | **Ram-Horn Reading Chair** (1×1), curled arms | Rust shearling jacket | Ram-horn earmuffs | Ember trousers with cream knee panels |
+| Taurus | **Daisy Velvet Loveseat** (2×1), rounded bull-horn armrests | Moss velvet cardigan with daisy buttons | Daisy-trim bull-horn cap | Moss corduroy trousers |
+| Gemini | **Twin Side Table** (2×1), paired coral and lilac tops | Two-tone split jumper | Reversible-look two-panel cap | Coral and lilac split-leg trousers |
+| Cancer | **Crab-Shell Seat** (1×1), scalloped back and claw arms | Shell-pocket sailor jacket | Shell-brim bucket hat | Pearl wide-leg trousers with claw tabs |
+| Leo | **Sun-Mane Settee** (2×1), fan-shaped orange back | Golden sunburst jacket | Sun-mane bobble hat | Amber flares with ray-shaped cuffs |
+| Virgo | **Wheat-Sheaf Cabinet** (1×1), carved stalk pulls | Wheat-sprig blouse | Straw hat with a wheat band | Oat pleated trousers |
+| Libra | **Balance-Scale Sideboard** (2×1), paired brass trays | Plum capelet top with a bold scales motif | Plum cap with twin brass discs | Symmetric plum-and-cream pleated trousers |
+| Scorpio | **Scorpion-Tail Floor Lamp** (1×1), curled navy stem | Midnight tail-print coat | Navy cap with a curled tail crest | Navy trousers with segmented violet cuffs |
+| Sagittarius | **Archer's Bow Bookstand** (1×1), bow-shaped frame | Chestnut field jacket with a diagonal quiver seam | Feathered archer's cap | Chestnut riding trousers with arrow panels |
+| Capricorn | **Mountain-Step Shelf** (2×1), stepped peaks and curled ends | Slate mountain-knit jumper | Mountain beanie with small goat horns | Slate hiking trousers with snowline cuffs |
+| Aquarius | **Water-Bearer's Fountain** (1×1), tipped jug above a low basin | Jug-blue wave-yoke jacket | Spouted jug-shaped cap | Scalloped wave-hem skirt |
+| Pisces | **Twin-Fish Accent Table** (1×1), paired curved supports | Scale-print raincoat | Two-fin rain hat | Sea-green trousers with fin cuffs |
+
+### Other clothing
 
 #### Which Season? (4)
 | Result | Reward | Slot |
@@ -176,18 +204,15 @@ Build notes are rough part sketches in the style of `shared/catalogue.ts`. Sizes
 
 Each finish lists the part roles it fits. *Fabric* finishes also work on clothes.
 
-#### Nine Points (9)
-| Type | Finish | Roles | Look |
+#### Work Compass (6)
+| Result | Finish | Roles | Look |
 | --- | --- | --- | --- |
-| 1 · Straightener | **Pinstripe Linen** | fabric | Cream with fine charcoal pinstripes |
-| 2 · Kettle-On | **Tea-Towel Check** | fabric | Red and cream gingham |
-| 3 · Go-Getter | **Gold-Thread Twill** | fabric | Butter twill shot with brass threads, soft sheen |
-| 4 · Original | **Marbled Silk** | fabric | Lilac and plum marbled swirls |
-| 5 · Observer | **Blueprint** | fabric, hard | Navy with a white technical grid |
-| 6 · Steady Friend | **Patchwork** | fabric | Sage, sky and butter squares with stitch lines |
-| 7 · Adventurer | **Map Print** | fabric, hard | Contour lines and a dotted route on parchment |
-| 8 · Protector | **Waxed Canvas** | fabric | Deep olive, slightly worn sheen |
-| 9 · Calm Harbour | **Sea-Mist Velvet** | fabric | Blue-grey velvet with a soft gradient |
+| Realistic · Maker | **Tool-Chest Enamel** | hard, metal | Tomato-red gloss with cream edge bands |
+| Investigative · Investigator | **Telescope Brass** | metal | Brushed brass with dark concentric rings |
+| Artistic · Creator | **Painter's Canvas** | fabric | Cream canvas with broad coral, sky and ochre brush marks |
+| Social · Helper | **Chalkboard Slate** | wood, hard | Matte green with a loose chalk-doodle border |
+| Enterprising · Persuader | **Market Awning** | fabric | Wide cherry and butter stripes |
+| Conventional · Organiser | **Rolltop Walnut** | wood | Even dark walnut with narrow parallel slats |
 
 #### The Big Five (5)
 | Trait | Finish | Roles | Look |
@@ -223,30 +248,29 @@ Each finish lists the part roles it fits. *Fabric* finishes also work on clothes
 | Steady | **Oak Heartwood** | wood | Warm mid-oak, straight grain |
 | Careful | **Graph Paper** | fabric, hard | Cream with a faint blue grid |
 
+#### Market Day (3)
+| Result | Finish | Roles | Look |
+| --- | --- | --- | --- |
+| Long-Table Host | **Cherry Picnic Check** | fabric | Broad cherry and cream tablecloth checks |
+| Stall Maker | **Stallboard Pine** | wood | Pale pine planks with darker hinge marks |
+| Early Scout | **Lane Map Print** | fabric, hard | Sky-blue street lines and coral route marks |
+
 ---
 
-## 4. Build order and effort
+## 4. Build order and verification
 
-Rough estimates for one developer who knows the codebase.
+1. **Done:** add the hat slot and implement all 16 Four Letters bundles. The reward popup lists the garments and the wardrobe equips them independently. The INFJ and ISTJ furniture IDs are preserved.
+2. Build the 12 Star Sign bundles. Use the Aries bundle to check scale, silhouette, how pieces mix and what happens on a retake before filling out the rest.
+3. Ship the nine Nine Points floor lamps and six Work Compass finishes.
+4. Fill out the remaining single-item rewards and any extra wardrobe slots they need. The Keepsakes catalogue can group the featured rewards by result and show each item in the bundle.
 
-| Phase | Work | Estimate |
-| --- | --- | --- |
-| 1 | Reward rules and plumbing: `grantPersonaReward`, `personaRewardAt`, `'persona'` source, Keepsakes catalogue tab, reward popup wording, tests | 1 day |
-| 2 | **Furniture (35):** about 30–40 minutes each in the showroom; fits the existing pipeline. Ship first, because it's visible straight away | 3–4 days |
-| 3 | **Finishes system:** part roles on the existing 40 items, `finish` on placed items, renderer swap, server validation, Decorate toolbar, undo | 2–3 days |
-| 4 | **Finishes content (27):** a canvas recipe each, many sharing a pattern with different colours | 2 days |
-| 5 | **Clothing system:** slots, anchors, wardrobe ownership, avatar editor rows, `?wardrobe` showroom | 3 days |
-| 6 | **Clothing content (26):** small models; hats and outfits take the longest | 3–4 days |
-
-Each phase can ship on its own. Until a category's system exists, its results can grant pebbles, with a "coming soon" keepsake shown in the reward popup.
-
-**Tests to add:** every persona outcome has exactly one reward; every reward exists in its category list; no quiz mixes categories; finishes match at least one role on at least one catalogue item; the 7-day and once-only rules.
+**Four Letters checks in place:** every result grants its furniture and all three garments together. Each garment validates independently, repeating a result avoids duplicate grants, and a changed result removes the previous garments and resets their slots. Extend those checks to Star Sign when its bundles arrive. Confirm every other result has one reward once its content ships. Keep the existing checks for weekly retakes, first-take pebbles, apartment clean-up and finish compatibility.
 
 ---
 
 ## 5. Decisions for you
 
-1. **Retake rule:** a 7-day window per quiz (recommended), or free collecting?
-2. **Finish scope:** per placed item (recommended; two sofas can differ), or per item type?
-3. **Clothing colours:** should reward garments follow the player's chosen top and bottom colours where it makes sense (cardigans, jumpers), or keep fixed signature colours (the Midnight Cape is always navy)? I'd make most of them tintable and keep a few iconic ones fixed.
-4. **Trading or gifting** keepsakes between players. Out of scope here, but if it's wanted later, rule 5 (owning one proves the result) stops being true.
+1. **Retake rule (decided):** pebbles on the first take only. The keepsake follows your latest result, and the old one is taken back. Retakes are weekly. See section 1.
+2. **Finish scope (decided):** per placed item, so two sofas can differ. Built as `finish` on each placed item.
+3. **Clothing colours:** give featured bundles a signature palette. Allow tinting on large fabric areas where the outfit's identifying colours and shapes still read at normal play zoom.
+4. **Trading or gifting** keepsakes between players. Out of scope here, but if it's wanted later, rule 4 (owning one proves the result) stops being true.

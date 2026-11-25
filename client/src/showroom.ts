@@ -7,9 +7,49 @@ import type { PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot } from '../
 import { randomLook } from '../../shared/avatar';
 import { World } from './render/world';
 import { h } from './ui/dom';
+import { HOUSES } from '../../shared/houses';
+import { SETTLEMENT, SETTLEMENTS } from '../../shared/settlements';
+import { defaultApartmentLayout, SHAPES } from '../../shared/rooms';
+import { installDebugMenu } from './ui/debugMenu';
+
+/** /?showroom&house=gwern (a settlement id, or a house id such as cottage): that home as a
+ *  new resident finds it. &turn=1 to 3 starts the view turned, for checking each side. */
+function showHouse(root: HTMLElement, key: string, turns: number) {
+  // 'apartment' is the studio everyone starts in before they pick a settlement.
+  const starter = key === 'apartment';
+  const place = starter ? null : SETTLEMENT[key] ?? SETTLEMENTS.find((s) => s.house === key) ?? SETTLEMENTS[0];
+  const shape = place ? HOUSES[place.house].shape : SHAPES.apartment;
+  const layout: RoomLayout = place ? { ...HOUSES[place.house].layout(), floor: place.floor, wall: place.wall } : defaultApartmentLayout();
+  root.replaceChildren();
+  const stage = h('div', { id: 'stage' });
+  // A bar for hopping between homes and turning the view, like the debug menu's list.
+  const go = (house: string) => { const p = new URLSearchParams(location.search); p.set('house', house); p.delete('turn'); location.search = p.toString(); };
+  const chip = (label: string, id: string) => h('button', { class: `debug-chip${id === key || (place && id === place.id) ? ' on' : ''}`, type: 'button', onclick: () => go(id) }, label);
+  root.append(stage,
+    h('div', { class: 'card', style: { position: 'fixed', top: '14px', left: '14px', padding: '10px 14px' } },
+      h('b', null, place ? `${place.home} · ${place.name}` : 'Starter studio flat'),
+      h('div', { class: 'muted-text' }, `${shape.name} · ${shape.width}×${shape.depth} · Q/E rotate · scroll to zoom`)),
+    h('div', { class: 'card debug-switcher' },
+      chip('Starter studio', 'apartment'),
+      ...SETTLEMENTS.map((s) => chip(s.name, s.id))));
+  const world = new World(stage);
+  world.setRoom(shape, layout);
+  for (let i = 0; i < turns; i++) world.rotateView(1);
+  const { width, depth } = shape;
+  world.addAvatar({ userId: 'a', name: 'Model', avatar: randomLook(0.3), x: Math.floor(width / 2), z: depth - 2, path: [], pathStart: 0, facing: 0.6, state: 'stand' }, 0);
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'q') world.rotateView(-1);
+    if (e.key === 'e') world.rotateView(1);
+  });
+  stage.addEventListener('wheel', (e) => world.zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1));
+  (window as any).pebble = { world };
+  installDebugMenu(root);
+}
 
 export function startShowroom(root: HTMLElement) {
   const params = new URLSearchParams(location.search);
+  const home = params.get('house');
+  if (home) return showHouse(root, home, Number(params.get('turn')) || 0);
   const theme = params.get('theme');
   const defs = FURNITURE_LIST.filter((d) => !theme || d.theme === theme);
   const shape: RoomShape = {

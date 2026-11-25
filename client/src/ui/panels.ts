@@ -1,8 +1,9 @@
 // Side panels (directory, friends, guestbook) and the catalogue / play modals.
 
 import { PETS } from '../../../shared/pets';
+import { QUIZ_COMBINATIONS } from '../../../shared/quizCombinations';
 import { FURNITURE, FURNITURE_SECTIONS, furnitureInSection, MATERIALS, MATERIALS_LIST, THEMES } from '../../../shared/catalogue';
-import { GUESTBOOK_MAX } from '../../../shared/protocol';
+import { GUESTBOOK_MAX, type QuizResult } from '../../../shared/protocol';
 import type { DirectoryEntry, FurnitureSectionId, GuestbookPost, QuizMeta, Reward, ThemeDef, UserProfile } from '../../../shared/types';
 import { app } from '../app';
 import { sfx } from '../audio';
@@ -10,11 +11,15 @@ import { GAME_LAUNCHERS } from '../games/registry';
 import { MINIGAMES, minigameCard } from '../../../shared/minigames';
 import { openQuiz } from '../games/quiz';
 import { openPersona } from '../games/persona';
-import { outcomeLabel, PERSONA_FIRST_REWARD, PERSONA_QUIZZES } from '../../../shared/personality';
+import { daysUntil, outcomeLabel, PERSONA_BY_ID, PERSONA_FIRST_REWARD, PERSONA_QUIZZES, personaRetakeAt } from '../../../shared/personality';
+import { isNewCard, personaStatus, retakeReopened, sortPersonaIds } from '../../../shared/play';
+import { GARMENTS } from '../../../shared/clothing';
+import { FINISH_LIST } from '../../../shared/finishes';
+import { currentAlerts, knowledgeQuizzes } from './playAlerts';
 import { net } from '../net';
 import { observeThumbnails, swatch, thumbInto } from '../render/thumbs';
 import { state } from '../state';
-import { btn, h, icon, modal, NO_AUTOFILL, timeAgo, toast } from './dom';
+import { btn, confirmBox, h, icon, modal, NO_AUTOFILL, timeAgo, toast } from './dom';
 import { openReport } from './hud';
 
 type PanelName = 'directory' | 'friends' | 'guestbook';
@@ -260,66 +265,199 @@ function buyButton(id: string, kind: 'item' | 'material' | 'pet', price: number)
 }
 
 // ---------------------------------------------------------------- play menu
-export async function openPlay(tab: 'games' | 'you' = 'games') {
+export type PlayTab = 'personality' | 'games' | 'results';
+
+/** Names of the keepsakes a player holds from one personality quiz. */
+function heldKeepsakes(quizId: string): string[] {
+  const p = state.profile!;
+  return [
+    ...Object.values(FURNITURE).filter((f) => f.source?.type === 'persona' && f.source.id === quizId && p.collection.includes(f.id)).map((f) => f.name),
+    ...GARMENTS.filter((g) => g.availability !== 'free' && g.availability.quizId === quizId && (p.wardrobe ?? []).includes(g.id)).map((g) => g.name),
+    ...FINISH_LIST.filter((f) => f.source.quizId === quizId && (p.finishes ?? []).includes(f.id)).map((f) => f.name),
+  ];
+}
+
+const newChip = () => h('span', { class: 'chip small new-chip' }, 'New');
+
+const quizPercent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
+
+function quizResultCard(result: QuizResult) {
+  const personality = result.kind !== 'trivia';
+  const value = result.kind === 'combination' ? result.outcome : result.kind === 'personality'
+    ? outcomeLabel(result.quizId, result.outcome) : `${result.score} / ${result.questionCount}`;
+  const { matchingPlayers, comparedPlayers } = result;
+  const share = comparedPlayers ? matchingPlayers / comparedPlayers : 0;
+  const percentage = share > 0 && share < .001 ? `<${quizPercent.format(.001)}` : quizPercent.format(share);
+  const otherPlayers = comparedPlayers === 1 ? 'other player' : 'other players';
+  return h('article', { class: 'play-card quiz-result-card', style: { '--theme': personality ? PERSONA_BY_ID[result.quizId]?.colour ?? '#c8b5e6' : '#86bccb' } as any },
+    h('div', { class: 'play-kind' }, result.kind === 'combination' ? 'Combination unlocked' : personality ? 'Personality' : 'Trivia'),
+    h('h3', null, result.title),
+    h('div', { class: 'quiz-result-value' }, value),
+    comparedPlayers ? h('div', { class: 'quiz-result-comparison' },
+      h('strong', null, percentage),
+      h('small', { class: 'muted-text' }, `${matchingPlayers} of ${comparedPlayers} ${otherPlayers} ${personality ? 'got this result' : 'got this score'}`))
+      : h('small', { class: 'muted-text' }, 'No other results to compare yet.'));
+}
+
+/** The Play menu. With no tab given it opens the tab that has something new. Tabs switch in
+ *  place; showing a tab marks its cards as seen, after drawing them so this visit still
+ *  shows what was new. */
+export function openPlay(tab?: PlayTab) {
+  const alerts = currentAlerts();
+  let on: PlayTab = tab ?? (alerts.personality.length && !alerts.games.length ? 'personality' : 'games');
   const intro = h('p', { class: 'muted-text' });
-  const tabs = h('div', { class: 'tabs big' });
-  const body = h('div', { class: 'stack' }, tabs, intro);
-  const m = modal('Play', body, { wide: true });
+  const tabs = h('div', { class: 'tabs big', role: 'tablist' });
   const grid = h('div', { class: 'grid play-grid' });
-  body.append(grid);
-  const setTabs = (on: 'games' | 'you') => tabs.replaceChildren(
-    h('button', { class: `tab ${on === 'games' ? 'on' : ''}`, onclick: () => { sfx.click(); m.close(); openPlay('games'); } }, 'Quizzes & games'),
-    h('button', { class: `tab ${on === 'you' ? 'on' : ''}`, onclick: () => { sfx.click(); m.close(); openPlay('you'); } }, 'About you'));
-  setTabs(tab);
-  if (tab === 'you') {
-    intro.textContent = 'Personality quizzes. No right answers: your result goes on your player card for visitors to see. 30 pebbles the first time you take each one.';
-    const traits = state.profile!.traits ?? {};
-    grid.append(...PERSONA_QUIZZES.map((q) => {
-      const have = traits[q.id];
+  const body = h('div', { class: 'stack' }, tabs, intro, grid);
+  let off = () => {};
+  const m = modal('Play', body, { wide: true, onClose: () => off() });
+  let drawn = 0; // Drop slow responses after the player switches tabs or closes Play.
+
+  const drawTabs = () => {
+    const a = currentAlerts();
+    const tabBtn = (id: PlayTab, label: string, count: number) => h('button', {
+      class: `tab ${on === id ? 'on' : ''}`, role: 'tab', 'aria-selected': String(on === id),
+      onclick: () => { if (on === id) return; sfx.click(); on = id; draw(); },
+    }, label, count ? h('span', { class: 'tab-count', 'aria-label': `${count} new` }, String(count)) : null);
+    tabs.replaceChildren(
+      tabBtn('games', 'Games & trivia', a.games.length),
+      tabBtn('personality', 'Personality quizzes', a.personality.length),
+      tabBtn('results', 'Quiz results', 0));
+  };
+  const markSeen = async (ids: string[]) => {
+    if (!ids.length) return;
+    try { await net.request('play.seen', { ids }); } catch { /* the badge simply stays */ }
+  };
+
+  const drawPersonality = () => {
+    const p = state.profile!;
+    const traits = p.traits ?? {}, takenAt = p.traitsTakenAt ?? {}, now = Date.now();
+    const ids = PERSONA_QUIZZES.map((q) => q.id);
+    const taken = ids.filter((id) => id in traits).length;
+    intro.replaceChildren(h('b', null, `${taken} of ${ids.length} taken. `),
+      'No right answers: your result goes on your player card. Each quiz can be retaken once a week.');
+    grid.replaceChildren(...sortPersonaIds(ids, traits, takenAt, p.playSeen, now).map((id) => {
+      const q = PERSONA_BY_ID[id];
+      const have = traits[id];
+      const status = personaStatus(id, traits, takenAt, p.playSeen, now);
+      const begin = () => { m.close(); openPersona(q); };
+      const retake = () => {
+        const held = heldKeepsakes(id);
+        if (!held.length) return begin();
+        confirmBox(`If you get a different result, your ${held.join(' and ')} will be taken back, and furniture leaves your apartment. That result's keepsake, if it has one, takes its place.`, 'Retake', begin);
+      };
+      const action = status === 'locked'
+        ? h('small', { class: 'muted-text' }, `Retake opens in ${daysUntil(personaRetakeAt(takenAt[id]), now)} day${daysUntil(personaRetakeAt(takenAt[id]), now) === 1 ? '' : 's'}`)
+        : have ? btn('Retake', retake, 'ghost small') : btn('Start', begin, 'primary');
       return h('div', { class: 'play-card', style: { '--theme': q.colour } as any },
-        h('div', { class: 'play-kind' }, q.kind === 'birthday' ? 'Birthday · instant' : `Personality · ${q.questions.length} questions`),
+        h('div', { class: 'row between' },
+          h('div', { class: 'play-kind' }, q.kind === 'birthday' ? 'Birthday · instant' : `Personality · ${q.questions.length} questions`),
+          status === 'new' ? newChip() : retakeReopened(id, takenAt, p.playSeen, now) ? h('span', { class: 'chip small new-chip' }, 'Retake ready') : null),
         h('h3', null, q.title),
         h('p', null, q.blurb),
         h('small', { class: 'muted-text based-on' }, q.basedOn),
         h('div', { class: 'row between' },
-          have ? h('span', { class: 'chip small friend result-chip' }, outcomeLabel(q.id, have)) : h('small', null, h('b', null, `+${PERSONA_FIRST_REWARD}`), ' first time'),
-          btn(have ? 'Retake' : 'Start', () => { m.close(); openPersona(q); }, have ? 'ghost small' : 'primary')));
+          have ? h('span', { class: 'chip small friend result-chip' }, outcomeLabel(id, have)) : h('small', null, h('b', null, `+${PERSONA_FIRST_REWARD}`), ' first time'),
+          action));
     }));
-    return;
-  }
-  intro.textContent = 'Earn pebbles to spend in the catalogue. Perfect runs unlock items you can’t buy.';
-  let quizzes: QuizMeta[] = [];
-  try { quizzes = await net.request('quiz.list', {}); } catch (e) { toast((e as Error).message, 'warn'); }
-  const p = state.profile!;
-  const rewardThumb = (id?: string, mat?: string) => {
-    if (id) { const img = h('img', { class: 'thumb small' }) as HTMLImageElement; thumbInto(img, id); return img; }
-    if (mat) return h('img', { class: 'swatch small', src: swatch(mat), alt: '' });
-    return null;
+    markSeen(ids);
   };
-  grid.append(
-    // Minigame cards come from the shared listing, so their text follows the rules.
-    ...MINIGAMES.filter((g) => GAME_LAUNCHERS[g.id]).map((g) => {
-      const card = minigameCard(g);
-      const prize = FURNITURE[g.prize]?.name ?? g.prize;
-      return h('div', { class: 'play-card game', style: { '--theme': g.colour } as any },
-        h('div', { class: 'play-kind' }, card.kind),
-        h('h3', null, g.title),
-        h('p', null, card.howTo),
-        h('div', { class: 'row between' }, h('div', { class: 'row tight' }, rewardThumb(g.prize), h('small', null, p.collection.includes(g.prize) ? `${prize} collected` : `${prize} to win`)),
-          btn('Play', () => { m.close(); GAME_LAUNCHERS[g.id](); }, 'primary')));
-    }),
-    ...quizzes.map((q) => {
-      const theme = THEMES.find((t) => t.id === q.theme)!;
-      const got = q.rewardItem ? p.collection.includes(q.rewardItem) : q.rewardMaterial ? p.materials.includes(q.rewardMaterial) : false;
-      const prize = q.rewardItem ? FURNITURE[q.rewardItem]?.name : q.rewardMaterial ? MATERIALS[q.rewardMaterial]?.name : '';
-      return h('div', { class: 'play-card', style: { '--theme': theme.colour } as any },
-        h('div', { class: 'play-kind' }, `Quiz · ${q.questionCount} questions`),
-        h('h3', null, q.title),
-        h('p', null, q.blurb),
-        h('div', { class: 'row between' }, h('div', { class: 'row tight' }, rewardThumb(q.rewardItem, q.rewardMaterial), h('small', null, prize ? (got ? `${prize} collected` : `${prize} to win`) : 'Pebbles for every score')),
-          btn('Start', () => { m.close(); openQuiz(q); }, 'primary')));
-    }),
-  );
+
+  const drawGames = async () => {
+    const mine = ++drawn;
+    intro.textContent = 'Earn pebbles to spend in the catalogue. Perfect runs unlock items you can’t buy.';
+    // Placeholder cards while the quiz list loads, so the tab never opens empty.
+    grid.replaceChildren(...Array.from({ length: 4 }, () => h('div', { class: 'play-card skeleton', 'aria-hidden': 'true' })));
+    let quizzes: QuizMeta[] = [];
+    try { quizzes = await knowledgeQuizzes(); } catch (e) { toast((e as Error).message, 'warn'); }
+    if (mine !== drawn || on !== 'games') return;
+    const p = state.profile!;
+    const rewardThumb = (id?: string, mat?: string) => {
+      if (id) { const img = h('img', { class: 'thumb small' }) as HTMLImageElement; thumbInto(img, id); return img; }
+      if (mat) return h('img', { class: 'swatch small', src: swatch(mat), alt: '' });
+      return null;
+    };
+    const kindRow = (id: string, kind: string) => h('div', { class: 'row between' }, h('div', { class: 'play-kind' }, kind), isNewCard(p.playSeen, id) ? newChip() : null);
+    const cards: { id: string; el: HTMLElement }[] = [
+      // Minigame cards come from the shared listing, so their text follows the rules.
+      ...MINIGAMES.filter((g) => GAME_LAUNCHERS[g.id]).map((g) => {
+        const card = minigameCard(g);
+        const prize = FURNITURE[g.prize]?.name ?? g.prize;
+        return { id: g.id, el: h('div', { class: 'play-card game', style: { '--theme': g.colour } as any },
+          kindRow(g.id, card.kind),
+          h('h3', null, g.title),
+          h('p', null, card.howTo),
+          h('div', { class: 'row between' }, h('div', { class: 'row tight' }, rewardThumb(g.prize), h('small', null, p.collection.includes(g.prize) ? `${prize} collected` : `${prize} to win`)),
+            btn('Play', () => { m.close(); GAME_LAUNCHERS[g.id](); }, 'primary'))) };
+      }),
+      ...quizzes.map((q) => {
+        const theme = THEMES.find((t) => t.id === q.theme)!;
+        const got = q.rewardItem ? p.collection.includes(q.rewardItem) : q.rewardMaterial ? p.materials.includes(q.rewardMaterial) : false;
+        const prize = q.rewardItem ? FURNITURE[q.rewardItem]?.name : q.rewardMaterial ? MATERIALS[q.rewardMaterial]?.name : '';
+        return { id: q.id, el: h('div', { class: 'play-card', style: { '--theme': theme.colour } as any },
+          kindRow(q.id, `Quiz · ${q.questionCount} questions`),
+          h('h3', null, q.title),
+          h('p', null, q.blurb),
+          h('div', { class: 'row between' }, h('div', { class: 'row tight' }, rewardThumb(q.rewardItem, q.rewardMaterial), h('small', null, prize ? (got ? `${prize} collected` : `${prize} to win`) : 'Pebbles for every score')),
+            btn('Start', () => { m.close(); openQuiz(q); }, 'primary'))) };
+      }),
+    ];
+    // New cards first; otherwise the listing's own order.
+    const fresh = (id: string) => (isNewCard(p.playSeen, id) ? 0 : 1);
+    grid.replaceChildren(...cards.map((c, i) => ({ ...c, i })).sort((a, b) => fresh(a.id) - fresh(b.id) || a.i - b.i).map((c) => c.el));
+    markSeen(cards.map((c) => c.id));
+  };
+
+  const drawResults = async () => {
+    const mine = ++drawn;
+    intro.textContent = 'Your latest results. Personality comparisons use other players’ shared results. Trivia comparisons use scores from the same quiz length.';
+    grid.replaceChildren(h('p', { class: 'muted-text', role: 'status' }, 'Loading your quiz results…'));
+    try {
+      const results = await net.request('quiz.results', {});
+      if (mine !== drawn) return;
+      const traits = new Map(results.flatMap(r => r.kind === 'personality' ? [[r.quizId, r.outcome] as const] : []));
+      const combinations = QUIZ_COMBINATIONS.map(combo => {
+        const result = results.find(r => r.kind === 'combination' && r.quizId === combo.id);
+        const complete = combo.sources.filter(s => traits.has(s.quiz)).length;
+        const card = result ? quizResultCard(result) : h('article', { class: 'play-card', style: { '--theme': '#c8b5e6' } as any },
+          h('div', { class: 'play-kind' }, 'Locked combination'), h('h3', null, combo.title),
+          h('strong', null, `${complete} of ${combo.sources.length} quizzes complete`));
+        const keepsake = result && Object.values(FURNITURE).find(f => f.source?.type === 'combination'
+          && f.source.id === combo.id && f.source.outcome === result.outcome);
+        if (keepsake) card.append(h('small', null, `Furniture unlocked · ${keepsake.name}`));
+        if (combo.id === 'kiki-bouba' && result) {
+          card.append(h('small', null, result.outcome === 'Kiki'
+            ? 'Your low-poly view has sharper edges and pointed details.'
+            : 'Your classic view has softer corners and rounded rims.'));
+        }
+        card.append(h('small', { class: 'muted-text' }, 'Each result casts one vote. The majority decides.'),
+          ...combo.sources.map(source => {
+            const saved = traits.get(source.quiz);
+            const title = PERSONA_BY_ID[source.quiz].title;
+            return h('small', null, saved
+              ? `${title} · ${outcomeLabel(source.quiz, saved)} → ${combo.outcomes[source.first(saved) ? 0 : 1]}`
+              : btn(`Take ${title}`, () => { m.close(); openPersona(PERSONA_BY_ID[source.quiz]); }, 'small ghost'));
+          }));
+        return card;
+      });
+      grid.replaceChildren(...combinations, ...results.filter(r => r.kind !== 'combination').map(quizResultCard));
+    } catch {
+      if (mine !== drawn) return;
+      grid.replaceChildren(h('div', { class: 'stack' }, h('p', { class: 'muted-text', role: 'status' }, 'Quiz results couldn’t load.'),
+        btn('Try again', () => { void drawResults(); }, 'ghost small')));
+    }
+  };
+
+  const draw = () => {
+    drawTabs();
+    if (on === 'personality') { drawn++; drawPersonality(); }
+    else if (on === 'results') drawResults();
+    else drawGames();
+  };
+  // Seen marks arrive as a profile update; refresh the tab counts then, not the cards.
+  const unsubscribe = state.on('profile', drawTabs);
+  off = () => { drawn++; unsubscribe(); };
+  draw();
 }
 
 // ---------------------------------------------------------------- rewards

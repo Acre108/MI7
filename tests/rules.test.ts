@@ -7,14 +7,19 @@ import { test } from 'node:test';
 import { FURNITURE, FURNITURE_LIST, FURNITURE_SECTIONS, furnitureInSection, MATERIALS, MATERIALS_LIST, STARTER_INVENTORY, STARTER_MATERIALS, THEMES, THEME_BY_ID } from '../shared/catalogue';
 import { filterText } from '../shared/filter';
 import { findPath } from '../shared/pathfinding';
-import { PERSONA_QUIZZES, PERSONA_BY_ID, scorePersona, starSign } from '../shared/personality';
+import { PERSONA_BY_ID, PERSONA_FIRST_REWARD, PERSONA_QUIZZES, PERSONA_RETAKE_DAYS, scorePersona, starSign } from '../shared/personality';
 import { blockedTiles, cells, checkFloor, checkWall, localToWorld, relocateChildren, seatAt, worldToLocal } from '../shared/placement';
-import { SHAPES } from '../shared/rooms';
+import { SHAPES, WALL_ROW_HEIGHT } from '../shared/rooms';
+import { windowPane, WINDOW_VIEWS } from '../shared/windows';
 import type { Rot } from '../shared/types';
-import { answerQuiz, canAwardPersonaPrize, quizList, startQuiz, submitPersona } from '../server/activities';
+import { answerQuiz, markPlaySeen, playerQuizResults, quizList, seedPlaySeen, startQuiz, stripKeepsakes, submitPersona } from '../server/activities';
+import { personaStatus, playAlerts, sortPersonaIds } from '../shared/play';
 import { QUIZZES, QUIZ_BY_ID } from '../server/data/quizzes';
 import { buy, checkSets, diminishing } from '../server/economy';
+import { Store } from '../server/store';
 import { assertUniqueIds, emptyLayout as empty, testUser as user } from './helpers';
+
+const WEEK = PERSONA_RETAKE_DAYS * 24 * 60 * 60 * 1000;
 
 const shape = SHAPES.apartment;
 
@@ -67,6 +72,21 @@ test('catalogue shelves and set membership are independent', () => {
   const keepsakes = furnitureInSection('keepsakes');
   for (const d of FURNITURE_LIST) if (d.source?.type === 'quiz' || d.source?.type === 'minigame') assert.ok(keepsakes.includes(d), `${d.id} is a keepsake`);
   assert.equal(FURNITURE_SECTIONS.find((s) => s.id === 'keepsakes')?.set, undefined);
+});
+
+test('windows have glass the view can be painted on, inside their slot', () => {
+  const windows = FURNITURE_LIST.filter((d) => d.window);
+  assert.ok(windows.length > 0, 'some item is a window');
+  for (const d of windows) {
+    assert.equal(d.kind, 'wall', `${d.id} hangs on a wall`);
+    assert.ok(d.light, `${d.id} lets light in`);
+    assert.ok(WINDOW_VIEWS.includes(d.window!.view), `${d.id} has a known view`);
+    for (const n of d.window!.panes) assert.ok(Number.isInteger(n) && n >= 1, `${d.id} has whole panes`);
+    const pane = windowPane(d);
+    assert.ok(pane, `${d.id}'s glowing part is a flat box or a disc facing the room`);
+    assert.ok(Math.abs(pane.x) + pane.w / 2 <= d.size[0] / 2, `${d.id}'s glass fits its width`);
+    assert.ok(pane.y - pane.h / 2 >= 0 && pane.y + pane.h / 2 <= d.size[1] * WALL_ROW_HEIGHT, `${d.id}'s glass fits its height`);
+  }
 });
 
 test('trivia banks have playable questions and valid prize references', () => {
@@ -288,27 +308,157 @@ test('new quiz definitions play through the shared menu, scorer and economy', ()
     if (res.done) assert.equal(res.reward?.tokens, 45);
   });
   assert.equal(u.tokens, 45);
-  assert.equal(submitPersona(u, 'market-day', [0, 2, 1]).outcome, 'host');
-  assert.equal(submitPersona(u, 'market-day', [1, 0, 2]).outcome, 'maker');
+  assert.equal(submitPersona(u, 'market-day', [0, 2, 1], undefined, undefined, 0).outcome, 'host');
+  assert.equal(submitPersona(u, 'market-day', [1, 0, 2], undefined, undefined, WEEK).outcome, 'maker');
   assert.equal(u.traits?.['market-day'], 'maker');
 });
 
-test('keepsakes survive retakes, with a seven-day interval between new prizes', () => {
+test('the database lists each player’s latest personality and completed trivia results', () => {
+  const store = new Store(':memory:');
+  try {
+    const quiz = QUIZ_BY_ID['bakers-dozen'];
+    const legacy = { ...user(0), traits: { 'star-sign': 'leo' }, traitsPublic: false };
+    const player = user(0);
+    store.createUser({ id: 'legacy', username: 'Legacy', passHash: '', salt: '', createdAt: 0, data: legacy });
+    store.createUser({ id: 'player', username: 'Player', passHash: '', salt: '', createdAt: 0, data: player });
+    const rows = () => (store.db.prepare(`SELECT user_id, username, kind, quiz_id, outcome, score, question_count, completed_at
+      FROM quiz_results ORDER BY user_id, kind`).all() as Record<string, unknown>[]).map(row => ({ ...row }));
+    assert.deepEqual(rows(), [{ user_id: 'legacy', username: 'Legacy', kind: 'personality', quiz_id: 'star-sign',
+      outcome: 'leo', score: null, question_count: null, completed_at: null }]);
+
+    submitPersona(player, 'star-sign', undefined, 8, 1, 0);
+    const latest = submitPersona(player, 'star-sign', undefined, 4, 10, WEEK);
+    const session = startQuiz('player', quiz.id);
+    for (const [index, question] of session.questions.entries()) {
+      const original = quiz.questions.find(q => q.q === question.q)!;
+      const wrong = question.options.findIndex(option => option !== original.options[original.answer]);
+      const progress = answerQuiz(player, 'player', session.sessionId, index, wrong);
+      store.saveUserData('player', player);
+      if (!progress.done) assert.ok(rows().every(row => row.kind !== 'trivia'));
+    }
+    const [, personality, trivia] = rows();
+    assert.deepEqual(personality, { user_id: 'player', username: 'Player', kind: 'personality', quiz_id: 'star-sign',
+      outcome: latest.outcome, score: null, question_count: null, completed_at: WEEK });
+    assert.deepEqual(trivia, { user_id: 'player', username: 'Player', kind: 'trivia', quiz_id: quiz.id,
+      outcome: null, score: 0, question_count: session.questions.length, completed_at: player.triviaResults?.[quiz.id].completedAt });
+    assert.equal(typeof trivia.completed_at, 'number');
+  } finally {
+    store.db.close();
+  }
+});
+
+test('quiz comparisons count each eligible peer once and keep private personality results out', () => {
+  const store = new Store(':memory:');
+  try {
+    const trivia = QUIZ_BY_ID['bakers-dozen'];
+    const total = Math.min(trivia.draw, trivia.questions.length);
+    const add = (id: string, sign: string, score: number, questionCount: number, traitsPublic?: boolean) => {
+      store.createUser({ id, username: id, passHash: '', salt: '', createdAt: 0, data: {
+        ...user(0), traits: { 'star-sign': sign }, traitsPublic,
+        triviaResults: { [trivia.id]: { score, questionCount, completedAt: 1 } },
+      } });
+    };
+    add('viewer', 'leo', 1, total, false);
+    assert.deepEqual(playerQuizResults(store, 'viewer').map(r => [r.comparedPlayers, r.matchingPlayers]), [[0, 0], [0, 0]]);
+    add('match', 'leo', 1, total);
+    add('different', 'aries', 0, total, true);
+    add('hidden', 'leo', 1, total, false);
+    add('different-length', 'aries', 1, total + 1);
+    const results = playerQuizResults(store, 'viewer');
+    assert.deepEqual(results.find(r => r.kind === 'personality'), {
+      kind: 'personality', quizId: 'star-sign', title: PERSONA_BY_ID['star-sign'].title, outcome: 'leo', score: null,
+      questionCount: null, comparedPlayers: 3, matchingPlayers: 1,
+    });
+    assert.deepEqual(results.find(r => r.kind === 'trivia'), {
+      kind: 'trivia', quizId: trivia.id, title: trivia.title, outcome: null, score: 1,
+      questionCount: total, comparedPlayers: 3, matchingPlayers: 2,
+    });
+    assert.deepEqual(playerQuizResults(store, 'missing-user'), []);
+  } finally {
+    store.db.close();
+  }
+});
+
+test('combination labels unlock from three current results and compare only eligible public peers', () => {
+  const store = new Store(':memory:');
+  try {
+    const traits = { 'four-letters': 'INFJ', 'work-compass': 'R', 'four-styles': 'I',
+      element: 'fire', season: 'summer', houseplant: 'cactus' };
+    const add = (id: string, saved: Record<string, string>, traitsPublic = true) =>
+      store.createUser({ id, username: id, passHash: '', salt: '', createdAt: 0, data: { ...user(0), traits: saved, traitsPublic } });
+    const labels = () => playerQuizResults(store, 'viewer').filter(r => r.kind === 'combination')
+      .map(r => [r.outcome, r.matchingPlayers, r.comparedPlayers]);
+    add('viewer', { element: 'fire', season: 'summer' }, false);
+    assert.deepEqual(labels(), []);
+    add('match', traits);
+    add('private', traits, false);
+    add('incomplete', { element: 'fire' });
+    const other = { ...traits, 'four-styles': 'C', houseplant: 'fern' };
+    add('other', other);
+    const viewer = store.userById('viewer')!;
+    store.saveUserData(viewer.id, { ...viewer.data, traits });
+    assert.deepEqual(labels(), [['Wordcel', 1, 2], ['Kiki', 1, 2]]);
+    store.saveUserData(viewer.id, { ...viewer.data, traits: other });
+    assert.deepEqual(labels(), [['Shape Rotator', 1, 2], ['Bouba', 1, 2]]);
+  } finally { store.db.close(); }
+});
+
+test('combination furniture follows the current majority even when the old item is placed', () => {
+  const u = user(0), quiz = PERSONA_BY_ID['four-letters'];
+  const take = (letters: string, time: number) => submitPersona(u, quiz.id, quiz.questions.map(q =>
+    q.options.findIndex(o => Object.keys(o.s).some(letter => letters.includes(letter)))), undefined, undefined, time);
+  u.traits = { 'work-compass': 'R' };
+  assert.ok(!take('INFJ', 0).reward.items.includes('wordcel-writing-desk'));
+  u.traits['four-styles'] = 'I';
+  assert.ok(take('INFJ', WEEK).reward.items.includes('wordcel-writing-desk'));
+  delete u.inventory['wordcel-writing-desk']; // Placed in the flat, still in the collection.
+  assert.deepEqual(take('INFJ', 2 * WEEK).reward.items, []);
+  const changed = take('ISTJ', 3 * WEEK);
+  assert.ok(changed.lost.items.includes('wordcel-writing-desk'));
+  assert.ok(!u.collection.includes('wordcel-writing-desk'));
+  assert.ok(changed.reward.items.includes('orbiting-solid'));
+  assert.equal(u.inventory['orbiting-solid'], 1);
+});
+
+test('pebbles come with the first take; the keepsake follows the latest result; retakes are weekly', () => {
   const u = user(0), quiz = PERSONA_BY_ID['four-letters'];
   const answers = (letters: string) => quiz.questions.map(q =>
     q.options.findIndex(o => Object.keys(o.s).some(letter => letters.includes(letter))));
-  const week = 7 * 24 * 60 * 60 * 1000;
   const take = (letters: string, time: number) => submitPersona(u, quiz.id, answers(letters), undefined, undefined, time);
-  assert.deepEqual(take('INFJ', 0).reward.items, ['paper-lantern-lamp']);
-  assert.deepEqual(take('ISTJ', week - 1).reward.items, []);
+  const first = take('INFJ', 0);
+  assert.deepEqual(first.reward.items, ['paper-lantern-lamp']);
+  assert.equal(first.reward.tokens, PERSONA_FIRST_REWARD);
+  assert.throws(() => take('ISTJ', WEEK - 1), /retake/);
+  assert.equal(u.traits?.[quiz.id], 'INFJ', 'a refused retake leaves the card alone');
+  const retake = take('ISTJ', WEEK);
+  assert.deepEqual(retake.reward.items, ['card-index-cabinet']);
+  assert.deepEqual(retake.lost.items, ['paper-lantern-lamp']);
+  assert.equal(retake.reward.tokens, 0);
   assert.equal(u.traits?.[quiz.id], 'ISTJ');
-  assert.deepEqual(take('ISTJ', week).reward.items, ['card-index-cabinet']);
-  assert.deepEqual(take('INFJ', 2 * week).reward.items, []);
-  assert.equal(u.personaRewardAt?.[quiz.id], week);
+  assert.equal(u.inventory['paper-lantern-lamp'], undefined);
+  assert.ok(!u.collection.includes('paper-lantern-lamp'));
+  assert.throws(() => take('INFJ', 2 * WEEK - 1), /retake/, 'the week runs from the latest take');
+  const back = take('INFJ', 2 * WEEK);
+  assert.deepEqual([back.reward.items, back.lost.items, back.reward.tokens], [['paper-lantern-lamp'], ['card-index-cabinet'], 0]);
+  const same = take('INFJ', 3 * WEEK);
+  assert.deepEqual([same.reward.items, same.lost.items], [[], []], 'the same result keeps the keepsake');
   assert.equal(u.inventory['paper-lantern-lamp'], 1);
-  assert.equal(u.inventory['card-index-cabinet'], 1);
-  assert.ok(canAwardPersonaPrize(undefined, true, 0));
-  assert.ok(!canAwardPersonaPrize(0, true, week * 100));
+});
+
+test('lost keepsakes leave the apartment, and anything on them goes back to the inventory', () => {
+  const layout = empty();
+  layout.items.push(
+    { uid: 'cab', def: 'card-index-cabinet', x: 1, z: 1, rot: 0 },
+    { uid: 'vase', def: 'tulip-vase', x: 1, z: 1, rot: 0, parent: 'cab' },
+    { uid: 'sofa', def: 'pill-sofa', x: 3, z: 1, rot: 0, finish: 'dip-dye' },
+    { uid: 'lamp', def: 'globe-lamp', x: 5, z: 1, rot: 0 },
+  );
+  const { returned, changed } = stripKeepsakes(layout, { items: ['card-index-cabinet'], garments: [], finishes: ['dip-dye'] });
+  assert.ok(changed);
+  assert.deepEqual(returned, ['tulip-vase']);
+  assert.deepEqual(layout.items.map(i => i.uid), ['sofa', 'lamp']);
+  assert.equal(layout.items[0].finish, undefined);
+  assert.ok(!stripKeepsakes(layout, { items: ['card-index-cabinet'], garments: [], finishes: ['dip-dye'] }).changed);
 });
 
 test('star signs, including the cusps', () => {
@@ -321,13 +471,46 @@ test('star signs, including the cusps', () => {
   assert.throws(() => starSign(13, 1));
 });
 
-test('personality rewards: generous first time, small after, and only the outcome is stored', () => {
+test('personality rewards: paid on the first take only, and only the outcome is stored', () => {
   const u = user(0);
-  const first = submitPersona(u, 'star-sign', undefined, 8, 1);
+  const first = submitPersona(u, 'star-sign', undefined, 8, 1, 0);
   assert.equal(first.outcome, 'leo');
-  assert.equal(first.reward.tokens, 30);
-  const again = submitPersona(u, 'star-sign', undefined, 8, 1);
-  assert.equal(again.reward.tokens, 5);
+  assert.equal(first.reward.tokens, PERSONA_FIRST_REWARD);
+  assert.throws(() => submitPersona(u, 'star-sign', undefined, 8, 1, 1), /retake/);
+  const again = submitPersona(u, 'star-sign', undefined, 8, 1, WEEK);
+  assert.equal(again.reward.tokens, 0);
   assert.deepEqual(u.traits, { 'star-sign': 'leo' }, 'no birthday kept');
   assert.throws(() => submitPersona(u, 'nope', []));
+});
+
+test('play menu: seeding hides old content, new cards and reopened retakes are flagged, then cleared', () => {
+  const u = user(0);
+  assert.ok(seedPlaySeen(u, 0));
+  assert.ok(!seedPlaySeen(u, 1), 'seeds only once');
+  const profile = () => ({ traits: u.traits, traitsTakenAt: u.personaTakenAt, playSeen: u.playSeen });
+  assert.equal(playAlerts(profile(), ['memory'], 0).total, 0, 'nothing is new straight after seeding');
+  // A quiz added after seeding is new until seen.
+  delete u.playSeen!['four-letters'];
+  assert.deepEqual(playAlerts(profile(), [], 0).personality, ['four-letters']);
+  markPlaySeen(u, ['four-letters', 'not-a-card'], 1);
+  assert.ok(!('not-a-card' in u.playSeen!));
+  assert.equal(playAlerts(profile(), [], 1).total, 0);
+  // Taking a quiz locks it for a week; when it opens again it is flagged until looked at.
+  const quiz = PERSONA_BY_ID['four-letters'];
+  submitPersona(u, quiz.id, quiz.questions.map(() => 0), undefined, undefined, 2);
+  assert.equal(playAlerts(profile(), [], WEEK).total, 0, 'still locked');
+  assert.deepEqual(playAlerts(profile(), [], WEEK + 2).personality, ['four-letters']);
+  markPlaySeen(u, ['four-letters'], WEEK + 3);
+  assert.equal(playAlerts(profile(), [], WEEK + 3).total, 0);
+  assert.throws(() => markPlaySeen(u, 'four-letters'));
+});
+
+test('personality cards sort new, then untaken, then retakes ready, then locked', () => {
+  const ids = ['a', 'b', 'c', 'd', 'e'];
+  const traits = { c: 'x', d: 'y' };
+  const takenAt = { c: 0, d: WEEK };       // c is ready at 1.5 weeks, d is still locked
+  const seen = { a: 0, b: 0, c: 0, d: 0 }; // e was added later
+  assert.deepEqual(sortPersonaIds(ids, traits, takenAt, seen, WEEK * 1.5), ['e', 'a', 'b', 'c', 'd']);
+  assert.equal(personaStatus('d', traits, takenAt, seen, WEEK * 1.5), 'locked');
+  assert.equal(personaStatus('e', traits, takenAt, undefined, 0), 'untaken', 'no record means nothing is new');
 });
