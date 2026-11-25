@@ -12,6 +12,7 @@ import { isMuted, onAudioSettings, settings, sfx, updateSettings, type WeatherDe
 import { areaAt, COURT_ID } from '../../../shared/rooms';
 import { forecastLine, WEATHER_LABEL, type WeatherKind } from '../../../shared/weather';
 import { net } from '../net';
+import { lowPoly, setRenderMode } from '../render/style';
 import { observeThumbnails, thumbInto } from '../render/thumbs';
 import { state } from '../state';
 import { openAvatarEditor } from './avatarEditor';
@@ -165,11 +166,28 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   });
 
   // ---------------------------------------------------------------- view controls
+  // The low-poly look (docs/plan-low-poly-style.md) is a preview: this switches it for this
+  // browser only and rebuilds the current room in place. Other players keep their own look.
+  const styleBtn = btn(icon('gem', 20), () => {
+    setRenderMode(lowPoly() ? 'classic' : 'lowpoly');
+    syncStyleBtn();
+    app.world.refreshRenderStyle();
+    toast(lowPoly() ? 'Low-poly look on (preview)' : 'Classic look', 'info');
+  }, 'icon-btn ghost style-toggle');
+  const syncStyleBtn = () => {
+    const on = lowPoly();
+    styleBtn.classList.toggle('on', on);
+    styleBtn.setAttribute('aria-pressed', String(on));
+    styleBtn.setAttribute('aria-label', 'Low-poly look (preview)');
+    styleBtn.title = on ? 'Low-poly look: on. Click for the classic look' : 'Try the low-poly look (preview)';
+  };
+  syncStyleBtn();
   const view = h('div', { class: 'view-controls card' },
     btn(icon('rotL', 20), () => app.world.rotateView(-1), 'icon-btn ghost', { 'aria-label': 'Rotate view left', title: 'Rotate (Q)' }),
     btn(icon('rotR', 20), () => app.world.rotateView(1), 'icon-btn ghost', { 'aria-label': 'Rotate view right', title: 'Rotate (E)' }),
     btn(icon('plus', 20), () => app.world.zoomBy(1.2), 'icon-btn ghost', { 'aria-label': 'Zoom in' }),
     btn(icon('minus', 20), () => app.world.zoomBy(1 / 1.2), 'icon-btn ghost', { 'aria-label': 'Zoom out' }),
+    styleBtn,
   );
 
   // ---------------------------------------------------------------- decorate drawer + toolbar

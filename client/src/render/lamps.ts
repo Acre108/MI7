@@ -1,0 +1,91 @@
+// Lamps that light the room (low-poly look only). Items with `light: true` already glow;
+// here the nearest few also cast real light, so a lamp leaves a warm pool on the floor
+// and the sofa beside it, and windows spill cool daylight a little way into the room.
+//
+// A fixed pool of point lights is reused and moved to the sources nearest the camera's
+// focus. Keeping the count fixed means the shaders compile once per style switch, not
+// whenever someone places or moves a lamp. In the classic look the pool is hidden, so it
+// costs nothing there.
+
+import * as THREE from 'three';
+import { lowPoly } from './style';
+
+const POOL = 6;
+const RECHECK = 0.3; // seconds between re-picking the nearest sources
+
+/** Set by buildFurniture on a light item's halo sprite. */
+export interface LampTag { color: string; wall: boolean }
+
+interface Source { obj: THREE.Object3D; halo: THREE.Object3D; tag: LampTag; daylight: boolean; seed: number }
+
+const tmp = new THREE.Vector3();
+const out = new THREE.Vector3();
+
+export class LampLights {
+  private lights: THREE.PointLight[] = [];
+  private sources: Source[] = [];
+  private outdoor = false;
+  private recheck = 0;
+  private assigned: (Source | null)[] = [];
+
+  constructor(private scene: THREE.Scene) {
+    for (let i = 0; i < POOL; i++) {
+      const light = new THREE.PointLight('#ffbf80', 0, 5.5, 2);
+      light.visible = false;
+      this.lights.push(light);
+      scene.add(light);
+    }
+  }
+
+  /** Collect the room's light sources. Call after the items are (re)built. */
+  setItems(items: Iterable<THREE.Object3D>, outdoor: boolean) {
+    this.outdoor = outdoor;
+    this.sources = [];
+    let seed = 0;
+    for (const obj of items) {
+      obj.traverse((child) => {
+        const tag = child.userData.lamp as LampTag | undefined;
+        if (!tag) return;
+        const c = new THREE.Color(tag.color);
+        const daylight = c.b > c.r; // a window's sky glow, not a bulb
+        // Outdoors the facade windows face the street in daylight; they light nothing.
+        if (daylight && outdoor) return;
+        this.sources.push({ obj, halo: child, tag, daylight, seed: seed++ * 1.7 });
+      });
+    }
+    this.recheck = 0;
+    for (const light of this.lights) light.visible = lowPoly();
+  }
+
+  update(focus: THREE.Vector3, dt: number, t: number) {
+    if (!lowPoly()) return;
+    this.recheck -= dt;
+    if (this.recheck <= 0) {
+      this.recheck = RECHECK;
+      const visible = this.sources.filter((s) => s.obj.visible);
+      visible.sort((a, b) => a.halo.getWorldPosition(tmp).distanceToSquared(focus) - b.halo.getWorldPosition(out).distanceToSquared(focus));
+      this.assigned = this.lights.map((_, i) => visible[i] ?? null);
+    }
+    this.lights.forEach((light, i) => {
+      const s = this.assigned[i];
+      if (!s) { light.intensity = 0; return; }
+      s.halo.getWorldPosition(light.position);
+      if (s.tag.wall) {
+        // Push wall lights out into the room so they reach the floor in front of them.
+        out.set(0, 0, 1).applyQuaternion(s.obj.getWorldQuaternion(new THREE.Quaternion()));
+        light.position.addScaledVector(out, s.daylight ? 1.0 : 0.6);
+      }
+      if (s.daylight) {
+        light.color.set('#d4e6ff');
+        light.distance = 6;
+        light.intensity = 2.0;
+      } else {
+        // Warm the bulb's colour towards amber; flames flicker a touch.
+        light.color.set(s.tag.color).lerp(new THREE.Color('#ffa65c'), 0.45);
+        light.distance = 6.5;
+        const flicker = 1 + Math.sin(t * 7.3 + s.seed) * 0.025 + Math.sin(t * 13.1 + s.seed * 2) * 0.015;
+        light.intensity = (this.outdoor ? 1.5 : 5) * flicker;
+      }
+    });
+  }
+}

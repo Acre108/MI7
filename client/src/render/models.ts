@@ -252,6 +252,8 @@ export function buildFurniture(def: FurnitureDef, opts: BuildOptions = {}): THRE
       const s = def.kind === 'wall' ? 2.2 : 1.4;
       halo.scale.set(s, s, s);
       halo.userData.noPick = true;
+      // Read by LampLights, which gives the nearest few real light in the low-poly look.
+      halo.userData.lamp = { color: glowPart.c, wall: def.kind === 'wall' };
       g.add(halo);
     }
   }

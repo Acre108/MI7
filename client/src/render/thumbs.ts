@@ -1,4 +1,4 @@
-// Catalogue and inventory thumbnails, rendered once per item with a small
+// Catalogue and inventory thumbnails, rendered once per item and style with a small
 // offscreen renderer and cached as data URLs.
 
 import * as THREE from 'three';
@@ -6,6 +6,7 @@ import { FURNITURE } from '../../../shared/catalogue';
 import { PETS } from '../../../shared/pets';
 import { petModel } from './pets';
 import { buildFurniture } from './models';
+import { styleKey } from './style';
 import { materialCanvas } from './textures';
 
 let renderer: THREE.WebGLRenderer | null = null;
@@ -14,6 +15,8 @@ const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 50);
 const cache = new Map<string, string>();
 const queue: { id: string; kind: 'material' | 'furniture'; resolve: (url: string) => void; signal?: AbortSignal }[] = [];
 let busy = false;
+
+const thumbnailKey = (kind: 'material' | 'furniture', id: string) => `${kind}:${id}:${styleKey()}`;
 
 function setup() {
   renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
@@ -57,7 +60,7 @@ function pump() {
     while (queue.length && performance.now() - start < 12) {
       const job = queue.shift()!;
       if (job.signal?.aborted) { job.resolve(''); continue; }
-      const key = job.kind + ':' + job.id;
+      const key = thumbnailKey(job.kind, job.id);
       let url = cache.get(key);
       if (!url) {
         url = job.kind === 'material' ? swatch(job.id) : render(job.id);
@@ -71,7 +74,7 @@ function pump() {
 }
 
 export function thumbnail(id: string, signal?: AbortSignal, kind: 'material' | 'furniture' = 'furniture'): Promise<string> {
-  const hit = cache.get(kind + ':' + id);
+  const hit = cache.get(thumbnailKey(kind, id));
   if (hit) return Promise.resolve(hit);
   return new Promise((resolve) => { queue.push({ kind, id, resolve, signal }); pump(); });
 }
@@ -112,7 +115,7 @@ export function observeThumbnails(root: HTMLElement) {
 }
 
 export function swatch(materialId: string): string {
-  const key = 'material:' + materialId;
+  const key = thumbnailKey('material', materialId);
   let s = cache.get(key);
   if (!s) { s = materialCanvas(materialId).toDataURL('image/png'); cache.set(key, s); }
   return s;

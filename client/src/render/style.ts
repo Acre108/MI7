@@ -1,6 +1,7 @@
 // The render style. 'classic' is the shipped look; 'lowpoly' is the prototype from
-// docs/plan-low-poly-style.md. It is off unless the page opts in with ?style=lowpoly
-// or the /?reference preview switches it, so normal play is unchanged.
+// docs/plan-low-poly-style.md. It is off unless the player turns it on with the HUD's
+// low-poly button (remembered in this browser), the page opts in with ?style=lowpoly,
+// or the /?reference preview switches it.
 //
 // Geometry, material and texture caches include `styleKey()` in their keys, so the
 // two styles can sit side by side and switching only needs a scene rebuild.
@@ -18,13 +19,24 @@ export const style = {
   recolor: {} as Record<string, string>,
 };
 
+const STORE_KEY = 'pc.renderStyle';
 {
   const params = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
-  if (params?.get('style') === 'lowpoly') style.mode = 'lowpoly';
+  let saved: string | null = null;
+  try { saved = localStorage.getItem(STORE_KEY); } catch { /* private mode */ }
+  if (saved === 'lowpoly') style.mode = 'lowpoly';
+  // The URL wins over the saved choice, so a shared link shows what it says.
+  if (params?.get('style') === 'lowpoly' || params?.get('style') === 'classic') style.mode = params.get('style') as RenderMode;
   if (params?.get('head') === 'soft') style.head = 'soft';
 }
 
 export const lowPoly = () => style.mode === 'lowpoly';
+
+/** Switch the look and remember it in this browser. The caller rebuilds the scene. */
+export function setRenderMode(mode: RenderMode) {
+  style.mode = mode;
+  try { localStorage.setItem(STORE_KEY, mode); } catch { /* private mode */ }
+}
 
 /** Part of every cache key that depends on the style. */
 export function styleKey() {
@@ -39,10 +51,13 @@ export function tone(hex: string, texture?: string) {
   return style.recolor[`${h}|${texture ?? 'plain'}`] ?? style.recolor[h] ?? hex;
 }
 
-/** Light balance per style. The low-poly facets need a little more key light against
- *  the fill, so neighbouring planes separate without the face going dark. */
+/** Light balance per style. The low-poly look turns the even fill down and gives it more
+ *  contrast between the sky above and the warm floor bounce below, so tops, sides and
+ *  undersides separate. The sun and the lamps (see lamps.ts) do more of the work. */
 export function lightBalance() {
-  return style.mode === 'lowpoly' ? { hemi: 0.88, sun: 1.12 } : { hemi: 1, sun: 1 };
+  return style.mode === 'lowpoly'
+    ? { hemi: 0.5, sun: 0.8, sky: '#fff1de', ground: '#a97c5f', sunColor: '#ffd6a6', exposure: 1.15 }
+    : { hemi: 1, sun: 1, sky: '#fff6e8', ground: '#d9bfa3', sunColor: '#fff0d6', exposure: 1.05 };
 }
 
 /** The sample apartment's palette: sage, honey, dusty rose and plum. Maps the starter

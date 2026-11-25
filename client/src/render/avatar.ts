@@ -118,12 +118,16 @@ export class AvatarModel {
 
   setLook(look: AvatarLook) {
     this.look = look;
+    this.rebuildAppearance();
+    this.popT = 1;
+  }
+
+  rebuildAppearance() {
     this.body.clear();
     this.head = new THREE.Group();
     this.legL = new THREE.Group(); this.legR = new THREE.Group();
     this.armL = new THREE.Group(); this.armR = new THREE.Group();
-    this.build(look);
-    this.popT = 1;
+    this.build(this.look);
   }
 
   private build(l: AvatarLook) {

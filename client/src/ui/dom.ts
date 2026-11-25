@@ -63,6 +63,7 @@ export const ICONS = {
   users: '<circle cx="9" cy="9" r="3"/><path d="M3.5 19a5.5 5.5 0 0 1 11 0"/><circle cx="16.5" cy="8" r="2.5"/><path d="M15 13.6a4.8 4.8 0 0 1 6 4.9"/>',
   shirt: '<path d="M8 4.5 4 7l2 3.5 2-1v10h8v-10l2 1L20 7l-4-2.5a4 4 0 0 1-8 0z"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2 18 18M6 18l1.8-1.8M16.2 7.8 18 6"/>',
+  gem: '<path d="M7 4h10l4 5.5-9 10.5L3 9.5z"/><path d="M3 9.5h18M9.5 4 8 9.5l4 10.5 4-10.5L14.5 4"/>',
   rotL: '<path d="M8 7H4.5V3.5"/><path d="M4.8 7A8 8 0 1 1 4 12"/>',
   rotR: '<path d="M16 7h3.5V3.5"/><path d="M19.2 7A8 8 0 1 0 20 12"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',

@@ -10,10 +10,11 @@ import { DOOR_ROWS, isFloorTile, WALL_ROW_HEIGHT } from '../../../shared/rooms';
 import type { AvatarLook, FurnitureDef, Occupant, Partition, PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot, WallSegment } from '../../../shared/types';
 import { PetView } from './pets';
 import { AvatarModel } from './avatar';
+import { LampLights } from './lamps';
 import { facet } from './lowpoly';
 import { borderTexture } from './lowpolyTextures';
 import { buildFurniture, ghostMaterial, materialFor } from './models';
-import { lowPoly, styleKey, tone } from './style';
+import { lightBalance, lowPoly, styleKey, tone } from './style';
 import { edgeTexture, facadeTexture, groundTexture, materialTexture } from './textures';
 import { outdoorMaterial, WeatherView } from './weather';
 
@@ -102,6 +103,8 @@ export class World {
   private friezeMat = new THREE.MeshStandardMaterial({ roughness: 0.9 });
   private hiddenUid: string | null = null;
   onFrame: ((dt: number) => void)[] = [];
+  /** Real light from lamps and windows (low-poly look only). */
+  private lamps: LampLights;
 
   constructor(private container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -126,6 +129,7 @@ export class World {
     this.sun.shadow.normalBias = 0.03;
     this.sun.shadow.radius = 3;
     this.scene.add(this.sun, this.sun.target);
+    this.lamps = new LampLights(this.scene);
     // The canvas is transparent, so the sky is the stage's own background.
     this.weather = new WeatherView(this.scene, this.hemi, this.sun, container);
 
@@ -208,14 +212,27 @@ export class World {
     this.localAvatar = localAvatar;
     if (!shape.followPlayer) this.zoomTarget = Math.max(0.7, this.zoomTarget);
     this.shape = shape;
+    this.target.set(shape.width / 2, 0.8, shape.depth / 2);
+    if (shape.followPlayer) this.target.set(shape.door.x + 0.5, 0.8, shape.door.z + 0.5);
+    this.pan.set(0, 0);
+    this.buildGrid(shape);
+    this.buildRoom(shape, layout);
+  }
+
+  refreshRenderStyle() {
+    if (this.shape && this.layout) {
+      this.buildRoom(this.shape, this.layout);
+      this.setItemHidden(this.hiddenUid);
+    }
+    for (const { model } of this.avatars.values()) model.rebuildAppearance();
+  }
+
+  private buildRoom(shape: RoomShape, layout: RoomLayout) {
     this.roomGroup.clear();
     this.wallFaces = [];
     this.wallGroups.clear();
     this.wallPick.clear();
     this.wallCut.clear();
-    this.target.set(shape.width / 2, 0.8, shape.depth / 2);
-    if (shape.followPlayer) this.target.set(shape.door.x + 0.5, 0.8, shape.door.z + 0.5);
-    this.pan.set(0, 0);
 
     const W = shape.width, D = shape.depth, H = shape.wallRows * WALL_ROW_HEIGHT;
 
@@ -318,6 +335,10 @@ export class World {
     }
 
     // Sun and its shadow camera cover the whole room.
+    // The low-poly look runs a warmer, slightly brighter sun and exposure to suit its lower fill.
+    const balance = lightBalance();
+    this.sun.color.set(balance.sunColor);
+    this.renderer.toneMappingExposure = balance.exposure;
     this.sun.position.set(W / 2 + 7, 14, D / 2 + 10);
     this.sun.target.position.set(W / 2, 0, D / 2);
     const sc = this.sun.shadow.camera;
@@ -325,7 +346,6 @@ export class World {
     sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 1; sc.far = 60;
     sc.updateProjectionMatrix();
 
-    this.buildGrid(shape);
     this.buildingRoom = true;
     this.setLayout(layout);
     this.buildingRoom = false;
@@ -555,6 +575,7 @@ export class World {
     }
     for (const [uid, obj] of this.wallItems) if (!seenW.has(uid)) { this.itemGroup.remove(obj); this.wallItems.delete(uid); }
     // During setRoom the weather view still has the previous room; it catches up there.
+    this.lamps.setItems(this.allItems(), !!this.shape?.outdoor);
     if (!this.buildingRoom) this.weather.setLayout(layout, this.allItems());
   }
   private buildingRoom = false;
@@ -890,6 +911,7 @@ export class World {
     this.updateWallVisibility();
     this.updateOccluders();
     this.updatePartitions(dt);
+    this.lamps.update(this.focus, dt, t);
 
     // Pop-in for newly placed items.
     for (const obj of [...this.items.values(), ...this.wallItems.values()]) {

@@ -325,8 +325,9 @@ export class WeatherView {
   private light(fx: WeatherFx, dt: number) {
     const k = Math.min(1, dt * 3);
     let hemi = 1.9, sun = 2.1, shadow = 1;
-    const hemiCol = new THREE.Color('#fff6e8');
-    const groundCol = new THREE.Color('#d9bfa3');
+    const balance = lightBalance();
+    const hemiCol = new THREE.Color(balance.sky);
+    const groundCol = new THREE.Color(balance.ground);
     if (this.outdoor) {
       hemi = 1.9 * (1 - 0.12 * fx.cloud) + this.flash * 0.38;
       sun = 2.1 * (1 - 0.8 * fx.cloud) * (1 - 0.5 * fx.fog);
@@ -337,7 +338,6 @@ export class WeatherView {
       // Indoors the weather only shows as a dimmer sun through the windows.
       sun = 2.1 * (1 - 0.25 * fx.cloud);
     }
-    const balance = lightBalance();
     hemi *= balance.hemi; sun *= balance.sun;
     this.hemi.intensity += (hemi - this.hemi.intensity) * (Math.abs(this.flash) > 0.01 ? 1 : k);
     this.sun.intensity += (sun - this.sun.intensity) * k;
