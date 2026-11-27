@@ -19,7 +19,7 @@ import { SETTLEMENT, settleError, type SettlementDef } from '../shared/settlemen
 import { HOUSES } from '../shared/houses';
 import { BALCONY_SHAPE_ID, balconyHome, balconyIdFor, balconyLayout } from '../shared/balcony';
 import type { Access, ChatMessage, DirectoryEntry, Occupant, PlacedItem, RoomRecord, RoomShape, Rot } from '../shared/types';
-import { answerQuiz, combinationFurnitureChanges, markPlaySeen, playerQuizResults, quizList, revokeKeepsakes, seedPlaySeen, startQuiz, stripKeepsakes, submitPersona, type LostKeepsakes } from './activities';
+import { answerQuiz, markPlaySeen, playerQuizResults, quizList, seedPlaySeen, settleRewards, startQuiz, stripKeepsakes, submitPersona, type LostKeepsakes } from './activities';
 import { GAME_HANDLERS, GAME_OPS, releasePlayer, sweepSessions, type GameOp, type Player } from './minigames';
 import { buy, takeItem, addItem, toProfile } from './economy';
 import { limits } from './ratelimit';
@@ -128,14 +128,13 @@ export class Game {
     }
     const c: Client = { ws, user, roomId: null, blocked: new Set(this.store.blocked(user.id)) };
     this.clients.set(user.id, c);
-    const combo = combinationFurnitureChanges(user.data);
-    if (combo.lost.length) {
-      const lost = { items: combo.lost, garments: [], finishes: [] };
-      revokeKeepsakes(user.data, lost);
-      this.clearKeepsakes(c, lost);
-    }
-    for (const id of combo.earned) addItem(user.data, id);
-    if (seedPlaySeen(user.data) || combo.earned.length || combo.lost.length) this.store.saveUserData(user.id, user.data);
+    // Make sure the player has every reward their results earn, including ones added since they
+    // last played, and nothing from a result they no longer hold.
+    const { reward, lost } = settleRewards(user.data);
+    const lostAny = lost.items.length + lost.garments.length + lost.finishes.length > 0;
+    if (lostAny) this.clearKeepsakes(c, lost);
+    const earnedAny = [reward.items, reward.garments, reward.finishes, reward.bonusItems].some(list => list?.length);
+    if (seedPlaySeen(user.data) || earnedAny || lostAny) this.store.saveUserData(user.id, user.data);
     this.send(c, { t: 'welcome', profile: toProfile(user), blocked: [...c.blocked], serverTime: Date.now() });
 
     ws.on('message', async (raw) => {

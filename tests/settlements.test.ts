@@ -1,16 +1,14 @@
 // Settlements: the region's places, their resident caps, and the server's move-in rule.
 
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
-import type { WebSocket } from 'ws';
 import { Game } from '../server/game';
 import { Store } from '../server/store';
 import { FURNITURE, MATERIALS } from '../shared/catalogue';
 import { HOUSES } from '../shared/houses';
 import { defaultApartmentLayout, layoutItemCounts } from '../shared/rooms';
 import { REGION_SIZE, SETTLEMENT_TIERS, SETTLEMENTS, settleError } from '../shared/settlements';
-import { assertUniqueIds, testUser } from './helpers';
+import { addPlayer, assertUniqueIds, signIn, testUser } from './helpers';
 
 test('every settlement has a house, and houses start with things players can buy', () => {
   for (const s of SETTLEMENTS) {
@@ -32,15 +30,11 @@ test('moving house packs the old home away and furnishes the new one, as a gift 
   const game = new Game(store);
   try {
     const join = (id: string) => {
-      const data = testUser(0, { apartmentId: `apt-${id}` });
       const layout = defaultApartmentLayout();
       // As at sign-up: the starter flat is furnished from the player's own things.
-      store.createUser({ id, username: id, passHash: '', salt: '', createdAt: 0, data });
       store.saveRoom({ id: `apt-${id}`, kind: 'apartment', ownerId: id, ownerName: id, name: `${id}'s flat`, shape: 'apartment', access: 'open', layout, createdAt: 0 });
-      const sent: any[] = [];
-      const ws = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (m: string) => sent.push(JSON.parse(m)), close: () => {} });
-      game.connect(ws as unknown as WebSocket, store.userById(id)!);
-      return { c: game.clients.get(id)!, sent };
+      const { client: c, sent } = signIn(game, store, id, testUser(0, { apartmentId: `apt-${id}` }));
+      return { c, sent };
     };
     const owned = (id: string) => {
       const d = store.userById(id)!.data, room = store.room(d.apartmentId)!;
@@ -112,14 +106,9 @@ test('the server counts residents, enforces caps and frees a home when someone m
     const other = SETTLEMENTS.find((s) => s.id !== small.id)!;
     // Fill the smallest place to one short of its cap.
     for (let i = 0; i < small.max - 1; i++) {
-      store.createUser({ id: `r${i}`, username: `Resident${i}`, passHash: '', salt: '', createdAt: 0, data: testUser(0, { settlement: small.id }) });
+      addPlayer(store, `r${i}`, testUser(0, { settlement: small.id }));
     }
-    const join = (id: string) => {
-      store.createUser({ id, username: id, passHash: '', salt: '', createdAt: 0, data: testUser(0) });
-      const ws = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: () => {}, close: () => {} });
-      game.connect(ws as unknown as WebSocket, store.userById(id)!);
-      return game.clients.get(id)!;
-    };
+    const join = (id: string) => signIn(game, store, id, testUser(0)).client;
     const a = join('Ada'), b = join('Bea');
     const h = game.handlers;
     assert.equal((await h['settle.list'](a, {}))[small.id], small.max - 1);

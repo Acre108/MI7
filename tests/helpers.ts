@@ -3,10 +3,11 @@
 
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
 import type { WebSocket } from 'ws';
 import { randomLook } from '../shared/avatar';
 import type { ServerEvent } from '../shared/protocol';
-import type { RoomLayout } from '../shared/types';
+import type { AvatarLook, RoomLayout, RoomRecord } from '../shared/types';
 import type { Game } from '../server/game';
 import type { Store, UserData } from '../server/store';
 
@@ -35,6 +36,12 @@ export function signIn(game: Game, store: Store, id: string, data?: UserData) {
   game.connect(ws as unknown as WebSocket, store.userById(id)!);
   return { client: game.clients.get(id)!, sent, ws };
 }
+
+/** A real save written by the code from before the content expansion (commit e797582): one
+ *  player who bought everything, furnished their flat, won every trivia quiz and took every
+ *  personality quiz, plus one avatar for each old style and colour choice. */
+export interface LegacySave { user: UserData; room: RoomRecord; looks: AvatarLook[] }
+export const legacySave = (): LegacySave => JSON.parse(readFileSync(new URL('./fixtures/pre-expansion-save.json', import.meta.url), 'utf8'));
 
 export function assertUniqueIds(kind: string, definitions: readonly { id: string }[]) {
   const seen = new Set<string>();

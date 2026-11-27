@@ -25,12 +25,14 @@ The point is a keepsake that says something true about you, and the risk is peop
    - **A garment** leaves your wardrobe. If you're wearing it, only its slot falls back to the default: Tee for chest, Trousers for legs, and an empty slot for hats and accessories.
    - **A finish** is removed, and comes off any furniture or clothing wearing it.
 
-   The result screen lists the items earned and names any removed items. If a retake gives the same result, existing items stay in place and any newly released pieces for that result are awarded once. This lets existing INFJ and ISTJ players add the three garments without moving or duplicating their furniture.
+   The result screen lists the items earned and names any removed items. If a retake gives the same result, existing items stay in place.
+   
+   **Sign-in applies the same check.** Each time a player signs in, the server gives them anything their current results earn that they don't have, and takes back anything their results no longer earn. Pieces released after a player got their result arrive without a retake, and players who took a quiz before its rewards existed get them too. A perfect latest trivia run also gets that quiz's prizes. Minigame prizes can't be checked, because best scores aren't stored.
 3. **You can retake each quiz once a week.** The Play screen shows how many days are left before a retake opens.
 4. **None of these rewards can be bought, and none count towards theme sets.** Owning one means that's your result now, which is what makes it worth showing off.
 5. **They are listed in the catalogue** under a new *Keepsakes* tab, each labelled with how to earn it (for example "Get INFJ in Four Letters"). The other results' rewards are visible, so the quizzes advertise themselves.
 
-How it's built: `submitPersona` (`server/activities.ts`) refuses a retake within `PERSONA_RETAKE_DAYS` of `user.personaTakenAt[quizId]`. It pays pebbles only when the quiz has no earlier result on the card. It also swaps keepsakes, using `revokeKeepsakes` for the player's own data. The `persona.submit` handler in `server/game.ts` then runs `stripKeepsakes` on the player's apartment, live or saved, and broadcasts the new layout and look. The Play screen reads the retake rule from `shared/personality.ts` through the profile's `traitsTakenAt`.
+How it's built: `submitPersona` (`server/activities.ts`) refuses a retake within `PERSONA_RETAKE_DAYS` of `user.personaTakenAt[quizId]`. It pays pebbles only when the quiz has no earlier result on the card. Keepsakes are settled by `settleRewards`, which compares what `rewardChanges` says the player's results earn with what they own and uses `revokeKeepsakes` for the player's own data. `Game.connect` runs the same `settleRewards` at sign-in. The `persona.submit` handler in `server/game.ts` then runs `stripKeepsakes` on the player's apartment, live or saved, and broadcasts the new layout and look. The Play screen reads the retake rule from `shared/personality.ts` through the profile's `traitsTakenAt`.
 
 ---
 
@@ -171,6 +173,9 @@ Use the sign's symbol in the furniture and clothing silhouettes. A constellation
 ### Other clothing
 
 #### Which Season? (4)
+
+**Built:** each result also gives an umbrella: the Blossom Umbrella, Sunshade, Russet Leaf and Snowfall (`shared/umbrellas.ts`). These sit in the umbrella slot and follow the same retake rules. The garments below are still planned.
+
 | Result | Reward | Slot |
 | --- | --- | --- |
 | Spring | **Blossom Sun Hat**: wide straw brim, pink flowers | hat |

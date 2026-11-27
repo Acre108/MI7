@@ -103,28 +103,51 @@ export function answerQuiz(user: UserData, userId: string, sessionId: string, in
 /** Keepsakes taken back from a player because their result changed. */
 export interface LostKeepsakes { items: string[]; garments: string[]; finishes: string[] }
 
-/** Compare derived results with the collection, which includes placed furniture. */
-export function combinationFurnitureChanges(user: UserData) {
-  const earned: string[] = [], lost: string[] = [];
-  for (const item of keepsakeFurniture) {
-    const source = item.source;
-    if (source?.type !== 'combination') continue;
-    const combo = QUIZ_COMBINATIONS.find(c => c.id === source.id)!;
-    const matches = combinationOutcome(combo, user.traits ?? {}) === source.outcome;
-    const owned = user.collection.includes(item.id);
-    if (matches && !owned) earned.push(item.id);
-    if (!matches && owned) lost.push(item.id);
+/** Whether the player's current results earn a keepsake from this personality quiz or combination. */
+function resultEarns(traits: Record<string, string>, kind: 'persona' | 'combination', id: string, outcome: string) {
+  if (kind === 'persona') return traits[id] === outcome;
+  const combo = QUIZ_COMBINATIONS.find(c => c.id === id)!;
+  return combinationOutcome(combo, traits) === outcome;
+}
+
+/** Everything the player's current results entitle them to, compared with what they own (the
+ *  collection includes placed furniture). Personality and combination keepsakes follow the latest
+ *  results both ways. A perfect latest trivia run earns that quiz's furniture and garment prizes,
+ *  which are never taken back. Minigame bests aren't stored, so their prizes can't be checked. */
+export function rewardChanges(user: UserData): { earned: LostKeepsakes; lost: LostKeepsakes } {
+  const traits = user.traits ?? {};
+  const owned = { items: user.collection, garments: user.wardrobe ?? [], finishes: user.finishes ?? [] };
+  const earned: LostKeepsakes = { items: [], garments: [], finishes: [] };
+  const lost: LostKeepsakes = { items: [], garments: [], finishes: [] };
+  const settle = (k: keyof LostKeepsakes, id: string, due: boolean) => {
+    if (due && !owned[k].includes(id)) earned[k].push(id);
+    if (!due && owned[k].includes(id)) lost[k].push(id);
+  };
+  for (const f of keepsakeFurniture) {
+    const s = f.source;
+    if (s?.type === 'persona' || s?.type === 'combination') settle('items', f.id, resultEarns(traits, s.type, s.id, s.outcome));
+  }
+  for (const g of GARMENTS) {
+    const s = personaSource(g);
+    if (s) settle('garments', g.id, traits[s.quizId] === s.outcome);
+  }
+  for (const f of FINISH_LIST) settle('finishes', f.id, traits[f.source.quizId] === f.source.outcome);
+  for (const [quizId, r] of Object.entries(user.triviaResults ?? {})) {
+    const quiz = QUIZ_BY_ID[quizId];
+    if (!quiz || r.score < r.questionCount) continue;
+    if (quiz.rewardItem && !owned.items.includes(quiz.rewardItem)) earned.items.push(quiz.rewardItem);
+    for (const g of prizeGarments('quiz', quizId)) if (!owned.garments.includes(g.id)) earned.garments.push(g.id);
   }
   return { earned, lost };
 }
 
-/** Every keepsake a personality quiz can award, with the outcome that earns it. */
-function personaKeepsakes(quizId: string) {
-  return {
-    items: keepsakeFurniture.flatMap(f => f.source?.type === 'persona' && f.source.id === quizId ? [{ id: f.id, outcome: f.source.outcome }] : []),
-    garments: GARMENTS.flatMap(g => { const s = personaSource(g); return s?.quizId === quizId ? [{ id: g.id, outcome: s.outcome }] : []; }),
-    finishes: FINISH_LIST.flatMap(f => f.source.quizId === quizId ? [{ id: f.id, outcome: f.source.outcome }] : []),
-  };
+/** Bring a player's keepsakes and prizes in line with their results, and award any set bonus
+ *  they've completed. Returns what changed; the caller clears lost keepsakes out of their rooms. */
+export function settleRewards(user: UserData, tokens = 0, label = 'Rewards checked') {
+  const { earned, lost } = rewardChanges(user);
+  revokeKeepsakes(user, lost);
+  const reward = grant(user, { tokens, ...earned, label });
+  return { reward, lost };
 }
 
 /** Take keepsakes out of a player's own data: inventory, collection, wardrobe and finishes.
@@ -186,18 +209,7 @@ export function submitPersona(user: UserData, quizId: string, answers?: number[]
   const first = !(quizId in user.traits);
   user.traits[quizId] = result.outcome;
   (user.personaTakenAt ??= {})[quizId] = now;
-  const all = personaKeepsakes(quizId);
-  const owned = { items: user.collection, garments: user.wardrobe ?? [], finishes: user.finishes ?? [] };
-  const pick = (k: keyof LostKeepsakes, mine: boolean) =>
-    all[k].filter(r => (r.outcome === result.outcome) === mine && owned[k].includes(r.id) !== mine).map(r => r.id);
-  const combo = combinationFurnitureChanges(user);
-  const lost: LostKeepsakes = { items: [...pick('items', false), ...combo.lost], garments: pick('garments', false), finishes: pick('finishes', false) };
-  revokeKeepsakes(user, lost);
-  const reward = grant(user, {
-    tokens: first ? PERSONA_FIRST_REWARD : 0,
-    items: [...pick('items', true), ...combo.earned], garments: pick('garments', true), finishes: pick('finishes', true),
-    label: first ? 'Result added to your player card' : 'Result updated',
-  });
+  const { reward, lost } = settleRewards(user, first ? PERSONA_FIRST_REWARD : 0, first ? 'Result added to your player card' : 'Result updated');
   return { ...result, reward, lost };
 }
 

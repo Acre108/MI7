@@ -1,20 +1,16 @@
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
-import type { WebSocket } from 'ws';
 import { Game } from '../server/game';
 import { RoomPets, petObstacles } from '../server/pets';
-import { Store, type UserRow } from '../server/store';
-import { randomLook } from '../shared/avatar';
+import { Store } from '../server/store';
 import { positionAlong } from '../shared/pathfinding';
 import { PETS } from '../shared/pets';
 import type { ServerEvent } from '../shared/protocol';
 import { SHAPES, isFloorTile } from '../shared/rooms';
-import type { RoomLayout } from '../shared/types';
+import { emptyLayout as empty, signIn, testUser } from './helpers';
 
 const def = 'clover-rabbit';
 const shape = SHAPES.apartment;
-const empty = (): RoomLayout => ({ floor: 'oak-planks', wall: 'buttermilk-plaster', items: [], wallItems: [] });
 
 test('a rabbit walks and idles for five simulated minutes, and yields its path to furniture', () => {
   let seed = 17;
@@ -48,16 +44,9 @@ test('pet purchase, placement, visits, greeting, limits and pickup use persisten
   const game = new Game(store);
   const events = new Map<string, ServerEvent[]>();
   function connect(id: string) {
-    const user: UserRow = { id, username: id, passHash: '', salt: '', createdAt: 0, data: {
-      avatar: randomLook(), tokens: 300, inventory: {}, materials: [], collection: [], bonuses: [],
-      apartmentId: 'apt', isNew: false, activity: {},
-    } };
-    store.createUser(user);
-    const messages: ServerEvent[] = [];
-    events.set(id, messages);
-    const ws = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (s: string) => messages.push(JSON.parse(s)) });
-    game.connect(ws as unknown as WebSocket, user);
-    return game.clients.get(id)!;
+    const { client, sent } = signIn(game, store, id, testUser(300));
+    events.set(id, sent);
+    return client;
   }
   try {
     const owner = connect('Owner'), guest = connect('Guest');

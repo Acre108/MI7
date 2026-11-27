@@ -1,0 +1,880 @@
+{
+ "user": {
+  "avatar": {
+   "skin": "#7f5038",
+   "hair": "crop",
+   "hairColor": "#7fb8a6",
+   "top": "tee",
+   "topColor": "#86bccb",
+   "bottom": "shorts",
+   "bottomColor": "#625a5e"
+  },
+  "tokens": 46920,
+  "inventory": {
+   "succulent": 1,
+   "wood-stove": 1,
+   "long-clock": 1,
+   "watering-can": 1,
+   "lemon-tree": 1,
+   "record-player": 1,
+   "cloud-chair": 1
+  },
+  "materials": [
+   "oak-planks",
+   "buttermilk-plaster",
+   "sandstone-tile",
+   "driftwood-boards",
+   "terracotta-tile",
+   "checker-lino",
+   "log-wall",
+   "tartan-paper",
+   "hut-stripes",
+   "fern-paper",
+   "sage-limewash",
+   "terrazzo"
+  ],
+  "collection": [
+   "pill-sofa",
+   "log-stool",
+   "stump-table",
+   "potted-fern",
+   "shell-lamp",
+   "knit-rug",
+   "botanical-print",
+   "succulent",
+   "plaid-armchair",
+   "quilted-bed",
+   "log-bookcase",
+   "brass-lantern",
+   "deckchair",
+   "driftwood-bench",
+   "hut-dresser",
+   "rope-rug",
+   "sandcastle",
+   "monstera",
+   "wicker-chair",
+   "potting-bench",
+   "grass-mat",
+   "oval-table",
+   "globe-lamp",
+   "terrazzo-plinth",
+   "cube-shelf",
+   "squiggle-rug",
+   "tulip-vase",
+   "cabin-window",
+   "lifebuoy",
+   "porthole",
+   "wall-sconce",
+   "abstract-print",
+   "wood-stove",
+   "long-clock",
+   "watering-can",
+   "lemon-tree",
+   "record-player",
+   "cloud-chair"
+  ],
+  "bonuses": [
+   "cabin",
+   "garden",
+   "studio"
+  ],
+  "apartmentId": "apt-main",
+  "isNew": false,
+  "activity": {},
+  "traits": {
+   "four-letters": "ENTP",
+   "nine-points": "4",
+   "big-five": "N",
+   "temperaments": "choleric",
+   "four-styles": "D",
+   "work-compass": "R",
+   "conflict": "collaborate",
+   "lark-owl": "lark",
+   "social-battery": "ambivert",
+   "star-sign": "leo",
+   "element": "earth",
+   "court-set": "cabin",
+   "houseplant": "cactus",
+   "guest": "snacks",
+   "season": "summer"
+  }
+ },
+ "room": {
+  "id": "apt-main",
+  "kind": "apartment",
+  "ownerId": "main",
+  "ownerName": "Oldtimer",
+  "name": "Oldtimer's flat",
+  "shape": "apartment",
+  "access": "open",
+  "layout": {
+   "floor": "sandstone-tile",
+   "wall": "log-wall",
+   "items": [
+    {
+     "uid": "rug1",
+     "def": "knit-rug",
+     "x": 4,
+     "z": 3,
+     "rot": 0
+    },
+    {
+     "uid": "sofa1",
+     "def": "pill-sofa",
+     "x": 4,
+     "z": 2,
+     "rot": 0
+    },
+    {
+     "uid": "tbl1",
+     "def": "stump-table",
+     "x": 6,
+     "z": 2,
+     "rot": 0
+    },
+    {
+     "uid": "lamp1",
+     "def": "shell-lamp",
+     "x": 6,
+     "z": 2,
+     "rot": 0,
+     "parent": "tbl1"
+    },
+    {
+     "uid": "stool1",
+     "def": "log-stool",
+     "x": 4,
+     "z": 5,
+     "rot": 2
+    },
+    {
+     "uid": "stool2",
+     "def": "log-stool",
+     "x": 5,
+     "z": 5,
+     "rot": 2
+    },
+    {
+     "uid": "fern1",
+     "def": "potted-fern",
+     "x": 9,
+     "z": 0,
+     "rot": 0
+    },
+    {
+     "uid": "fdlty8u28g",
+     "def": "log-stool",
+     "x": 0,
+     "z": 0,
+     "rot": 1
+    },
+    {
+     "uid": "f2zufgu28i",
+     "def": "plaid-armchair",
+     "x": 0,
+     "z": 1,
+     "rot": 1
+    },
+    {
+     "uid": "wxmd1gu28j",
+     "def": "quilted-bed",
+     "x": 0,
+     "z": 2,
+     "rot": 1
+    },
+    {
+     "uid": "2uga2nu28l",
+     "def": "stump-table",
+     "x": 0,
+     "z": 4,
+     "rot": 1
+    },
+    {
+     "uid": "cfhbtqu28n",
+     "def": "log-bookcase",
+     "x": 0,
+     "z": 5,
+     "rot": 1
+    },
+    {
+     "uid": "0bf1y8u28q",
+     "def": "knit-rug",
+     "x": 0,
+     "z": 0,
+     "rot": 0
+    },
+    {
+     "uid": "32x574u28s",
+     "def": "brass-lantern",
+     "x": 0,
+     "z": 7,
+     "rot": 1
+    },
+    {
+     "uid": "iq5uk1u28u",
+     "def": "deckchair",
+     "x": 0,
+     "z": 8,
+     "rot": 1
+    },
+    {
+     "uid": "sm7hyfu28x",
+     "def": "driftwood-bench",
+     "x": 0,
+     "z": 9,
+     "rot": 0
+    },
+    {
+     "uid": "2qhhfju290",
+     "def": "hut-dresser",
+     "x": 1,
+     "z": 0,
+     "rot": 1
+    },
+    {
+     "uid": "its4elu292",
+     "def": "shell-lamp",
+     "x": 1,
+     "z": 1,
+     "rot": 1
+    },
+    {
+     "uid": "ojclnuu294",
+     "def": "rope-rug",
+     "x": 0,
+     "z": 3,
+     "rot": 1
+    },
+    {
+     "uid": "2lf5suu296",
+     "def": "sandcastle",
+     "x": 1,
+     "z": 4,
+     "rot": 1
+    },
+    {
+     "uid": "420556u298",
+     "def": "potted-fern",
+     "x": 1,
+     "z": 5,
+     "rot": 1
+    },
+    {
+     "uid": "hi8xjhu29a",
+     "def": "monstera",
+     "x": 1,
+     "z": 6,
+     "rot": 1
+    },
+    {
+     "uid": "o9wus6u29c",
+     "def": "wicker-chair",
+     "x": 1,
+     "z": 7,
+     "rot": 1
+    },
+    {
+     "uid": "4tghc5u29g",
+     "def": "potting-bench",
+     "x": 2,
+     "z": 1,
+     "rot": 0
+    },
+    {
+     "uid": "hjuk6iu29i",
+     "def": "succulent",
+     "x": 2,
+     "z": 4,
+     "rot": 1
+    },
+    {
+     "uid": "pxv3mwu29l",
+     "def": "grass-mat",
+     "x": 0,
+     "z": 5,
+     "rot": 1
+    },
+    {
+     "uid": "7ajx6au29o",
+     "def": "pill-sofa",
+     "x": 2,
+     "z": 5,
+     "rot": 1
+    },
+    {
+     "uid": "xz4fdau29q",
+     "def": "oval-table",
+     "x": 2,
+     "z": 7,
+     "rot": 1
+    },
+    {
+     "uid": "1wyvz5u29u",
+     "def": "globe-lamp",
+     "x": 2,
+     "z": 9,
+     "rot": 1
+    },
+    {
+     "uid": "qqeitnu29x",
+     "def": "terrazzo-plinth",
+     "x": 3,
+     "z": 0,
+     "rot": 1
+    },
+    {
+     "uid": "o75e0bu2a1",
+     "def": "cube-shelf",
+     "x": 3,
+     "z": 2,
+     "rot": 1
+    },
+    {
+     "uid": "rf2t7bu2a3",
+     "def": "squiggle-rug",
+     "x": 0,
+     "z": 7,
+     "rot": 1
+    },
+    {
+     "uid": "6halnwu2a6",
+     "def": "tulip-vase",
+     "x": 3,
+     "z": 4,
+     "rot": 1
+    }
+   ],
+   "wallItems": [
+    {
+     "uid": "print1",
+     "def": "botanical-print",
+     "wall": "w",
+     "u": 4,
+     "v": 3
+    },
+    {
+     "uid": "m6q07bu2a8",
+     "def": "cabin-window",
+     "wall": "n",
+     "u": 0,
+     "v": 1
+    },
+    {
+     "uid": "fmhirwu2a9",
+     "def": "lifebuoy",
+     "wall": "n",
+     "u": 3,
+     "v": 1
+    },
+    {
+     "uid": "jln5jxu2ab",
+     "def": "porthole",
+     "wall": "n",
+     "u": 4,
+     "v": 1
+    },
+    {
+     "uid": "ynqv2vu2ac",
+     "def": "botanical-print",
+     "wall": "n",
+     "u": 6,
+     "v": 1
+    },
+    {
+     "uid": "2yqkawu2ad",
+     "def": "wall-sconce",
+     "wall": "n",
+     "u": 7,
+     "v": 1
+    },
+    {
+     "uid": "inhpmbu2af",
+     "def": "abstract-print",
+     "wall": "n",
+     "u": 8,
+     "v": 1
+    }
+   ]
+  },
+  "createdAt": 1700000000000
+ },
+ "looks": [
+  {
+   "skin": "#ffe0c7",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#e8b08a",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#cf9168",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#a96e4c",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#7f5038",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "crop",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "bob",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "bun",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "curly",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "none",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#3b2f2f",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#a8693d",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#e0b46c",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#f1dcae",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#c45f4a",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#8f7fb8",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#7fb8a6",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#e9a3b6",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#d9d4cc",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "hoodie",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "stripe",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "pinafore",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#ec9a86",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f6d88a",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#a8c79e",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#a9d0ea",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#c8b5e6",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#fbf7f1",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#6884a3",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#d98b67",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#86bccb",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#9db67c",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#625a5e",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "shorts",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "skirt",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#ec9a86"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#f6d88a"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#a8c79e"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#a9d0ea"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#c8b5e6"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#f2bcc4"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#fbf7f1"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#6884a3"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#d98b67"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#86bccb"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#9db67c"
+  },
+  {
+   "skin": "#f6c9a5",
+   "hair": "tuft",
+   "hairColor": "#6b4a35",
+   "top": "tee",
+   "topColor": "#f2bcc4",
+   "bottom": "trousers",
+   "bottomColor": "#625a5e"
+  }
+ ]
+}

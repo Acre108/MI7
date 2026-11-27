@@ -2,9 +2,7 @@
 // they all follow (start, actions, completion, expiry, abandonment, pay once).
 
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
-import type { WebSocket } from 'ws';
 import { FURNITURE, FURNITURE_LIST } from '../shared/catalogue';
 import { prizeGarments, prizeSource } from '../shared/clothing';
 import { CHIMES_GAME, MINIGAMES, minigameCard, chimesRoundSeconds } from '../shared/minigames';
@@ -14,7 +12,7 @@ import { chimesSessionCount, endChimes, playChimes, startChimes } from '../serve
 import { endMemory, flipMemory, MEMORY, memorySessionCount, startMemory } from '../server/minigames/memory';
 import { EXPIRY_GRACE_MS } from '../server/minigames/sessions';
 import { Store } from '../server/store';
-import { assertUniqueIds, testUser as user } from './helpers';
+import { assertUniqueIds, signIn, testUser as user } from './helpers';
 
 const C = CHIMES_GAME.rules;
 
@@ -196,10 +194,7 @@ test('the server composes every game: requests work, rewards persist, and a disc
   const store = new Store(':memory:');
   const game = new Game(store);
   try {
-    store.createUser({ id: 'p', username: 'Player', passHash: '', salt: '', createdAt: 0, data: user(0) });
-    const ws = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: () => {}, close: () => {} });
-    game.connect(ws as unknown as WebSocket, store.userById('p')!);
-    const c = game.clients.get('p')!;
+    const { client: c, ws } = signIn(game, store, 'p', user(0));
     const h = game.handlers;
     // The original memory messages still work for older clients.
     const mem = await h['memory.start'](c, {});

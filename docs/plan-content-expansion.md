@@ -1,6 +1,6 @@
 # Preparing Pebble Court for content expansion
 
-**Status:** Done, needs review. All seven sections have been built. Nobody has yet checked the build against each acceptance check below. Commits:
+**Status:** Done and reviewed (27 November 2026). All seven sections are built, and each has a verification note below. Commits:
 
 - `6b1528f`: catalogue and content checks (sections 1–2)
 - `907b668`: wardrobe (section 3)
@@ -9,11 +9,16 @@
 - `1365d54`: pets (section 5)
 - `fa0192d`: minigames (section 7)
 
-To review:
-- **Run each acceptance check.** Only section 7 records a run, in its "Minigame verification" notes.
-- **Save fixtures (section 1).** Confirm the representative pre-expansion saves exist as test fixtures. A search for "fixture" and "legacy" only finds `tests/helpers.ts` and the rules and wardrobe tests. Check whether those cover saved rooms and inventories.
-- **Catalogue performance (section 2).** The before-and-after measurements asked for in its acceptance check aren't recorded anywhere.
-- **Old saves.** Check that a real save from before the expansion still loads its room, avatar, inventory, finishes, pets and quiz results.
+**Review.** Sections 2–7 each record a verification run below, and section 2 includes the catalogue speed measurements. The review then checked what was still open:
+- **Clean checkout.** A fresh checkout of `4ee1a92` type-checks, builds and passes its tests. `server/data/quizzes.ts` is now in git. Before the expansion it wasn't, and that code couldn't run without it.
+- **Content checks.** No test hard-codes a content count. Duplicate IDs and missing prizes fail with the offending ID in the message.
+- **A real old save.** The code from before the expansion (`e797582`) made a save. Its player bought everything, furnished their flat, won every trivia quiz (earning three set bonuses) and took all 15 personality quizzes. The save also has 53 avatars that together use every old style and colour. It is now the fixture `tests/fixtures/pre-expansion-save.json`, loaded with `legacySave()` from `tests/helpers.ts`. `tests/saves.test.ts` checks that:
+  - every ID in the save still exists
+  - every placed item still passes today's placement rules
+  - every old avatar is still valid and wearable
+  - the player signs in with everything they had and enters their flat with every item in place
+  - the player can still change clothes
+- **Rewards at sign-in.** The review found that results from before a keepsake existed only earned it on a retake. Sign-in now settles every reward the player's results earn (see the [quiz rewards plan](plan-quiz-rewards.md#1-how-rewards-are-earned)). The old save's player signs in to 2 furniture keepsakes and 4 garments.
 
 The first milestone is a small content drop that exercises the whole path from definition to play. Use one piece of furniture, one wearable, one floor or wall material, one object finish, one pet, one quiz using an existing format, and a second minigame. These are proposed acceptance examples. The team can choose the actual content when it schedules each piece.
 

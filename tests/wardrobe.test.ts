@@ -10,10 +10,10 @@ import { PERSONA_BY_ID, PERSONA_RETAKE_DAYS } from '../shared/personality';
 import { answerQuiz, revokeKeepsakes, startQuiz, submitPersona } from '../server/activities';
 import { buy, toProfile } from '../server/economy';
 import { Store } from '../server/store';
-import { testUser } from './helpers';
+import { addPlayer, assertUniqueIds, legacySave, testUser } from './helpers';
 
 test('garments have unique IDs and each reward refers to a real quiz outcome', () => {
-  assert.equal(new Set(GARMENTS.map(g => g.id)).size, GARMENTS.length);
+  assertUniqueIds('garment', GARMENTS);
   for (const g of GARMENTS) {
     const persona = personaSource(g);
     if (persona) assert.ok(PERSONA_BY_ID[persona.quizId]?.outcomes[persona.outcome], g.id);
@@ -60,12 +60,8 @@ test('every Four Letters result grants one furniture piece and three independent
 test('a legacy avatar can earn, equip and remove neckwear across a reload', () => {
   const store = new Store(':memory:');
   try {
-    const avatar = randomLook(0.2);
-    store.createUser({
-      id: 'owner', username: 'Owner', passHash: '', salt: '', createdAt: 0,
-      data: { avatar, tokens: 0, inventory: {}, collection: [], materials: [], bonuses: [], activity: {}, apartmentId: 'apt', isNew: false },
-    });
-    const row = store.userById('owner')!;
+    const avatar = legacySave().user.avatar;
+    const row = addPlayer(store, 'owner', testUser(0, { avatar }));
     const equipped = { ...avatar, neck: 'rosy-neckerchief' } as const;
     assert.deepEqual(toProfile(row).wardrobe, []);
     assert.ok(validLook(avatar) && ownsLook(avatar, []));

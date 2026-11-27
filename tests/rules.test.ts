@@ -18,7 +18,7 @@ import { QUIZZES, QUIZ_BY_ID } from '../server/data/quizzes';
 import { buy, checkSets, diminishing } from '../server/economy';
 import type { Season } from '../shared/weather';
 import { Store } from '../server/store';
-import { assertUniqueIds, emptyLayout as empty, testUser as user } from './helpers';
+import { addPlayer, assertUniqueIds, emptyLayout as empty, testUser as user } from './helpers';
 
 const SEASONS: Season[] = ['spring', 'summer', 'autumn', 'winter'];
 
@@ -383,10 +383,7 @@ test('quiz comparisons count each eligible peer once and keep private personalit
     const trivia = QUIZ_BY_ID['bakers-dozen'];
     const total = Math.min(trivia.draw, trivia.questions.length);
     const add = (id: string, sign: string, score: number, questionCount: number, traitsPublic?: boolean) => {
-      store.createUser({ id, username: id, passHash: '', salt: '', createdAt: 0, data: {
-        ...user(0), traits: { 'star-sign': sign }, traitsPublic,
-        triviaResults: { [trivia.id]: { score, questionCount, completedAt: 1 } },
-      } });
+      addPlayer(store, id, user(0, { traits: { 'star-sign': sign }, traitsPublic, triviaResults: { [trivia.id]: { score, questionCount, completedAt: 1 } } }));
     };
     add('viewer', 'leo', 1, total, false);
     assert.deepEqual(playerQuizResults(store, 'viewer').map(r => [r.comparedPlayers, r.matchingPlayers]), [[0, 0], [0, 0]]);
@@ -415,7 +412,7 @@ test('combination labels unlock from three current results and compare only elig
     const traits = { 'four-letters': 'INFJ', 'work-compass': 'R', 'four-styles': 'I',
       element: 'fire', season: 'summer', houseplant: 'cactus' };
     const add = (id: string, saved: Record<string, string>, traitsPublic = true) =>
-      store.createUser({ id, username: id, passHash: '', salt: '', createdAt: 0, data: { ...user(0), traits: saved, traitsPublic } });
+      addPlayer(store, id, user(0, { traits: saved, traitsPublic }));
     const labels = () => playerQuizResults(store, 'viewer').filter(r => r.kind === 'combination')
       .map(r => [r.outcome, r.matchingPlayers, r.comparedPlayers]);
     add('viewer', { element: 'fire', season: 'summer' }, false);

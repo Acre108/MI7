@@ -116,7 +116,14 @@ The prize is a keepsake with `source: game('<id>', label)`, and its label quotes
   - `wardrobe`
   - `finishes`
   - `settlements`: resident caps and moving in
-- Shared fixtures (`emptyLayout`, `testUser`, `assertUniqueIds`) are in `tests/helpers.ts`. Use them rather than writing new ones.
+  - `saves`: old saves still load, and sign-in settles each player's rewards
+  - `daytime`, `renderStyle`
+- Shared fixtures are in `tests/helpers.ts`. Use them rather than writing new ones:
+  - `emptyLayout`, `testUser` and `addPlayer` for rooms and saved players
+  - `signIn` to connect a player to a `Game` over a fake socket
+  - `legacySave` for a real save from before the content expansion
+  - `assertUniqueIds`
+- **Keep old saves loading.** Treat saved IDs (furniture, materials, styles, colours, garments, finishes, quiz outcomes) as permanent. When you add a field to a saved record, give it a default for records that don't have it. `tests/saves.test.ts` fails if an ID in `legacySave()` disappears. Don't regenerate the fixture to make that test pass.
 - Test rules, not content. Work out prices, bonuses and counts from the definitions, and don't hard-code a number that changes whenever someone moves a bench.
 - A test should be able to fail. Before relying on a new one, break the code it guards, check that the test fails, then put the code back.
 
