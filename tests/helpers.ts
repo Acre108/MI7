@@ -2,9 +2,13 @@
 // tests/*.test.ts.
 
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import type { WebSocket } from 'ws';
 import { randomLook } from '../shared/avatar';
+import type { ServerEvent } from '../shared/protocol';
 import type { RoomLayout } from '../shared/types';
-import type { UserData } from '../server/store';
+import type { Game } from '../server/game';
+import type { Store, UserData } from '../server/store';
 
 export const emptyLayout = (): RoomLayout => ({ floor: 'oak-planks', wall: 'buttermilk-plaster', items: [], wallItems: [] });
 
@@ -16,7 +20,23 @@ export function testUser(tokens = 100, overrides: Partial<UserData> = {}): UserD
   };
 }
 
-export function assertUniqueIds(kind: string, definitions: { id: string }[]) {
+/** Save a player whose id doubles as their username. */
+export function addPlayer(store: Store, id: string, data: UserData = testUser()) {
+  store.createUser({ id, username: id, passHash: '', salt: '', createdAt: 0, data });
+  return store.userById(id)!;
+}
+
+/** Connect a saved player to the game over a fake socket. Pass `data` to save them first.
+ *  `sent` collects every event the server sends them; `ws.emit('close')` disconnects. */
+export function signIn(game: Game, store: Store, id: string, data?: UserData) {
+  if (data) addPlayer(store, id, data);
+  const sent: ServerEvent[] = [];
+  const ws = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (s: string) => sent.push(JSON.parse(s)), close: () => {} });
+  game.connect(ws as unknown as WebSocket, store.userById(id)!);
+  return { client: game.clients.get(id)!, sent, ws };
+}
+
+export function assertUniqueIds(kind: string, definitions: readonly { id: string }[]) {
   const seen = new Set<string>();
   for (const { id } of definitions) {
     assert.ok(!seen.has(id), `Duplicate ${kind} ID: ${id}`);

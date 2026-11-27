@@ -71,7 +71,7 @@ export const courtFurniture: FurnitureDef[] = [
     ],
   },
   {
-    id: 'court-tree', name: 'Old Plane Tree', theme: 'fixtures', kind: 'floor', size: [1, 1], height: 3.6, canopy: [3, 3], price: null,
+    id: 'court-tree', name: 'Old Plane Tree', theme: 'fixtures', kind: 'floor', size: [1, 1], height: 3.6, canopy: [3, 3], price: null, deciduous: true,
     desc: 'Older than the building. The best shelter in the Court.',
     parts: [
       C([0.42, 0.18, 0.42], [0, 0, 0], PAL.bark, { taper: 0.7, role: 'natural' }),

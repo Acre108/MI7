@@ -27,6 +27,10 @@ export interface WeatherState {
   until: number;
   /** Server time a rainbow fades out, or 0 for none. */
   rainbowUntil: number;
+  /** The server's hemisphere, so clients can blend the seasons' look (shared/seasons.ts). */
+  hemisphere: 'north' | 'south';
+  /** The block's season (in the server's hemisphere), for seasonal shop items. */
+  season: Season;
   /** How wet and snowy the ground was at `at`, so arrivals see the same Court. */
   ground: GroundState;
   at: number;
@@ -133,6 +137,8 @@ export function weatherSlotAt(t: number, o: WeatherOptions): Omit<WeatherState, 
     kind, prev, next: kindForSlot(slot + 1, o),
     since: slot * SLOT_MS, until: (slot + 1) * SLOT_MS,
     rainbowUntil: rainbowFor(slot, kind, prev, o),
+    season: seasonAt(slot * SLOT_MS, o.hemisphere),
+    hemisphere: o.hemisphere ?? 'north',
   };
 }
 
@@ -211,6 +217,28 @@ export function groundAt(t: number, o: WeatherOptions): GroundState {
   return g;
 }
 
+// ---------------------------------------------------------------- people out in it
+
+/** Is it raining or snowing enough to put an umbrella up? */
+export function umbrellaWeather(fx: Pick<WeatherFx, 'rain' | 'snow'>): boolean {
+  return fx.rain > 0.1 || fx.snow > 0.1;
+}
+
+/** How fast someone out in full rain soaks through (about 40 s), how damp they get under
+ *  an open umbrella (splashed legs, no more), and how fast they dry (about a minute). */
+export const SOAK = { rate: 1 / 40, underUmbrella: 0.25, dry: 1 / 60 };
+
+/** Advance one person's wetness (0–1) by dt seconds. `umbrella` is how open theirs is
+ *  (0–1). Only rain soaks; snow, shelter and indoors let them dry. Purely cosmetic:
+ *  there is no penalty for standing in the rain. */
+export function stepSoak(soak: number, fx: Pick<WeatherFx, 'rain'>, exposed: boolean, umbrella: number, dt: number): number {
+  const rain = exposed && fx.rain > 0.05 ? fx.rain : 0;
+  // In the rain they soak up to the cap (lower under an umbrella) and dry down to it.
+  const cap = rain > 0 ? 1 - umbrella * (1 - SOAK.underUmbrella) : 0;
+  const next = soak < cap ? Math.min(cap, soak + rain * SOAK.rate * dt) : Math.max(cap, soak - SOAK.dry * dt);
+  return Math.min(1, Math.max(0, next));
+}
+
 // ---------------------------------------------------------------- words for the HUD
 
 export const WEATHER_LABEL: Record<WeatherKind, string> = {
@@ -225,4 +253,14 @@ export function forecastLine(w: Pick<WeatherState, 'kind' | 'next' | 'until'>, t
   const wetNext = WEATHER_FX[w.next].rain + WEATHER_FX[w.next].snow > 0;
   const what = wetNow && !wetNext ? 'Clearing' : `${WEATHER_LABEL[w.next]}`;
   return `${what} in about ${mins} min`;
+}
+
+/** Weather a storey or two up: `wind` (a room's `wind`, 1 = the Court) scales the wind, up
+ *  to its full strength, and blows a few leaves about whenever it's breezy. Changes `fx`. */
+export function windAloft(fx: WeatherFx, wind: number): WeatherFx {
+  if (wind === 1) return fx;
+  const calm = fx.wind;
+  fx.wind = Math.min(1, calm * wind);
+  fx.leaves = Math.min(1, fx.leaves * wind + Math.max(0, wind - 1) * calm * 0.5);
+  return fx;
 }

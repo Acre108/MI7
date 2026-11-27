@@ -1,6 +1,7 @@
 // Wind Chimes: listen to a tune, play it back, and it grows by a note each round.
 // The server writes the tune, sets each round's deadline and checks every answer.
 
+import { prizeGarments } from '../../shared/clothing';
 import { CHIMES_GAME, chimesRoundSeconds } from '../../shared/minigames';
 import type { Reward } from '../../shared/types';
 import { diminishing, grant } from '../economy';
@@ -34,6 +35,9 @@ function chimesReward(user: UserData, s: ChimesSession, how: 'wrong' | 'late' | 
     let tokens = s.best * R.pebblesPerNote;
     const items: string[] = [];
     const won = s.best >= R.prizeLength;
+    // The full tune also wins the game's garment prize (once; grant skips owned ones).
+    const garments = s.best >= R[CHIMES_GAME.garmentRule]
+      ? prizeGarments('minigame', CHIMES_GAME.id).map(g => g.id) : [];
     if (won) {
       tokens += WIN_BONUS;
       if (!user.collection.includes(CHIMES_GAME.prize)) items.push(CHIMES_GAME.prize);
@@ -44,7 +48,7 @@ function chimesReward(user: UserData, s: ChimesSession, how: 'wrong' | 'late' | 
       : how === 'wrong' ? `A note out of place — ${played}`
       : how === 'late' ? `The wind dropped — ${played}`
       : `Finished early — ${played}`;
-    return grant(user, { tokens: tokens * mult, items, label, multiplier: mult });
+    return grant(user, { tokens: tokens * mult, items, garments, label, multiplier: mult });
   });
 }
 

@@ -5,7 +5,7 @@ import { BODY_KINDS, BODY_SKINS, bodyOf, BOTTOM_STYLES, CLOTH_COLOURS, HAIR_COLO
 import type { AvatarLook, BodyKind } from '../../../shared/types';
 import { FINISH_LIST } from '../../../shared/finishes';
 import { finishPicker } from './finishPicker';
-import { BOTTOMS, canWear, GARMENTS, HATS, NECKWEAR, TOPS } from '../../../shared/clothing';
+import { BOTTOMS, canWear, GARMENTS, HATS, NECKWEAR, TOPS, UMBRELLAS, umbrellaOf } from '../../../shared/clothing';
 import { sfx } from '../audio';
 import { net } from '../net';
 import { AvatarModel } from '../render/avatar';
@@ -33,10 +33,20 @@ export function openAvatarEditor(firstTime = false) {
   scene.add(model.root);
   const clock = new THREE.Clock();
   let wavedOnce = false;
+  /** Picking an umbrella opens it in the preview for a few seconds, framed to fit. */
+  let showUmbrellaUntil = 0;
   renderer.setAnimationLoop(() => {
     const dt = clock.getDelta();
     model.root.rotation.y = Math.sin(clock.elapsedTime * 0.6) * 0.6;
     if (!wavedOnce && clock.elapsedTime > 0.6) { model.wave(); wavedOnce = true; }
+    model.umbrellaWanted = clock.elapsedTime < showUmbrellaUntil;
+    const top = THREE.MathUtils.lerp(1, 1.85, model.umbrellaOpen);
+    if (Math.abs(top - cam.top) > 0.001) {
+      // Keep the preview's shape: widen as much as it grows taller.
+      const half = ((top + 0.78) * 1.5) / 1.78 / 2;
+      Object.assign(cam, { top, left: -half, right: half });
+      cam.updateProjectionMatrix();
+    }
     model.update(dt, clock.elapsedTime);
     renderer.render(scene, cam);
   });
@@ -59,7 +69,22 @@ export function openAvatarEditor(firstTime = false) {
       onclick: () => { sfx.click(); Object.assign(look, { [g.slot]: g.id }); refresh(); },
     }, g.name, !available && g.availability !== 'free' ? ` · ${g.availability.label}` : '');
   };
-  const fabricFinishes = FINISH_LIST.filter(f => state.profile!.finishes?.includes(f.id) && f.roles.includes('fabric'));
+  // Umbrellas: unset means the free Everyday Brolly, so it shows as chosen.
+  const umbrellaChip = (g: typeof UMBRELLAS[number]) => {
+    const available = canWear(g, state.profile!.wardrobe ?? []);
+    const label = g.availability === 'free' ? undefined : g.availability.label;
+    return h('button', {
+      class: `chip-btn ${umbrellaOf(look)?.id === g.id ? 'on' : ''}`, disabled: !available,
+      title: available ? g.desc : label,
+      onclick: () => {
+        sfx.click();
+        if (g.availability === 'free') delete look.umbrella; else look.umbrella = g.id;
+        showUmbrellaUntil = clock.elapsedTime + 3.5;
+        refresh();
+      },
+    }, g.name, !available && label ? ` · ${label}` : '');
+  };
+  const fabricFinishes =FINISH_LIST.filter(f => state.profile!.finishes?.includes(f.id) && f.roles.includes('fabric'));
   const slotFinish = (slot: 'top' | 'bottom' | 'neck') => {
     if (!look[slot] || !fabricFinishes.length) return [];
     const key = `${slot}Finish` as const;
@@ -93,6 +118,9 @@ export function openAvatarEditor(firstTime = false) {
     row('Neckwear', [h('button', { class: `chip-btn ${look.neck ? '' : 'on'}`, onclick: () => {
       sfx.click(); delete look.neck; delete look.neckFinish; refresh();
     } }, 'None'), ...NECKWEAR.map(garmentChip)]), ...slotFinish('neck'),
+    row('Umbrella', [h('button', { class: `chip-btn ${look.umbrella === 'none' ? 'on' : ''}`, title: 'Carry nothing, and get rained on', onclick: () => {
+      sfx.click(); look.umbrella = 'none'; refresh();
+    } }, 'None'), ...UMBRELLAS.map(umbrellaChip)]),
   );
   draw();
   const body = h('div', { class: 'avatar-editor' },

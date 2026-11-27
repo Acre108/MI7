@@ -9,6 +9,13 @@ export type Check = { ok: true } | { ok: false; reason: string };
 const fail = (reason: string): Check => ({ ok: false, reason });
 const OK: Check = { ok: true };
 
+/** Does this room take pieces from this item's shelf? (A balcony only takes garden and
+ *  weather pieces; most rooms take anything.) */
+export function allowedHere(shape: RoomShape, def: FurnitureDef): boolean {
+  return !shape.decorThemes || shape.decorThemes.includes(def.theme);
+}
+const notHere = (shape: RoomShape) => fail(`Only ${shape.decorThemes!.join(' and ')} pieces fit here`);
+
 /** Footprint dimensions after rotation. */
 export function dims(def: FurnitureDef, rot: Rot): [number, number] {
   return rot % 2 === 0 ? [def.size[0], def.size[1]] : [def.size[1], def.size[0]];
@@ -91,6 +98,7 @@ export function checkFloor(shape: RoomShape, layout: RoomLayout, c: FloorCandida
   const def = FURNITURE[c.def];
   if (!def) return fail('Unknown item');
   if (def.kind !== 'floor') return fail('That goes on a wall');
+  if (!allowedHere(shape, def)) return notHere(shape);
   if (![0, 1, 2, 3].includes(c.rot)) return fail('Bad rotation');
   if (!Number.isInteger(c.x) || !Number.isInteger(c.z)) return fail('Off the grid');
 
@@ -147,6 +155,7 @@ export function checkWall(shape: RoomShape, layout: RoomLayout, c: WallCandidate
   const def = FURNITURE[c.def];
   if (!def) return fail('Unknown item');
   if (def.kind !== 'wall') return fail('That goes on the floor');
+  if (!allowedHere(shape, def)) return notHere(shape);
   const wall = wallById(shape, c.wall);
   if (!wall) return fail('No wall there');
   if (!Number.isInteger(c.u) || !Number.isInteger(c.v)) return fail('Off the grid');

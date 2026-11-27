@@ -6,7 +6,7 @@ import { QUIZ_COMBINATIONS, combinationOutcome } from '../shared/quizCombination
 import type { QuizResult } from '../shared/protocol';
 import { keepsakeFurniture } from '../shared/furniture/keepsakes';
 import { FINISH_LIST } from '../shared/finishes';
-import { DEFAULT_OUTFIT, GARMENTS } from '../shared/clothing';
+import { DEFAULT_OUTFIT, GARMENTS, personaSource, prizeGarments } from '../shared/clothing';
 import { daysUntil, PERSONA_BY_ID, PERSONA_FIRST_REWARD, personaRetakeAt, scorePersona, starSign } from '../shared/personality';
 import type { QuizMeta, QuizQuestionPublic, Reward, RoomLayout } from '../shared/types';
 import { MINIGAMES } from '../shared/minigames';
@@ -84,12 +84,15 @@ export function answerQuiz(user: UserData, userId: string, sessionId: string, in
     let tokens = band.tokens * mult;
     const items: string[] = [];
     const materials: string[] = [];
-    if (frac === 1 && (quiz.rewardItem || quiz.rewardMaterial)) {
+    // A garment prize (such as an umbrella) names its quiz in its own availability.
+    const prizeWear = prizeGarments('quiz', quiz.id).map(g => g.id);
+    const garments = frac === 1 ? prizeWear.filter(id => !user.wardrobe?.includes(id)) : [];
+    if (frac === 1 && (quiz.rewardItem || quiz.rewardMaterial || prizeWear.length)) {
       if (quiz.rewardItem && !user.collection.includes(quiz.rewardItem)) items.push(quiz.rewardItem);
       else if (quiz.rewardMaterial && !user.materials.includes(quiz.rewardMaterial)) materials.push(quiz.rewardMaterial);
-      else tokens += 15 * mult;
+      else if (!garments.length) tokens += 15 * mult;
     }
-    reward = grant(user, { tokens, items, materials, label: `${band.label} — ${s.score}/${s.questions.length}`, multiplier: mult });
+    reward = grant(user, { tokens, items, materials, garments, label: `${band.label} — ${s.score}/${s.questions.length}`, multiplier: mult });
     (user.triviaResults ??= {})[s.quizId] = { score: s.score, questionCount: s.questions.length, completedAt: Date.now() };
   }
   return { correct, correctIndex: q.answer, score: s.score, done, reward };
@@ -119,7 +122,7 @@ export function combinationFurnitureChanges(user: UserData) {
 function personaKeepsakes(quizId: string) {
   return {
     items: keepsakeFurniture.flatMap(f => f.source?.type === 'persona' && f.source.id === quizId ? [{ id: f.id, outcome: f.source.outcome }] : []),
-    garments: GARMENTS.flatMap(g => g.availability !== 'free' && g.availability.quizId === quizId ? [{ id: g.id, outcome: g.availability.outcome }] : []),
+    garments: GARMENTS.flatMap(g => { const s = personaSource(g); return s?.quizId === quizId ? [{ id: g.id, outcome: s.outcome }] : []; }),
     finishes: FINISH_LIST.flatMap(f => f.source.quizId === quizId ? [{ id: f.id, outcome: f.source.outcome }] : []),
   };
 }
@@ -134,6 +137,8 @@ export function revokeKeepsakes(user: UserData, lost: LostKeepsakes) {
   user.finishes = (user.finishes ?? []).filter(id => !lost.finishes.includes(id));
   const look = user.avatar;
   if (look.hat && lost.garments.includes(look.hat)) delete look.hat;
+  // A lost umbrella goes back to the Everyday Brolly.
+  if (look.umbrella && lost.garments.includes(look.umbrella)) delete look.umbrella;
   for (const slot of ['top', 'bottom', 'neck'] as const) {
     const worn = look[slot];
     if (worn && lost.garments.includes(worn)) {

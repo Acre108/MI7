@@ -6,9 +6,12 @@ export type Rot = 0 | 1 | 2 | 3;
 export type Access = 'open' | 'friends' | 'locked';
 export type ThemeId = 'cabin' | 'seaside' | 'garden' | 'studio';
 /** 'fixtures' are the fixed pieces of shared spaces (the Court's benches and lamp
- *  posts). They are never sold, listed or owned. */
-export type FurnitureSectionId = ThemeId | 'keepsakes' | 'fixtures';
-export type RoomKind = 'apartment' | 'public';
+ *  posts). They are never sold, listed or owned. 'weather' pieces are sold only in
+ *  their `seasons`. */
+export type FurnitureSectionId = ThemeId | 'keepsakes' | 'weather' | 'fixtures';
+/** A balcony is a home's private outdoor room: owned with the home, and visited on the
+ *  home's terms (see `balconyHome` in shared/rooms.ts). */
+export type RoomKind = 'apartment' | 'public' | 'balcony';
 
 // ---------------------------------------------------------------- avatars
 
@@ -33,6 +36,8 @@ export interface AvatarLook {
   bottomColor: string;
   neck?: import('./clothing').GarmentId<'neck'>;
   hat?: import('./clothing').GarmentId<'hat'>;
+  /** The umbrella carried in the rain: unset is the free Everyday Brolly, 'none' is none. */
+  umbrella?: import('./clothing').GarmentId<'umbrella'> | 'none';
 }
 
 // ---------------------------------------------------------------- room shapes
@@ -66,8 +71,15 @@ export interface RoomShape {
   capacity: number;
   /** Open to the sky: weather falls here, and the sky and outdoor sound are on. */
   outdoor?: boolean;
-  /** Outdoor surfaces, one string per z row: g grass, c cobbles, s gravel, w water,
-   *  b planting bed. Walkability still comes from `mask`. */
+  /** Outdoors: what closes the open edges, low enough to see over (default a hedge). */
+  edge?: 'hedge' | 'railing';
+  /** Outdoors: how much windier than the Court (1). Scales sway, slanting rain, blown
+   *  leaves and the wind's sound. */
+  wind?: number;
+  /** Only furniture from these shelves can be placed here (a balcony takes garden pieces). */
+  decorThemes?: FurnitureSectionId[];
+  /** Outdoor surfaces, one string per z row, one letter per tile. The letters and their
+   *  rules live in shared/ground.ts; build `mask` from them with `groundMask`. */
   ground?: string[];
   /** Interior walls between rooms of one location. Unlike `walls` they can stand anywhere,
    *  block walking except at their doorways, and drop to a stub while they hide anyone. */
@@ -215,6 +227,11 @@ export interface FurnitureDef {
   canopy?: [number, number];
   /** null = not sold in the catalogue (earned from a quiz, minigame or set). */
   price: number | null;
+  /** Outdoors, its leaves turn with the seasons (orange in autumn, bare and dull in winter).
+   *  Other foliage is evergreen and only shifts a little. Indoors nothing changes. */
+  deciduous?: boolean;
+  /** Sold only in these seasons of the block's weather. Owned pieces stay all year. */
+  seasons?: import('./weather').Season[];
   source?: ItemSource;
   parts: Part[];
 }

@@ -4,7 +4,7 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { FURNITURE, FURNITURE_LIST, FURNITURE_SECTIONS, furnitureInSection, MATERIALS, MATERIALS_LIST, STARTER_INVENTORY, STARTER_MATERIALS, THEMES, THEME_BY_ID } from '../shared/catalogue';
+import { FURNITURE, FURNITURE_LIST, FURNITURE_SECTIONS, furnitureInSection, inSeason, MATERIALS, MATERIALS_LIST, nextSeasonLabel, STARTER_INVENTORY, STARTER_MATERIALS, THEMES, THEME_BY_ID } from '../shared/catalogue';
 import { filterText } from '../shared/filter';
 import { findPath } from '../shared/pathfinding';
 import { PERSONA_BY_ID, PERSONA_FIRST_REWARD, PERSONA_QUIZZES, PERSONA_RETAKE_DAYS, scorePersona, starSign } from '../shared/personality';
@@ -16,8 +16,11 @@ import { answerQuiz, markPlaySeen, playerQuizResults, quizList, seedPlaySeen, st
 import { personaStatus, playAlerts, sortPersonaIds } from '../shared/play';
 import { QUIZZES, QUIZ_BY_ID } from '../server/data/quizzes';
 import { buy, checkSets, diminishing } from '../server/economy';
+import type { Season } from '../shared/weather';
 import { Store } from '../server/store';
 import { assertUniqueIds, emptyLayout as empty, testUser as user } from './helpers';
+
+const SEASONS: Season[] = ['spring', 'summer', 'autumn', 'winter'];
 
 const WEEK = PERSONA_RETAKE_DAYS * 24 * 60 * 60 * 1000;
 
@@ -200,15 +203,42 @@ test('word filter masks bad words but leaves innocent ones', () => {
 
 test('shop: prices, exclusives and owned materials', () => {
   const u = user(100);
-  assert.equal(buy(u, 'log-stool', 'item'), null);
+  assert.equal(buy(u, 'log-stool', 'item', 'spring'), null);
   assert.equal(u.tokens, 100 - FURNITURE['log-stool'].price!);
   assert.equal(u.inventory['log-stool'], 1);
-  assert.match(buy(u, 'wood-stove', 'item')!, /not for sale/i);
-  assert.match(buy(u, 'quilted-bed', 'item')!, /not enough/i);
-  assert.equal(buy(u, 'checker-lino', 'material'), 'Not enough pebbles');
+  assert.match(buy(u, 'wood-stove', 'item', 'spring')!, /not for sale/i);
+  assert.match(buy(u, 'quilted-bed', 'item', 'spring')!, /not enough/i);
+  assert.equal(buy(u, 'checker-lino', 'material', 'spring'), 'Not enough pebbles');
   u.tokens = 500;
-  assert.equal(buy(u, 'checker-lino', 'material'), null);
-  assert.match(buy(u, 'checker-lino', 'material')!, /already/);
+  assert.equal(buy(u, 'checker-lino', 'material', 'spring'), null);
+  assert.match(buy(u, 'checker-lino', 'material', 'spring')!, /already/);
+});
+
+test('shop: weather pieces sell only in their seasons, and say when they are back', () => {
+  const seasonal = FURNITURE_LIST.filter((d) => d.seasons);
+  assert.ok(seasonal.length > 0, 'some pieces are seasonal');
+  for (const season of SEASONS) {
+    for (const d of seasonal) {
+      const u = user(1000);
+      const problem = buy(u, d.id, 'item', season);
+      if (d.seasons!.includes(season)) {
+        assert.equal(problem, null, `${d.id} sells in ${season}`);
+        assert.equal(u.inventory[d.id], 1);
+      } else {
+        assert.match(problem!, /not in season/i, `${d.id} is not sold in ${season}`);
+        assert.equal(u.tokens, 1000, `${d.id}: nothing is charged out of season`);
+        // The label names the next season it sells in, counting forward from now.
+        const next = SEASONS.slice(SEASONS.indexOf(season) + 1).concat(SEASONS).find((s) => d.seasons!.includes(s));
+        assert.equal(nextSeasonLabel(d, season), `Back in ${next}`);
+      }
+    }
+    // Every season has something new on the Weather shelf.
+    assert.ok(furnitureInSection('weather').some((d) => inSeason(d, season)), `the Weather shelf has a piece for ${season}`);
+  }
+  for (const d of seasonal) {
+    assert.equal(d.theme, 'weather', `${d.id}: seasonal pieces live on the Weather shelf`);
+    assert.notEqual(d.price, null, `${d.id}: seasonal pieces are for sale`);
+  }
 });
 
 test('completing a set grants its bonus once', () => {

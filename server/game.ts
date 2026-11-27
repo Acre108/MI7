@@ -12,11 +12,12 @@ import { CHAT_MAX, GUESTBOOK_MAX, WALK_SPEED, type Op, type Requests, type RoomS
 import { PETS, PET_LIMIT } from '../shared/pets';
 import { petObstacles, RoomPets } from './pets';
 import { isFloorTile, layoutItemCounts, PUBLIC_LAYOUTS, SHAPES } from '../shared/rooms';
-import { weatherAt, weatherMix, weatherSlotAt, type WeatherOptions } from '../shared/weather';
+import { seasonAt, weatherAt, weatherMix, weatherSlotAt, type WeatherOptions } from '../shared/weather';
 import { FINISHES, fitsFurniture, validGarmentFinishes } from '../shared/finishes';
 import { ownsLook, validLook } from '../shared/avatar';
 import { SETTLEMENT, settleError, type SettlementDef } from '../shared/settlements';
 import { HOUSES } from '../shared/houses';
+import { BALCONY_SHAPE_ID, balconyHome, balconyIdFor, balconyLayout } from '../shared/balcony';
 import type { Access, ChatMessage, DirectoryEntry, Occupant, PlacedItem, RoomRecord, RoomShape, Rot } from '../shared/types';
 import { answerQuiz, combinationFurnitureChanges, markPlaySeen, playerQuizResults, quizList, revokeKeepsakes, seedPlaySeen, startQuiz, stripKeepsakes, submitPersona, type LostKeepsakes } from './activities';
 import { GAME_HANDLERS, GAME_OPS, releasePlayer, sweepSessions, type GameOp, type Player } from './minigames';
@@ -197,7 +198,7 @@ export class Game {
   private loadRoom(id: string): LiveRoom | null {
     let room = this.rooms.get(id);
     if (room) return room;
-    const record = this.store.room(id);
+    const record = this.store.room(id) ?? this.newBalcony(id);
     if (!record) return null;
     const shape = SHAPES[record.shape];
     if (!shape) return null;
@@ -205,6 +206,19 @@ export class Game {
     room.pets.update(shape, record.layout, Date.now(), true, () => {});
     this.rooms.set(id, room);
     return room;
+  }
+
+  /** Every home has a balcony, made the first time anyone steps out onto it. */
+  private newBalcony(id: string): RoomRecord | null {
+    const homeId = balconyHome(id);
+    const home = homeId ? this.store.room(homeId) : null;
+    if (!home || home.kind !== 'apartment' || !home.ownerId) return null;
+    const record: RoomRecord = {
+      id, kind: 'balcony', ownerId: home.ownerId, ownerName: home.ownerName, name: `${home.ownerName}'s balcony`,
+      shape: BALCONY_SHAPE_ID, access: home.access, layout: balconyLayout(), createdAt: Date.now(),
+    };
+    this.store.saveRoom(record);
+    return record;
   }
 
   private currentRoom(c: Client): LiveRoom {
@@ -220,11 +234,12 @@ export class Game {
   }
 
   private accessError(c: Client, room: LiveRoom): string | null {
-    const r = room.record;
+    const r = this.gateRecord(room.record);
     if (r.ownerId === c.user.id) return null;
     if (r.ownerId && this.store.blocked(r.ownerId).includes(c.user.id)) return "You can't visit this apartment";
-    const ban = this.bans.get(`${r.id}:${c.user.id}`);
-    if (ban && ban > Date.now()) return 'You were asked to leave. Try again a bit later.';
+    // Being asked to leave a home or its balcony keeps you out of both for a while.
+    const ban = Math.max(this.bans.get(`${r.id}:${c.user.id}`) ?? 0, this.bans.get(`${room.record.id}:${c.user.id}`) ?? 0);
+    if (ban > Date.now()) return 'You were asked to leave. Try again a bit later.';
     if (r.access === 'locked') return `${r.ownerName}'s apartment is locked`;
     if (r.access === 'friends' && (!r.ownerId || !this.store.areFriends(r.ownerId, c.user.id))) return `${r.ownerName}'s apartment is friends only`;
     if (room.occupants.size >= room.shape.capacity) return 'That room is full';
@@ -307,14 +322,23 @@ export class Game {
   /** Take lost quiz keepsakes out of the player's apartment, live or saved. Anything stacked
    *  on a removed piece goes back to their inventory; the caller saves the player. */
   private clearKeepsakes(c: Client, lost: LostKeepsakes) {
-    const id = c.user.data.apartmentId;
-    const live = this.rooms.get(id);
-    const record = live?.record ?? this.store.room(id);
-    if (!record) return;
-    const { returned, changed } = stripKeepsakes(record.layout, lost);
-    for (const def of returned) addItem(c.user.data, def);
-    if (!changed) return;
-    if (live) this.saveLayout(live); else this.store.saveRoom(record);
+    // The home and its balcony (lost finishes come off balcony pieces too).
+    for (const id of [c.user.data.apartmentId, balconyIdFor(c.user.data.apartmentId)]) {
+      const live = this.rooms.get(id);
+      const record = live?.record ?? this.store.room(id);
+      if (!record) continue;
+      const { returned, changed } = stripKeepsakes(record.layout, lost);
+      for (const def of returned) addItem(c.user.data, def);
+      if (!changed) continue;
+      if (live) this.saveLayout(live); else this.store.saveRoom(record);
+    }
+  }
+
+  /** The record whose rules decide who may come in: a balcony follows its home's. */
+  private gateRecord(record: RoomRecord): RoomRecord {
+    const home = balconyHome(record.id);
+    if (!home) return record;
+    return this.rooms.get(home)?.record ?? this.store.room(home) ?? record;
   }
 
   private checkFinish(c: Client, defId: string, id: string) {
@@ -344,7 +368,8 @@ export class Game {
 
     'room.directory': (c) => {
       const friends = new Set(this.store.friendIds(c.user.id));
-      const out: DirectoryEntry[] = this.store.allRooms().map((r) => ({
+      // Balconies aren't listed: visitors reach them from inside the home.
+      const out: DirectoryEntry[] = this.store.allRooms().filter((r) => r.kind !== 'balcony').map((r) => ({
         roomId: r.id, name: r.name, ownerId: r.ownerId, ownerName: r.ownerName, access: r.access,
         occupants: this.rooms.get(r.id)?.occupants.size ?? 0,
         isFriend: !!r.ownerId && friends.has(r.ownerId),
@@ -357,6 +382,7 @@ export class Game {
 
     'room.settings': (c, { name, access }) => {
       const room = this.ownRoom(c);
+      if (room.record.kind === 'balcony') err('Your balcony follows your home: change its settings from inside');
       if (name !== undefined) {
         const n = String(name).trim().slice(0, 32);
         if (n.length < 2) err('Give your room a name of at least two letters');
@@ -543,6 +569,8 @@ export class Game {
 
     'edit.material': (c, { surface, material }) => {
       const room = this.ownRoom(c);
+      // Outdoors the ground and the outside wall come with the place.
+      if (room.shape.outdoor) err('Floors and wallpaper are for indoors');
       const m = MATERIALS[material];
       if (!m || m.surface !== surface) err('That material does not fit there');
       if (!c.user.data.materials.includes(material)) err("You don't own that material yet");
@@ -577,7 +605,7 @@ export class Game {
       return { ok: true };
     },
     'shop.buy': (c, { id, kind }) => {
-      const problem = buy(c.user.data, String(id), kind);
+      const problem = buy(c.user.data, String(id), kind, seasonAt(Date.now(), this.weather.hemisphere));
       if (problem) err(problem);
       this.saveUser(c);
       return toProfile(c.user);

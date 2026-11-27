@@ -56,7 +56,7 @@ export interface Requests {
   'pet.place': [{ def: string; x: number; z: number }, PlacedPet];
   'pet.pickup': [{ uid: string }, { ok: true }];
   'pet.greet': [{ uid: string }, { ok: true }];
-  'shop.buy': [{ id: string; kind: 'item' | 'material' | 'pet' }, UserProfile];
+  'shop.buy': [{ id: string; kind: 'item' | 'material' | 'pet' | 'garment' }, UserProfile];
 
   'quiz.list': [{}, QuizMeta[]];
   'quiz.results': [{}, QuizResult[]];

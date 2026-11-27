@@ -8,7 +8,8 @@ import { FINISHES } from '../../../shared/finishes';
 import { FURNITURE } from '../../../shared/catalogue';
 import type { FurnitureDef, Part } from '../../../shared/types';
 import { lowPolyGeometry } from './lowpoly';
-import { boubaCurves, lowPoly, styleKey, styleRadius, tone } from './style';
+import { boubaCurves, gouache, illustrative, lowPoly, styleKey, styleRadius, tone } from './style';
+import { illustrativeMaterial } from './illustrative';
 import { blobTexture, glowTexture, partTexture } from './textures';
 import { addWindowLight, buildWindowPane } from './windows';
 
@@ -108,8 +109,13 @@ function geometryFor(p: Part): { geo: THREE.BufferGeometry; scale: THREE.Vector3
   }
 }
 
-export function materialFor(p: Pick<Part, 'c' | 'c2' | 't'>): THREE.Material {
-  const key = `${p.c}|${p.c2 ?? ''}|${p.t ?? 'plain'}|${styleKey()}`;
+const illustrativeRoughness: Partial<Record<NonNullable<Part['role']>, number>> = { glass: 0.3, metal: 0.43, fabric: 0.96 };
+
+export function materialFor(p: Pick<Part, 'c' | 'c2' | 't' | 'role'>): THREE.Material {
+  const kind = gouache() && p.role === 'wood' && (!p.t || p.t === 'plain') ? 'wood' : p.t;
+  // Glass that isn't lit is clear, so a snow globe's scene shows through.
+  const clear = p.role === 'glass' && p.t !== 'glow';
+  const key = `${p.c}|${p.c2 ?? ''}|${kind ?? 'plain'}|${styleKey()}${illustrative() ? p.role ?? '' : ''}${clear ? '|clear' : ''}`;
   let m = matCache.get(key);
   if (m) return m;
   const c = tone(p.c, p.t), c2 = p.c2 && tone(p.c2);
@@ -117,13 +123,14 @@ export function materialFor(p: Pick<Part, 'c' | 'c2' | 't'>): THREE.Material {
     // Low-poly shades burn a little brighter so the faceted lamp still reads as lit.
     m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: lowPoly() ? 1.05 : 0.85, roughness: 0.6 });
   } else {
-    const tex = p.t ? partTexture(p.t, c, c2) : null;
-    m = new THREE.MeshStandardMaterial({
+    const tex = kind ? partTexture(kind, c, c2) : null;
+    m = illustrativeMaterial(new THREE.MeshStandardMaterial({
       color: tex && !tex.tinted ? '#ffffff' : c,
       map: tex?.map ?? null,
-      roughness: 0.82,
-      metalness: 0,
-    });
+      roughness: illustrative() ? (p.role && illustrativeRoughness[p.role]) ?? 0.9 : 0.82,
+      metalness: illustrative() && p.role === 'metal' ? 0.25 : 0,
+    }));
+    if (clear) Object.assign(m, { transparent: true, opacity: 0.35, depthWrite: false, roughness: 0.12 });
   }
   matCache.set(key, m);
   return m;
@@ -139,10 +146,10 @@ export function finishMaterial(id: string | undefined, role: Part['role']) {
   if (!material) {
     const [c, c2] = finish.colors;
     const texture = partTexture(finish.pattern, c, c2);
-    material = new THREE.MeshStandardMaterial({
+    material = illustrativeMaterial(new THREE.MeshStandardMaterial({
       color: texture && !texture.tinted ? '#ffffff' : c, map: texture?.map ?? null,
       roughness: { matte: 0.94, soft: 0.7, gloss: 0.23 }[finish.sheen],
-    });
+    }));
     finishCache.set(key, material);
   }
   return material;
@@ -222,7 +229,7 @@ export function buildFurniture(def: FurnitureDef, opts: BuildOptions = {}): THRE
   const addPart = (parent: THREE.Group, p: Part) => {
     const mesh = buildPart(p, opts.ghost ?? finishMaterial(opts.finish, p.role));
     if (opts.shadows && !opts.ghost) {
-      mesh.castShadow = !def.rug && p.t !== 'glow';
+      mesh.castShadow = !def.rug && p.t !== 'glow' && p.role !== 'glass';
       mesh.receiveShadow = true;
     }
     parent.add(mesh);

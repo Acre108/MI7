@@ -10,7 +10,11 @@ import type { Access, ChatMessage } from '../../../shared/types';
 import { app } from '../app';
 import { isMuted, onAudioSettings, settings, sfx, updateSettings, type WeatherDetail } from '../audio';
 import { areaAt, COURT_ID } from '../../../shared/rooms';
+import { ROOFTOP_ID } from '../../../shared/rooftop';
+import { balconyHome, balconyIdFor } from '../../../shared/balcony';
+import { allowedHere } from '../../../shared/placement';
 import { forecastLine, WEATHER_LABEL, type WeatherKind } from '../../../shared/weather';
+import { SEASON_LABEL } from '../../../shared/seasons';
 import { net } from '../net';
 import { lowPoly, setRenderMode } from '../render/style';
 import { observeThumbnails, thumbInto } from '../render/thumbs';
@@ -39,10 +43,26 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   const access = h('span', { class: 'chip' });
   const weatherChip = h('span', { class: 'chip weather-chip' });
   const settingsBtn = btn(icon('gear', 18), () => openRoomSettings(), 'icon-btn ghost small', { 'aria-label': 'Room settings', title: 'Room settings' });
+  // Where this room leads: a home to its balcony, the Court up to the roof, and back.
+  const linkTarget = (): { id: string; label: string; icon: Parameters<typeof icon>[0] } | null => {
+    const r = state.room;
+    if (!r) return null;
+    if (r.kind === 'apartment') return { id: balconyIdFor(r.id), label: 'Balcony', icon: 'tree' };
+    const home = balconyHome(r.id);
+    if (home) return { id: home, label: 'Back inside', icon: 'home' };
+    if (r.id === COURT_ID) return { id: ROOFTOP_ID, label: 'Up to the roof', icon: 'star' };
+    if (r.id === ROOFTOP_ID) return { id: COURT_ID, label: 'Down to the Court', icon: 'tree' };
+    return null;
+  };
+  const linkBtn = h('button', { class: 'chip-btn small room-link', onclick: () => {
+    const to = linkTarget();
+    if (to) { sfx.click(); app.goTo(to.id); }
+  } });
   const roomCard = h('div', { class: 'card room-card' },
     h('div', { class: 'brand' }, h('span', { class: 'brand-dot' }), 'Pebble Court'),
     h('div', { class: 'row tight' }, roomName, settingsBtn),
-    h('div', { class: 'row tight' }, roomOwner, access, weatherChip));
+    h('div', { class: 'row tight' }, roomOwner, access, weatherChip),
+    linkBtn);
 
   // The weather chip: an icon and a word, with a forecast on hover.
   const refreshWeather = () => {
@@ -54,7 +74,8 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     weatherChip.style.display = '';
     weatherChip.replaceChildren(icon(WEATHER_ICON[shownKind], 14),
       h('span', null, outdoor ? WEATHER_LABEL[shownKind] : `${WEATHER_LABEL[shownKind]} outside`));
-    weatherChip.title = forecastLine(w, now);
+    // The real season (for the server's hemisphere), then the forecast: "Autumn · Rain soon".
+    weatherChip.title = `${SEASON_LABEL[w.season]} · ${forecastLine(w, now)}`;
   };
   state.on('weather', refreshWeather);
   setInterval(refreshWeather, 30000);
@@ -62,6 +83,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   // In a location with several rooms, the card also says which one you're in.
   const ownerLine = () => {
     const r = state.room!, shape = state.shape;
+    if (r.kind === 'balcony') return r.ownerId === state.you ? 'Your balcony' : `${r.ownerName}'s balcony`;
     if (r.ownerId) return r.ownerId === state.you ? 'Your apartment' : `${r.ownerName}'s apartment`;
     const kind = shape?.outdoor ? 'Shared garden' : 'Shared house';
     const tile = shape?.areas ? app.world.avatarTile(state.you) : null;
@@ -79,9 +101,14 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     roomOwner.textContent = ownerLine();
     access.textContent = { open: 'Open', friends: 'Friends only', locked: 'Locked' }[r.access];
     access.className = `chip access-${r.access}`;
-    access.style.display = r.ownerId ? '' : 'none';
+    // A balcony follows its home's access and settings, so it shows neither.
+    const balcony = r.kind === 'balcony';
+    access.style.display = r.ownerId && !balcony ? '' : 'none';
     refreshWeather();
-    settingsBtn.style.display = state.isOwner ? '' : 'none';
+    settingsBtn.style.display = state.isOwner && !balcony ? '' : 'none';
+    const link = linkTarget();
+    linkBtn.style.display = link ? '' : 'none';
+    if (link) linkBtn.replaceChildren(icon(link.icon, 14), h('span', null, link.label));
     editBtn.style.display = state.isOwner ? '' : 'none';
   };
 
@@ -206,8 +233,12 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     if (state.mode !== 'edit') { drawer.classList.remove('open'); return; }
     drawer.classList.add('open');
     const p = state.profile!;
+    // Outdoors the ground and outside wall come with the place; pets live in the home.
+    const shape = state.shape;
+    const tabList = shape?.outdoor ? (['items'] as const) : (['items', 'floor', 'wall', 'pets'] as const);
+    if (!(tabList as readonly string[]).includes(drawerTab)) drawerTab = 'items';
     const tabs = h('div', { class: 'tabs' },
-      ...(['items', 'floor', 'wall', 'pets'] as const).map((t) => h('button', {
+      ...tabList.map((t) => h('button', {
         class: `tab ${drawerTab === t ? 'on' : ''}`, onclick: () => { sfx.click(); drawerTab = t; renderDrawer(); },
       }, { items: 'Furniture', floor: 'Floor', wall: 'Walls', pets: 'Pets' }[t])));
     let body: HTMLElement;
@@ -222,8 +253,12 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
         }, 'small ghost')),
         btn('Browse pets', () => openCatalogue('pets'), 'small'));
     } else if (drawerTab === 'items') {
-      const owned = Object.entries(p.inventory).filter(([id, n]) => n > 0 && !PETS.has(id));
-      body = owned.length
+      // A balcony only takes some shelves (garden and weather pieces).
+      const owned = Object.entries(p.inventory).filter(([id, n]) => n > 0 && !PETS.has(id) && (!shape || !FURNITURE[id] || allowedHere(shape, FURNITURE[id])));
+      const held = Object.entries(p.inventory).some(([id, n]) => n > 0 && !PETS.has(id));
+      body = !owned.length && held && shape?.decorThemes
+        ? h('div', { class: 'empty' }, h('p', null, `Only ${shape.decorThemes.join(' and ')} pieces fit out here.`), btn('Browse the Greenhouse', () => openCatalogue('garden'), 'primary'))
+        : owned.length
         ? h('div', { class: 'grid inv-grid' }, ...owned.map(([id, n]) => {
           const img = h('img', { class: 'thumb', draggable: false }) as HTMLImageElement;
           thumbInto(img, id);

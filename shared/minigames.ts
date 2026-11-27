@@ -20,6 +20,9 @@ export interface MinigameDef<R extends Record<string, number> = Record<string, n
   rules: R;
   /** The rule that sets the winning threshold (the prize's label quotes it). */
   winRule: keyof R & string;
+  /** Reaching this rule's value also wins the garment whose availability names this game
+   *  as a prize (see shared/umbrellas.ts); its label quotes the value. */
+  garmentRule?: keyof R & string;
   card(rules: R, prizeName: string): MinigameCard;
 }
 
@@ -66,9 +69,10 @@ export const CHIMES_GAME = {
     pebblesPerNote: 3,
   },
   winRule: 'prizeLength',
+  garmentRule: 'maxLength' as const,
   card: (r, prize) => ({
     kind: `Minigame · listen and repeat`,
-    howTo: `Listen to the chimes, then play the tune back. It starts with ${r.startLength} notes and grows by one each round, and one wrong note ends it. Play back a ${r.prizeLength}-note tune to win the ${prize}.`,
+    howTo: `Listen to the chimes, then play the tune back. It starts with ${r.startLength} notes and grows by one each round, and one wrong note ends it. Play back a ${r.prizeLength}-note tune to win the ${prize}, and all ${r.maxLength} notes to win an umbrella too.`,
   }),
 } satisfies MinigameDef;
 

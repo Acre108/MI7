@@ -1,10 +1,6 @@
 # Plan: weather and outdoor areas
 
-**Status:** milestones 1–4 built, plus the weather chip from section 5. Not built yet:
-- the umbrella (3d), which waits on wardrobe attachment points
-- avatars looking rain-soaked (3d)
-- the rest of section 5: emotes that respond, weather catalogue items, the window item
-- the rooftop and balconies (1b)
+**Status:** built in full. Milestones 1–5 are done, including the umbrella and rain-soaked avatars (3d) and all of section 5. The window item came with the Cabin Window and Porthole views (`4ee1a92`). The Roof Terrace, balconies and the Balcony Parasol Table (1b) followed.
 
 Where the build differs from the plan, the text below has been updated.
 **Scope:** one shared outdoor area (the Court itself), a block-wide weather system with eight conditions, synthesised weather sounds, and muffled weather inside flats.
@@ -24,9 +20,40 @@ The first outdoor room is a public garden courtyard. It reuses the existing `pub
 - **Fixed layout.** The Court's `RoomRecord` has `ownerId: null` and a layout seeded on first start: benches, a lamp post, planters, the lemon tree, and a new *parasol table* and *bandstand* (see 1c). Nobody can decorate it. The existing `edit.*` handlers already refuse non-owners.
 - **Getting there.** The Court is pinned to the top of **Visit** and gets its own button in the HUD ("Go outside"). Leaving it returns you to your own flat. Capacity is 30, matching the café example.
 
-### 1b. Other outdoor spaces (later)
+### 1b. Other outdoor spaces
 
-The same `outdoor` flag covers a rooftop terrace (all open edges, a railing in the base, windier) and private balconies. A balcony is a small second room linked from a flat's wall, and the owner can decorate it with garden-theme items. Neither is part of the first milestone, but nothing above should make them harder.
+Built: a shared rooftop terrace and a private balcony for every home. Both use the same `outdoor` flag as the Court, plus three new shape fields:
+- `edge: 'railing'` draws a waist-high railing instead of the hedge, on every open edge. That includes the west edge when there's no west wall.
+- `wind` is a multiplier on the Court's wind. `windAloft` in `shared/weather.ts` applies it to sway, slanting rain, blown leaves and the wind's sound.
+- `decorThemes` limits which shelves can be placed. `allowedHere` in `shared/placement.ts` enforces it for floor and wall items, on the client and the server.
+
+**The Roof Terrace** (`shared/rooftop.ts`, 14 × 12, seeded from `PUBLIC_LAYOUTS`):
+- **Layout.** It's open on three sides behind the railing. The north side is the stair tower's wall, with the door, so the rooftop keeps the north/west wall rule.
+- **Weather.** It's 1.6 times as windy as the Court.
+- **Ground.** Decking, gravel, a small lawn and planting beds. Decking is the new `d` ground letter, which also gets puddles.
+- **Furniture.** New fixtures stand along the tower: a water tank and chimney stacks, which fade as they report their real heights. There are also festoon light posts and a brass telescope (`shared/furniture/rooftop.ts`), a café table, deckchairs, benches and plants.
+- **Getting there.** The Court's room card has an "Up to the roof" button, and the rooftop has "Down to the Court". It is also listed in Visit like the other shared spaces.
+
+**Balconies** (`shared/balcony.ts`, 6 × 4):
+- **Shape.** The home's outside wall is on the north side, with a french door. Decking runs out to a railing on the other three sides, and it's a little windier than the Court (1.25).
+- **The room.** Every home has one, with the id `<homeId>~balcony`. The server creates it the first time anyone steps out (`newBalcony`) as a room of kind `balcony`, owned with the home. A home's room card has a "Balcony" button, and the balcony has "Back inside".
+- **Visitors.** They follow the home's rules (`gateRecord`): a locked or friends-only home locks its balcony the same way. Being asked to leave either room keeps someone out of both. Balconies aren't listed in Visit and have no settings of their own.
+- **Decorating.** The owner can place only garden and weather pieces. The Decorate drawer filters to those and hides the floor, wall and pet tabs, because the ground comes with the place. The server refuses floor and wallpaper changes outdoors. A new balcony is bare, and lost keepsake finishes come off balcony pieces as well as home pieces.
+
+**Balcony Parasol Table:** a Weather shop piece (spring and summer) with a canopy that keeps the rain off the tiles around it.
+
+**Rain fixes found on the small balcony:**
+- Rain and snow now start lower over small rooms (`topFor`).
+- The cloud shade covers only the diorama.
+- Raindrops parked under cover no longer draw stray streaks below the base. This was an older bug that the Court's large base mostly hid.
+
+*Checks:* `tests/rooms.test.ts` seeds and checks the rooftop like every shared space: everything fits, every tile is reachable, and the shape rules hold. It also covers:
+- the railing, the open west side and the extra wind
+- a balcony refusing every piece from other shelves, and fitting every piece from its own
+- the server creating a balcony on first visit, owner-only decorating, and visitors following the home's access
+- balconies left out of Visit, and floors and settings refused outdoors
+
+`tests/weather.test.ts` covers `windAloft`. A headless Chrome check turned `/?showroom&house=rooftop` and `/?showroom&house=balcony&weather=rain` through all four views.
 
 ### 1c. Shelter
 
@@ -110,8 +137,15 @@ All of this lives in a new `client/src/render/weather.ts` with a `WeatherView` c
 
 ### 3d. Avatars
 
-- Avatars caught in the rain outdoors get a slight darkening of hair and clothes, easing back once they're under cover or indoors.
-- **Umbrella (depends on content-expansion section 3, wardrobe).** A free umbrella accessory opens automatically while walking outdoors in rain or snow and closes under cover. Until garment attachment points exist, leave the umbrella out rather than hard-coding it into `AvatarModel`.
+- **Rain-soaked.** Avatars caught in the rain outdoors darken slightly and turn a little shinier in their hair and clothes. They soak through in about 40 seconds of full rain and dry in about a minute under cover, indoors or in snow. `stepSoak` in `shared/weather.ts` holds the rule. Each screen works it out from shared positions and weather, so nothing is sent over the network. An avatar only gets its own copies of its clothing materials the first time it gets wet.
+- **Umbrella.** The outfit has an umbrella slot (`AvatarLook.umbrella`, defined in `shared/umbrellas.ts`).
+  - **Default and None.** Leaving the slot unset means the free Everyday Brolly, whose canopy matches the wearer's top. Choosing "None" means carrying nothing and getting rained on.
+  - **Unlocking more.** Other umbrellas unlock three ways, set by each one's `availability` in `shared/clothing.ts`:
+    - A Which Season? result gives one umbrella per result. It is swapped when a retake changes the result, and a lost umbrella falls back to the Everyday Brolly.
+    - The Weather tab sells umbrellas in their season, through `shop.buy` with kind `garment`.
+    - Prizes: a perfect Baker's Dozen wins the Gingham Brolly, and playing back the full Wind Chimes tune wins the Chime Umbrella. Wind Chimes sets this with its `garmentRule`, and the label quotes that rule. Prizes are kept for good.
+  - **Behaviour.** It opens whenever the avatar stands in the open in rain or snow (`umbrellaWeather`) and folds away under cover and indoors. It also folds for dancing, so dancing in the rain soaks you. Under an open umbrella an avatar only gets damp, at a quarter of a full soak.
+  - **Rendering.** It hangs from an attachment point on the left hand, so waving with the right still works. Its shaft is held upright and leans in over the head, so the face stays visible from all four views. Speech bubbles rise above it. Picking an umbrella in Your look opens it in the preview for a few seconds.
 
 ### 3e. Lightning and accessibility
 
@@ -164,9 +198,9 @@ Flats still hear the weather, muffled, which makes them cosier. The **indoor fil
 ## 5. Small touches (optional, after the core)
 
 - **Weather chip** in the HUD next to the room name: an SVG icon and a word ("Drizzle"). Hovering shows "Clearing in about 10 min" using `until` and the next slot.
-- **Emotes that respond:** waving in snow sends a puff of flakes, and dancing in the rain makes small splashes.
-- **Weather catalogue items** sold in the Court's season. A rain chain wall piece for flats, a snow-globe table item, and a parasol table for balconies once they exist.
-- **Window wall item** for flats that shows a tiny animated slice of the current sky, so indoor players can see what it's doing outside.
+- **Emotes that respond:** waving in falling snow throws up a puff of flakes from the raised hand, and dancing in the rain splashes around the dancer's feet. Both happen only out in the open (`World.weatherOn`).
+- **Weather catalogue items** on a new Weather shelf. Each piece is sold only in its own seasons (`FurnitureDef.seasons`), and owned pieces stay all year. The Rain Chain is a copper wall piece for spring and autumn, the Snow Globe is a table piece for winter, and the Sun Catcher is a wall piece of coloured glass for summer. The weather state carries the block's `season` in the server's hemisphere. The shop shows "Back in winter" out of season, and `buy` refuses with the same message. A parasol table for balconies waits on balconies. Glass without the glow texture now renders clear, so the snow globe's scene shows through.
+- **Window wall item.** Built: the Cabin Window and Porthole show the live sky.
 
 ---
 
@@ -199,12 +233,18 @@ Flats still hear the weather, muffled, which makes them cosier. The **indoor fil
 2. **Weather model.** `shared/weather.ts`, snapshot field, events and tests. *Acceptance:* every client shows the same condition at the same moment, a server restart doesn't change it, and the simulated year matches the table.
 3. **Visuals.** Sky, light, rain, snow, fog, cloud shadows, wetness, covered tiles, lightning. *Acceptance:* in a storm, two players see the same flash at the same time. No rain falls under the parasol. Someone arriving mid-rain sees puddles already there. Frame time on a mid-range laptop stays within 2 ms of a clear day at Full quality.
 4. **Sound.** Ambience layers, crossfades, indoor muffling, settings. *Acceptance:* rain fades in alongside the visuals. Thunder lags the flash. Going indoors muffles everything within a second. A player who had muted sound before this change hears nothing. A hidden tab makes no sound.
-5. **Small touches**, picked from section 5.
+5. **Small touches**, picked from section 5. *Acceptance:* the umbrella opens in rain and snow and folds under the parasol, and its holder's face stays visible from all four views. A dancer in the rain gets soaked and splashes. A wave in falling snow throws up flakes. Each weather piece sells only in its season, and the server refuses it out of season. *Checks:* `tests/weather.test.ts` covers umbrella weather, soaking, drying and the damp cap under an umbrella. `tests/rules.test.ts` covers seasonal selling and "Back in …" labels, and checks that every season has a piece. A headless Chrome check of `/?showroom&house=court&weather=rain` and `&weather=snow` turned the umbrella through all four views, soaked a dancer and caught a wave's puff. The `/?showroom&theme=weather` check looked at the three pieces.
 
 ---
 
 ## 8. Open questions
 
-- **Real seasons or a game calendar?** Real months tie snow to December, which is pleasant, but players in the southern hemisphere get it in their summer. An alternative is a fast game calendar where a season lasts a week, so everyone sees all four in a month.
+- **Real seasons or a game calendar?** Decided: real seasons. The block's season is the real one for the server's hemisphere (`WEATHER_HEMISPHERE`, north by default), on the meteorological dates: spring from 1 March, summer from 1 June, autumn from 1 September, winter from 1 December. Weather odds and seasonal shop pieces switch on the date itself.
+  - **How it looks** (`shared/seasons.ts`). The look blends over a week either side of each change (`seasonMix`, `seasonLookAt`).
+    - Outdoor trees marked `deciduous` (the Court's plane trees, also in Willow Lane) go fresh green in spring, deep green in summer, orange and gold in autumn, and bare brown-grey in winter.
+    - Other outdoor foliage, such as hedges and potted plants, shifts only slightly. Outdoor grass and meadow fade and warm with the year. Indoor plants never change.
+    - Blossom petals drift in spring and leaves fall in autumn, even on still days. The weather chip's tooltip names the season.
+  - **Previewing.** `?date=YYYY-MM-DD` previews a day's look on one screen (`/?showroom&house=court&date=2026-10-20`). The weather and the shop still follow the real date.
+  - **Southern players** still get the server's seasons. The world is shared, so it has one sky and one season.
 - **Day and night.** Not part of this plan, but the sky and light targets are written per condition so a time-of-day multiplier can be added later without redoing them.
 - **Should weather ever matter?** This plan keeps it cosmetic. A later option is weather-only activities, such as a snowman to build together in the Court that melts when the snow stops.

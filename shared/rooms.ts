@@ -5,11 +5,15 @@ import type { RoomLayout, RoomShape, Rot, WallSegment } from './types';
 import { villageLayout, villageShape } from './village';
 import { lanternHouseLayout, lanternHouseShape } from './lanternHouse';
 import { HOUSES } from './houses';
+import { rooftopLayout, rooftopShape } from './rooftop';
+import { balconyShape } from './balcony';
+import { groundMask } from './ground';
 
 export const WALL_ROW_HEIGHT = 0.5;
 export const DOOR_ROWS = 4; // door opening is 1 slot wide and 2.0 units tall
 
-/** The Court's surfaces: g grass, c cobbles, s gravel, w pond, b planting bed. */
+/** The Court's surfaces (letters from shared/ground.ts): g grass, c cobbles, s gravel, w pond,
+ *  o stepping stones, b planting bed. */
 const COURT_GROUND = [
   'cccccccccccccccc',
   'ccgggggggggggbbb',
@@ -20,7 +24,7 @@ const COURT_GROUND = [
   'ccggggggcggggggg',
   'ccssssssssssgggg',
   'ccsssssssssgwwwg',
-  'ccsssssssssgwwwg',
+  'ccsssssssssgooog', // stepping stones across the pond
   'ccggggggcgggwwgg',
   'bbggggggcggggggg',
   'bbbgggggcgggggbb',
@@ -32,6 +36,8 @@ export const COURT_ID = 'court';
 export const SHAPES: Record<string, RoomShape> = {
   [villageShape.id]: villageShape,
   [lanternHouseShape.id]: lanternHouseShape,
+  [rooftopShape.id]: rooftopShape,
+  [balconyShape.id]: balconyShape,
   // Player homes, one design per kind of settlement (shared/houses.ts).
   ...Object.fromEntries(Object.values(HOUSES).map((h) => [h.shape.id, h.shape])),
   apartment: {
@@ -55,7 +61,7 @@ export const SHAPES: Record<string, RoomShape> = {
     width: 16,
     depth: 14,
     ground: COURT_GROUND,
-    mask: COURT_GROUND.map((row) => row.replace(/[gcs]/g, '#')),
+    mask: groundMask(COURT_GROUND),
     walls: [
       { id: 'n', x: 0, z: 0, axis: 'x', length: 16 },
       { id: 'w', x: 0, z: 0, axis: 'z', length: 14 },
@@ -183,6 +189,7 @@ export const PUBLIC_LAYOUTS: Record<string, () => RoomLayout> = {
   [COURT_ID]: courtLayout,
   [villageShape.id]: villageLayout,
   [lanternHouseShape.id]: lanternHouseLayout,
+  [rooftopShape.id]: rooftopLayout,
 };
 
 /** Items used by defaultApartmentLayout (removed from a new player's inventory). */

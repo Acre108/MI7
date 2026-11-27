@@ -1,4 +1,5 @@
 import type { FurnitureDef, FurnitureSectionId, MaterialDef, ThemeDef, ThemeId } from './types';
+import type { Season } from './weather';
 import { keepsakeFurniture } from './furniture/keepsakes';
 import { cabinFurniture, cabinMaterials } from './furniture/cabin';
 import { seasideFurniture, seasideMaterials } from './furniture/seaside';
@@ -6,9 +7,11 @@ import { gardenFurniture, gardenMaterials } from './furniture/garden';
 import { studioFurniture, studioMaterials } from './furniture/studio';
 import { courtFurniture } from './furniture/court';
 import { villageFurniture } from './furniture/village';
+import { weatherFurniture } from './furniture/weather';
+import { rooftopFurniture } from './furniture/rooftop';
 
 export { PAL } from './furniture/parts';
-export const FURNITURE_LIST: FurnitureDef[] = [...cabinFurniture, ...seasideFurniture, ...gardenFurniture, ...studioFurniture, ...courtFurniture, ...villageFurniture, ...keepsakeFurniture];
+export const FURNITURE_LIST: FurnitureDef[] = [...cabinFurniture, ...seasideFurniture, ...gardenFurniture, ...studioFurniture, ...courtFurniture, ...villageFurniture, ...rooftopFurniture, ...weatherFurniture, ...keepsakeFurniture];
 export const FURNITURE: Record<string, FurnitureDef> = Object.fromEntries(FURNITURE_LIST.map((d) => [d.id, d]));
 
 // ---------------------------------------------------------------- materials
@@ -42,6 +45,7 @@ export const THEME_BY_ID: Record<ThemeId, ThemeDef> = Object.fromEntries(THEMES.
 
 export const FURNITURE_SECTIONS: { id: FurnitureSectionId; name: string; colour: string; set?: ThemeDef }[] = [
   ...THEMES.map((set) => ({ id: set.id, name: set.name, colour: set.colour, set })),
+  { id: 'weather', name: 'Weather', colour: '#8fb3cf' },
   { id: 'keepsakes', name: 'Keepsakes', colour: '#a68cc9' },
 ];
 
@@ -56,3 +60,21 @@ export const STARTER_INVENTORY: Record<string, number> = {
   'pill-sofa': 1, 'log-stool': 2, 'stump-table': 1, 'potted-fern': 1, 'shell-lamp': 1, 'knit-rug': 1, 'botanical-print': 1, 'succulent': 1,
 };
 export const STARTER_MATERIALS = ['oak-planks', 'buttermilk-plaster'];
+
+// ---------------------------------------------------------------- seasonal pieces
+const SEASON_ORDER: Season[] = ['spring', 'summer', 'autumn', 'winter'];
+
+/** Can this piece (or garment) be bought in `season`? Without `seasons` it sells all year. */
+export function inSeason(def: { seasons?: readonly Season[] }, season: Season) {
+  return !def.seasons || def.seasons.includes(season);
+}
+
+/** "Back in winter": the next season, from `season`, when a seasonal piece is sold. */
+export function nextSeasonLabel(def: { seasons?: readonly Season[] }, season: Season): string {
+  const from = SEASON_ORDER.indexOf(season);
+  for (let i = 1; i <= 4; i++) {
+    const s = SEASON_ORDER[(from + i) % 4];
+    if (def.seasons?.includes(s)) return `Back in ${s}`;
+  }
+  return 'Not sold now';
+}

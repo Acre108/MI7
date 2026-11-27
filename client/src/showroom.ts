@@ -2,24 +2,37 @@
 // room, with no server or account needed. Handy when authoring new furniture.
 
 import { FURNITURE_LIST } from '../../shared/catalogue';
-import { checkFloor, checkWall, dims } from '../../shared/placement';
+import { blockedTiles, checkFloor, checkWall, dims } from '../../shared/placement';
+import { findPath } from '../../shared/pathfinding';
 import type { PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot } from '../../shared/types';
 import { randomLook } from '../../shared/avatar';
 import { World } from './render/world';
 import { h } from './ui/dom';
 import { HOUSES } from '../../shared/houses';
 import { SETTLEMENT, SETTLEMENTS } from '../../shared/settlements';
-import { defaultApartmentLayout, SHAPES } from '../../shared/rooms';
+import { defaultApartmentLayout, isFloorTile, PUBLIC_LAYOUTS, SHAPES } from '../../shared/rooms';
+import { RAMP_MS, seasonAt } from '../../shared/weather';
+import { BALCONY_SHAPE_ID, balconyLayout } from '../../shared/balcony';
+import { ROOFTOP_ID } from '../../shared/rooftop';
+
+function sampleBalcony(): RoomLayout {
+  const it = (uid: string, def: string, x: number, z: number) => ({ uid, def, x, z, rot: 0 as const });
+  return { ...balconyLayout(), items: [it('p', 'balcony-parasol', 1, 2), it('c', 'wicker-chair', 3, 2), it('f', 'monstera', 5, 0), it('s', 'potting-bench', 4, 3), it('l', 'lemon-tree', 0, 0)] };
+}
 import { installDebugMenu } from './ui/debugMenu';
 
-/** /?showroom&house=gwern (a settlement id, or a house id such as cottage): that home as a
+/** /?showroom&house=marrowgate (a settlement id, or a house id such as cottage): that home as a
  *  new resident finds it. &turn=1 to 3 starts the view turned, for checking each side. */
-function showHouse(root: HTMLElement, key: string, turns: number) {
+function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
   // 'apartment' is the studio everyone starts in before they pick a settlement.
   const starter = key === 'apartment';
-  const place = starter ? null : SETTLEMENT[key] ?? SETTLEMENTS.find((s) => s.house === key) ?? SETTLEMENTS[0];
-  const shape = place ? HOUSES[place.house].shape : SHAPES.apartment;
-  const layout: RoomLayout = place ? { ...HOUSES[place.house].layout(), floor: place.floor, wall: place.wall } : defaultApartmentLayout();
+  // A balcony previews with a few garden pieces, as an owner might set it out.
+  const previews: Record<string, () => RoomLayout> = { ...PUBLIC_LAYOUTS, [BALCONY_SHAPE_ID]: sampleBalcony };
+  const publicLayout = Object.hasOwn(previews, key) ? previews[key] : undefined;
+  const place = starter || publicLayout ? null : SETTLEMENT[key] ?? SETTLEMENTS.find((s) => s.house === key) ?? SETTLEMENTS[0];
+  const shape = place ? HOUSES[place.house].shape : SHAPES[publicLayout ? key : 'apartment'];
+  const layout: RoomLayout = publicLayout ? publicLayout()
+    : place ? { ...HOUSES[place.house].layout(), floor: place.floor, wall: place.wall } : defaultApartmentLayout();
   root.replaceChildren();
   const stage = h('div', { id: 'stage' });
   // A bar for hopping between homes and turning the view, like the debug menu's list.
@@ -27,16 +40,36 @@ function showHouse(root: HTMLElement, key: string, turns: number) {
   const chip = (label: string, id: string) => h('button', { class: `debug-chip${id === key || (place && id === place.id) ? ' on' : ''}`, type: 'button', onclick: () => go(id) }, label);
   root.append(stage,
     h('div', { class: 'card', style: { position: 'fixed', top: '14px', left: '14px', padding: '10px 14px' } },
-      h('b', null, place ? `${place.home} · ${place.name}` : 'Starter studio flat'),
+      h('b', null, place ? `${place.home} · ${place.name}` : publicLayout ? shape.name : 'Starter studio flat'),
       h('div', { class: 'muted-text' }, `${shape.name} · ${shape.width}×${shape.depth} · Q/E rotate · scroll to zoom`)),
     h('div', { class: 'card debug-switcher' },
       chip('Starter studio', 'apartment'),
+      chip('Courtyard', 'court'),
+      chip('Roof', ROOFTOP_ID),
+      chip('Balcony', BALCONY_SHAPE_ID),
       ...SETTLEMENTS.map((s) => chip(s.name, s.id))));
   const world = new World(stage);
-  world.setRoom(shape, layout);
-  for (let i = 0; i < turns; i++) world.rotateView(1);
-  const { width, depth } = shape;
-  world.addAvatar({ userId: 'a', name: 'Model', avatar: randomLook(0.3), x: Math.floor(width / 2), z: depth - 2, path: [], pathStart: 0, facing: 0.6, state: 'stand' }, 0);
+  world.setRoom(shape, layout, 'a');
+  const turns = (Number.parseInt(params.get('turn') ?? '', 10) || 0) % 4;
+  for (let i = 0; i < turns; i++) world.rotateView(1, true);
+  const [x, z] = previewSpot(shape, layout, params.get('spot'), key === 'court');
+  world.addAvatar({ userId: 'a', name: 'Model', avatar: randomLook(0.3), x, z, path: [], pathStart: 0, facing: 0.6, state: 'stand' }, 0);
+  if (shape.outdoor) {
+    const blocked = blockedTiles(shape, layout);
+    stage.addEventListener('click', (event) => {
+      const from = world.avatarTile('a');
+      const { tile } = world.pick(event.clientX, event.clientY);
+      if (!from || !tile) return;
+      const path = findPath(shape, blocked, from, tile);
+      if (path?.length) world.moveAvatar('a', from, path, 0);
+    });
+  }
+  const kind = params.get('weather');
+  if (kind === 'clear' || kind === 'breezy' || kind === 'rain' || kind === 'snow') {
+    const now = Date.now();
+    world.weather.setWeather({ kind, prev: kind, next: kind, since: now - RAMP_MS, until: now + RAMP_MS,
+      rainbowUntil: 0, season: seasonAt(now), hemisphere: 'north', ground: { wet: kind === 'rain' ? 1 : 0, snow: kind === 'snow' ? 1 : 0 }, at: now });
+  }
   window.addEventListener('keydown', (e) => {
     if (e.key === 'q') world.rotateView(-1);
     if (e.key === 'e') world.rotateView(1);
@@ -46,10 +79,25 @@ function showHouse(root: HTMLElement, key: string, turns: number) {
   installDebugMenu(root);
 }
 
+function previewSpot(shape: RoomShape, layout: RoomLayout, spot: string | null, court: boolean): [number, number] {
+  const door: [number, number] = [shape.door.x, shape.door.z];
+  if (spot === 'door') return door;
+  const target = spot === 'middle' ? [shape.width / 2 - 0.5, shape.depth / 2 - 0.5]
+    : court ? [6, 2] : [Math.floor(shape.width / 2), shape.depth - 2];
+  const blocked = blockedTiles(shape, layout);
+  let best = door, distance = Infinity;
+  for (let z = 0; z < shape.depth; z++) for (let x = 0; x < shape.width; x++) {
+    if (!isFloorTile(shape, x, z) || blocked.has(`${x},${z}`)) continue;
+    const score = (x - target[0]) ** 2 + (z - target[1]) ** 2;
+    if (score < distance) { best = [x, z]; distance = score; }
+  }
+  return best;
+}
+
 export function startShowroom(root: HTMLElement) {
   const params = new URLSearchParams(location.search);
   const home = params.get('house');
-  if (home) return showHouse(root, home, Number(params.get('turn')) || 0);
+  if (home) return showHouse(root, home, params);
   const theme = params.get('theme');
   const defs = FURNITURE_LIST.filter((d) => !theme || d.theme === theme);
   const shape: RoomShape = {

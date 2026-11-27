@@ -1,14 +1,17 @@
-// The render style. 'classic' is the shipped look; 'lowpoly' is the prototype from
-// docs/plan-low-poly-style.md. It is off unless the player turns it on with the HUD's
-// low-poly button (remembered in this browser), the page opts in with ?style=lowpoly,
-// or the /?reference preview switches it.
+// Classic is the shipped look. The HUD remembers the low-poly preference.
+// The URL can also opt into low-poly or illustrative, and /?reference uses low-poly.
 //
 // Geometry, material and texture caches include `styleKey()` in their keys, so the
-// two styles can sit side by side and switching only needs a scene rebuild.
+// styles can sit side by side and switching only needs a scene rebuild.
 
 import { combinationOutcome, QUIZ_COMBINATIONS } from '../../../shared/quizCombinations';
+import { PAL } from '../../../shared/furniture/parts';
 
-export type RenderMode = 'classic' | 'lowpoly';
+export type RenderMode = 'classic' | 'lowpoly' | 'illustrative';
+const params = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
+export const illustrativeEdge = params?.get('edge') === 'graphic' ? 'graphic' : 'soft';
+export const illustrative = () => style.mode === 'illustrative';
+export const gouache = () => illustrative() && params?.get('paint') !== 'off';
 const kikiBouba = QUIZ_COMBINATIONS.find(combo => combo.id === 'kiki-bouba')!;
 let shapeResult: string | null = null;
 export const kikiEdges = () => lowPoly() && shapeResult === 'Kiki';
@@ -37,12 +40,12 @@ export const style = {
 
 const STORE_KEY = 'pc.renderStyle';
 {
-  const params = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
   let saved: string | null = null;
   try { saved = localStorage.getItem(STORE_KEY); } catch { /* private mode */ }
   if (saved === 'lowpoly') style.mode = 'lowpoly';
   // The URL wins over the saved choice, so a shared link shows what it says.
-  if (params?.get('style') === 'lowpoly' || params?.get('style') === 'classic') style.mode = params.get('style') as RenderMode;
+  const requested = params?.get('style');
+  if (requested === 'classic' || requested === 'lowpoly' || requested === 'illustrative') style.mode = requested;
 }
 
 export const lowPoly = () => style.mode === 'lowpoly';
@@ -55,6 +58,7 @@ export function setRenderMode(mode: RenderMode) {
 
 /** Part of every cache key that depends on the style. */
 export function styleKey() {
+  if (illustrative()) return boubaCurves() ? 'ill|bouba' : 'ill';
   if (!lowPoly()) return boubaCurves() ? 'c|bouba' : 'c';
   return `lp|${style.grain}|${Object.entries(style.recolor).join(',')}${kikiEdges() ? '|kiki' : ''}`;
 }
@@ -62,6 +66,7 @@ export function styleKey() {
 /** A part's colour in the current style. A `colour|texture` entry beats a bare colour,
  *  so the knitted rug and the sofa can share a catalogue colour but part ways here. */
 export function tone(hex: string, texture?: string) {
+  if (illustrative()) return illustrativePalette[hex.toLowerCase()] ?? hex;
   if (style.mode !== 'lowpoly') return hex;
   const h = hex.toLowerCase();
   return style.recolor[`${h}|${texture ?? 'plain'}`] ?? style.recolor[h] ?? hex;
@@ -71,10 +76,22 @@ export function tone(hex: string, texture?: string) {
  *  contrast between the sky above and the warm floor bounce below, so tops, sides and
  *  undersides separate. The sun and the lamps (see lamps.ts) do more of the work. */
 export function lightBalance() {
+  if (illustrative()) return { hemi: 0.58, sun: 1.06, sky: '#d3e4ff', ground: '#8883ad', sunColor: '#ffd39a', exposure: 1.02 };
   return style.mode === 'lowpoly'
     ? { hemi: 0.5, sun: 0.8, sky: '#fff1de', ground: '#a97c5f', sunColor: '#ffd6a6', exposure: 1.15 }
     : { hemi: 1, sun: 1, sky: '#fff6e8', ground: '#d9bfa3', sunColor: '#fff0d6', exposure: 1.05 };
 }
+
+const illustrativePalette: Record<string, string> = {
+  [PAL.fern]: '#3d783e', [PAL.leaf]: '#579246', [PAL.moss]: '#7c9c42',
+  [PAL.sage]: '#709b58', [PAL.mint]: '#65a88e', [PAL.bark]: '#845034',
+  [PAL.coral]: '#d8533c', [PAL.tomato]: '#b63938', [PAL.terracotta]: '#bd6042',
+  [PAL.peach]: '#d98b62', [PAL.blush]: '#ca6485', [PAL.rose]: '#c05470',
+  [PAL.butter]: '#f5bd46', [PAL.lemon]: '#e8ac28', [PAL.lilac]: '#9270bc', [PAL.plum]: '#75549d',
+  [PAL.sea]: '#33889a', [PAL.sky]: '#5e9fc6', [PAL.powder]: '#80aac6', [PAL.navy]: '#425b80',
+  [PAL.oak]: '#ae7040', [PAL.honey]: '#c48b52', [PAL.walnut]: '#825035',
+  [PAL.brass]: '#c5943b', [PAL.charcoal]: '#494354',
+};
 
 /** The sample apartment's palette: sage, honey, dusty rose and plum. Maps the starter
  *  items' catalogue colours; only the /?reference preview turns it on. */

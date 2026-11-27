@@ -29,6 +29,8 @@ Environment variables: `PORT` (default 8787) and `DB_FILE` (default `data/pebble
 
 **Showroom.** Open `/?showroom` (or `/?showroom&theme=seaside`, `&floor=terrazzo`, `&wall=fern-paper`) to see every catalogue item laid out in one room, with no server or account needed. It's the quickest way to check a new model.
 
+**Illustrative style preview.** Open `/?showroom&house=court&style=illustrative&time=12:00&weather=clear` or `/?showroom&house=marrowgate&style=illustrative&time=12:00`. Use `style=classic` for the baseline, or add `paint=off` to preview the illustrative palette and lighting with the standard surface patterns. Add `edge=graphic` for a sharper light transition. Use Q/E to rotate and `spot=door` or `spot=middle` to reposition the avatar. For wet surfaces at dusk, set `weather=rain&time=19:00` in the Court preview.
+
 **Region map.** Open `/?settle` to see the settlement picker's 3D map with no server (`/?settle=1` to `3` start it turned, for checking each side). Open `/?showroom&house=gwern` (any settlement id, or `flat`, `terrace`, `cottage`, `farmhouse`) to see a furnished home, with `&turn=1` to `3` for the other sides.
 
 **Debug menu.** On the dev server, or with `?debug` in the address (remembered until `?debug=off`), a Debug button sits at the top of the game and the house previews; the `` ` `` key opens it too, and `?debug=menu` opens it straight away. It links to a preview of every house in every settlement, the starter studio, the region map and the showroom (`client/src/ui/debugMenu.ts`).

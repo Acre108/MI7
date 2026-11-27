@@ -1,9 +1,10 @@
 // Tokens, inventory and set bonuses. All grants happen here, on the server.
 
-import { FURNITURE, MATERIALS, THEMES } from '../shared/catalogue';
+import { FURNITURE, inSeason, MATERIALS, nextSeasonLabel, THEMES } from '../shared/catalogue';
+import type { Season } from '../shared/weather';
 import { PETS } from '../shared/pets';
 import { FINISH_LIST } from '../shared/finishes';
-import { GARMENTS } from '../shared/clothing';
+import { canWear, GARMENTS, shopSource } from '../shared/clothing';
 import type { Reward, UserProfile } from '../shared/types';
 import type { UserData, UserRow } from './store';
 
@@ -71,7 +72,20 @@ export function grant(d: UserData, r: { tokens: number; items?: string[]; materi
   return { tokens, items, materials, garments, finishes, bonusItems, label: r.label, multiplier: r.multiplier ?? 1 };
 }
 
-export function buy(d: UserData, id: string, kind: 'item' | 'material' | 'pet'): string | null {
+/** `season` is the block's current season: seasonal pieces only sell in theirs. */
+export function buy(d: UserData, id: string, kind: 'item' | 'material' | 'pet' | 'garment', season: Season): string | null {
+  if (kind === 'garment') {
+    const g = GARMENTS.find(x => x.id === id);
+    if (!g) return 'Unknown garment';
+    if (canWear(g, d.wardrobe ?? [])) return 'You already own that';
+    const sale = shopSource(g);
+    if (!sale) return `Not for sale: ${(g.availability as { label: string }).label.toLowerCase()}`;
+    if (!sale.seasons.includes(season)) return `Not in season: ${sale.label.toLowerCase()}`;
+    if (d.tokens < sale.shop) return 'Not enough pebbles';
+    d.tokens -= sale.shop;
+    (d.wardrobe ??= []).push(g.id);
+    return null;
+  }
   if (kind === 'pet') {
     const pet = PETS.get(id);
     if (!pet) return 'Unknown pet';
@@ -84,6 +98,7 @@ export function buy(d: UserData, id: string, kind: 'item' | 'material' | 'pet'):
     const def = FURNITURE[id];
     if (!def) return 'Unknown item';
     if (def.price === null) return def.source ? `Not for sale: ${def.source.label.toLowerCase()}` : 'Not for sale';
+    if (!inSeason(def, season)) return `Not in season: ${nextSeasonLabel(def, season).toLowerCase()}`;
     if (d.tokens < def.price) return 'Not enough pebbles';
     d.tokens -= def.price;
     addItem(d, id);

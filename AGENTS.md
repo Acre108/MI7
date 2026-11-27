@@ -16,7 +16,7 @@ How the renderer copes (`client/src/render/world.ts`):
 Rules that follow from this:
 
 1. **Put walls only on the north and west edges.** An x-axis wall goes at `z: 0` and a z-axis wall at `x: 0`. A wall anywhere else blocks the view instead of cutting away. The door's first step (`Game.enter`) relies on the same rule. The `room shapes follow the rotation rules` test in `tests/rooms.test.ts` enforces it. If a location needs an enclosed south or east side, change the wall model and that test first.
-2. **Close the open edges with something low.** Use a hedge, fence or the diorama base's lip, not a wall. The Court's hedge (`setRoom`) is the example to follow. Open edges come to the front when the view turns.
+2. **Close the open edges with something low.** Use a hedge, fence or the diorama base's lip, not a wall. The Court's hedge (`setRoom`) is the example to follow. Set `edge: 'railing'` for a waist-high railing instead, as the Roof Terrace and balconies do. Every side without a wall gets one, the west included. Open edges come to the front when the view turns.
 3. **Make buildings and big structures furniture.** Floor items with an accurate `height` let the fade work. Set `height` to the model's real top, roof and chimney included. An under-reported height means the building never fades and hides the player.
 4. **Model all four sides.** Give buildings finished backs and sides, roofs on every face, and no flat cardboard fronts. Don't rely on something visible from one side only, such as a sign's text, to tell players anything.
 5. **Keep tall pieces indoors near the back walls.** Indoor furniture never fades, so an item taller than about 1.8 in the middle of a flat hides things in two of the four views.
@@ -26,7 +26,7 @@ Rules that follow from this:
    - It blocks walking except at those doorways (`wallBetween`), and furniture can't straddle it.
    - Keep the tiles on both sides of each doorway clear.
    - Name the rooms in `areas`. Each area can have its own `floor`, and the room card shows which room the player is in.
-8. **Outdoor shapes need ground data.** Set `outdoor: true` and give every row of `ground` the shape's full width. Keep water and planting beds out of `mask`, so they're drawn but nobody walks on them.
+8. **Outdoor shapes need ground data.** Set `outdoor: true` and give every row of `ground` the shape's full width. Build `mask` with `groundMask(ground)`, so water and planting beds are drawn but nobody walks on them. The letters and their rules come from `shared/ground.ts` (see "Outdoor ground lives in one table" below). Up high, set `wind` above 1 for a windier place. Use `decorThemes` to limit which shelves an owner can place, as balconies do.
 
 ### Checking a new location
 
@@ -45,6 +45,45 @@ Rules that follow from this:
   The same file checks the shape rules for every room: rule 1, ground data, water and beds off the walkable mask, and areas that don't overlap.
 - Run `npm test`.
 
+## Outdoor ground lives in one table
+
+Every kind of outdoor ground is a row in `GROUND` in `shared/ground.ts`. Grass, meadow, cobbles, flagstones, gravel, dirt, decking, sand, water, stepping stones, flower beds and vegetable patches are all there. Each row sets the rules:
+- whether people can walk on it
+- how often puddles gather
+- whether grass and insects grow there
+- whether it's water, and whether that water has stepping stones
+- whether its soil is drawn raised
+
+The mask, the renderer and the weather all read these rules. Never check a ground letter by hand. Ask the table, with `groundAtTile(shape, x, z)` or `GROUND[letter]`.
+
+- **Laying out an area.** Write its `ground` rows in letters from the table, and set `mask: groundMask(ground)`. Don't list walkable letters yourself.
+- **Adding a kind.** It takes three steps:
+  1. Add its letter to `GroundKind`.
+  2. Add a row to `GROUND`.
+  3. Add a texture recipe to `groundTexture` in `client/src/render/textures.ts`. The build fails if a kind has no recipe.
+- **What the tests check.** `tests/rooms.test.ts`:
+  - checks the table's rules: only water with stepping stones is walkable, puddles only form where people walk, and raised soil isn't walked on
+  - checks every area's letters and mask against the table
+  - fails if a kind isn't laid out in any area, so put each new kind somewhere
+
+## Air doodads live in one table
+
+Butterflies, bees, dragonflies, moths and fireflies are air doodads, defined in `AIR_DOODADS` in `shared/airDoodads.ts`. Each kind sets:
+- how common it is in each season
+- whether it flies by day or by night
+- whether it lives over growing ground or over water
+- how high it flies
+
+`airPresence` combines the real season, the time of day and the weather (rain and snow keep everything in). The renderer, `client/src/render/airDoodads.ts`, gives each kind its wings, body and flight, and flies it in a small loop over its own patch. Each patch of growing ground gets a day flyer and a night flyer, and each patch of water gets a dragonfly. They're scenery: nothing is saved or sent.
+
+- **Adding a kind.** Add it to `AirKind` and `AIR_DOODADS`, give it a look in the renderer, and add it to the day or night rotation there.
+- **What the tests check.** `tests/weather.test.ts` checks that:
+  - day flyers sleep at night and night flyers sleep by day
+  - rain keeps everything in
+  - nothing flies in winter
+  - something lives over the water
+- **Previewing.** Use `?date=YYYY-MM-DD&time=HH:MM` in the showroom, for example `/?showroom&house=court&date=2026-07-15&time=23:00` for a summer night's fireflies.
+
 ## Natural parts stay rounded
 
 The low-poly style facets every part except natural ones. Give `role: 'natural'` to each part that grows or comes from the ground: leaves, stems, trunks, branches, flowers, fruit and soil.
@@ -55,6 +94,7 @@ The low-poly style facets every part except natural ones. Give `role: 'natural'`
 - **The test checks foliage.** A test in `tests/finishes.test.ts` fails if a part with `t: 'leaf'` isn't natural. It doesn't catch trunks, flowers or fruit, so mark those yourself.
 - **Finishes skip natural parts.** Never add `'natural'` to a finish's `roles`.
 - **Check it in the showroom.** Open `/?showroom&style=lowpoly` and turn the item through all four views. The plant should read as soft against the faceted furniture.
+- **Leaves turn with the real seasons outdoors.** Mark a tree `deciduous: true` if it drops its leaves, as the Court's plane tree does. Its `t: 'leaf'` parts then go orange in autumn and bare in winter. Other leafy outdoor items shift only slightly, and indoor plants stay green. The colours live in `SEASON_LOOK` in `shared/seasons.ts`. Preview a date with `?date=YYYY-MM-DD`.
 
 ## Adding a minigame
 

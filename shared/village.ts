@@ -1,16 +1,25 @@
+import { groundMask } from './ground';
 import type { PlacedItem, RoomLayout, RoomShape, Rot } from './types';
 
 const width = 48, depth = 18;
+// Letters from shared/ground.ts. The lane is cobbled, with flagstone pavement in front of
+// the shops and gravel round the market. A dirt footpath runs west to a wildflower meadow,
+// and the duck pond has a little sandy beach.
 const ground = Array.from({ length: depth }, (_, z) => Array.from({ length: width }, (_, x) => {
-  if (((x - 38) / 5) ** 2 + ((z - 14) / 2.4) ** 2 < 1) return 'w';
+  const pond = ((x - 38) / 5) ** 2 + ((z - 14) / 2.4) ** 2;
+  if (pond < 1) return 'w';
   if (z >= 7 && z <= 9) return 'c';
-  if ((z >= 5 && z <= 11) || (x >= 17 && x <= 29 && z <= 16) || (z === 14 && x <= 17)) return 's';
+  if (z === 5 || z === 6) return 'p';
+  if (z === 14 && x <= 17) return 'e';
+  if ((z >= 5 && z <= 11) || (x >= 17 && x <= 29 && z <= 16)) return 's';
+  if (pond < 1.9) return 'a';
+  if (z >= 15 && x <= 15) return 'f';
   return 'g';
 }).join(''));
 
 export const villageShape: RoomShape = {
   id: 'willow-lane', name: 'Willow Lane', width, depth, outdoor: true, ground,
-  mask: ground.map(row => row.replace(/[cgs]/g, '#')),
+  mask: groundMask(ground),
   walls: [{ id: 'gate', x: 0, z: 7, axis: 'z', length: 3 }],
   wallRows: 5, door: { wall: 'gate', u: 1, x: 0, z: 8 }, capacity: 30,
   followPlayer: true,

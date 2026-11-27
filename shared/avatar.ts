@@ -1,5 +1,5 @@
 import type { AvatarLook, BodyKind, BottomStyle, HairStyle, TopStyle } from './types';
-import { BOTTOMS, canWear, GARMENTS, HATS, NECKWEAR, TOPS } from './clothing';
+import { BOTTOMS, canWear, GARMENTS, HATS, NECKWEAR, TOPS, UMBRELLAS } from './clothing';
 
 export const SKIN_TONES = ['#ffe0c7', '#f6c9a5', '#e8b08a', '#cf9168', '#a96e4c', '#7f5038'];
 export const BODY_KINDS: BodyKind[] = ['human', 'alien', 'robot'];
@@ -43,7 +43,8 @@ export function validLook(l: unknown): l is AvatarLook {
     && TOPS.some(g => g.id === a.top) && CLOTH_COLOURS.includes(a.topColor)
     && BOTTOMS.some(g => g.id === a.bottom) && CLOTH_COLOURS.includes(a.bottomColor)
     && (a.neck === undefined || NECKWEAR.some(g => g.id === a.neck))
-    && (a.hat === undefined || HATS.some(g => g.id === a.hat));
+    && (a.hat === undefined || HATS.some(g => g.id === a.hat))
+    && (a.umbrella === undefined || a.umbrella === 'none' || UMBRELLAS.some(g => g.id === a.umbrella));
 }
 
 /** Called after shape validation, so each equipped ID already belongs to its slot. */

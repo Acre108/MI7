@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { coveredTiles } from '../shared/placement';
 import { courtLayout, SHAPES } from '../shared/rooms';
 import {
-  blendFx, groundAt, kindForSlot, RAMP_MS, seasonAt, SEASON_ODDS, SLOT_MS, WEATHER_EDGES, WEATHER_KINDS,
+  blendFx, groundAt, kindForSlot, RAMP_MS, seasonAt, SEASON_ODDS, SLOT_MS, SOAK, stepSoak, umbrellaWeather, WEATHER_EDGES, WEATHER_FX, WEATHER_KINDS, windAloft,
   weatherIntensity, weatherMix, weatherSlotAt, type WeatherKind,
 } from '../shared/weather';
 
@@ -86,4 +86,123 @@ test('canopies and eaves keep the rain off', () => {
   for (const t of ['7,7', '8,8', '9,9', '3,7', '5,9']) assert.ok(covered.has(t), `${t} is sheltered`);
   assert.ok(!covered.has('10,5') && !covered.has('6,12'), 'open lawn gets rained on');
   assert.equal(coveredTiles(court, { ...layout, items: [] }).has('8,8'), false, 'no parasol, no shelter');
+});
+
+test('the weather state carries the season in the server\'s hemisphere', () => {
+  const jan = Date.UTC(2026, 0, 15);
+  assert.equal(weatherSlotAt(jan, WX).season, 'winter');
+  assert.equal(weatherSlotAt(jan, { ...WX, hemisphere: 'south' }).season, 'summer');
+  // A slot never straddles a month change, so the season can't change mid-slot.
+  const lastSlotOfFeb = Date.UTC(2026, 2, 1) - 1;
+  assert.equal(weatherSlotAt(lastSlotOfFeb, WX).season, seasonAt(weatherSlotAt(lastSlotOfFeb, WX).since));
+});
+
+test('umbrellas go up in rain and snow, and only rain soaks people', () => {
+  for (const k of WEATHER_KINDS) {
+    const fx = WEATHER_FX[k];
+    assert.equal(umbrellaWeather(fx), fx.rain > 0 || fx.snow > 0, `${k}: umbrella weather`);
+  }
+  const storm = blendFx({ storm: 1 }), snow = blendFx({ snow: 1 });
+  const soakFor = (seconds: number, fx = storm, exposed = true, umbrella = 0, from = 0) => {
+    let s = from;
+    for (let t = 0; t < seconds; t += 0.1) s = stepSoak(s, fx, exposed, umbrella, 0.1);
+    return s;
+  };
+  // Out in a storm with no umbrella: soaked through in about 1 / SOAK.rate seconds.
+  assert.ok(soakFor(0.5 / SOAK.rate) > 0.4 && soakFor(0.5 / SOAK.rate) < 0.6, 'half soaked halfway');
+  assert.equal(soakFor(1.2 / SOAK.rate), 1, 'soaked through');
+  // An umbrella keeps it to splashed legs, however long the rain lasts.
+  const underUmbrella = soakFor(10 / SOAK.rate, storm, true, 1);
+  assert.ok(Math.abs(underUmbrella - SOAK.underUmbrella) < 0.02, `damp, not soaked, under an umbrella (${underUmbrella})`);
+  // Shelter, snow and indoors all dry people off.
+  assert.ok(soakFor(10, storm, false, 0, 1) < 1, 'drying under cover');
+  assert.ok(soakFor(10, snow, true, 0, 1) < 1, 'snow does not soak');
+  assert.equal(soakFor(1.2 / SOAK.dry, storm, false, 0, 1), 0, 'dry again in about a minute');
+  // Opening an umbrella when already soaked lets them dry down to damp.
+  const dried = soakFor(2 / SOAK.dry, storm, true, 1, 1);
+  assert.ok(Math.abs(dried - SOAK.underUmbrella) < 0.02, `dries to damp under an umbrella (${dried})`);
+});
+
+test('up high it is windier, never past full strength, and the Court is unchanged', () => {
+  for (const k of WEATHER_KINDS) {
+    const base = blendFx({ [k]: 1 });
+    assert.deepEqual(windAloft({ ...base }, 1), base, `${k}: the Court's wind is the forecast's`);
+    const high = windAloft({ ...base }, 1.6);
+    assert.ok(high.wind >= base.wind && high.wind <= 1, `${k}: windier, up to full strength`);
+    assert.ok(high.leaves >= base.leaves && high.leaves <= 1, `${k}: as many leaves or more`);
+    assert.deepEqual([high.rain, high.snow, high.cloud], [base.rain, base.snow, base.cloud], `${k}: only the wind changes`);
+  }
+  assert.ok(windAloft(blendFx({ cloudy: 1 }), 1.6).leaves > 0, 'a breezy roof blows a few leaves about');
+});
+
+// ---------------------------------------------------------------- real seasons
+
+test('seasons follow the real calendar, flip for the south, and blend across each change', async () => {
+  const { SEASON_BLEND_DAYS, SEASON_LOOK, SEASONS, seasonLookAt, seasonMix } = await import('../shared/seasons');
+  const DAY = 24 * 60 * 60 * 1000;
+  // Meteorological seasons: winter Dec–Feb, spring Mar–May, summer Jun–Aug, autumn Sep–Nov.
+  const months = ['winter', 'winter', 'spring', 'spring', 'spring', 'summer', 'summer', 'summer', 'autumn', 'autumn', 'autumn', 'winter'];
+  months.forEach((s, m) => {
+    const mid = Date.UTC(2026, m, 15);
+    assert.equal(seasonAt(mid), s, `month ${m + 1} is ${s}`);
+    assert.deepEqual(seasonMix(mid), { [s]: 1 }, `mid-${s} shows only ${s}`);
+    assert.equal(weatherSlotAt(mid, WX).season, s, 'the weather state carries the real season');
+    assert.equal(seasonAt(mid, 'south'), months[(m + 6) % 12], 'the southern hemisphere is six months on');
+  });
+  // Across a change the weights always sum to 1 and move without jumps.
+  for (const change of [Date.UTC(2026, 2, 1), Date.UTC(2026, 5, 1), Date.UTC(2026, 8, 1), Date.UTC(2026, 11, 1)]) {
+    let prev: Record<string, number> | null = null;
+    for (let t = change - (SEASON_BLEND_DAYS + 1) * DAY; t <= change + (SEASON_BLEND_DAYS + 1) * DAY; t += 6 * 60 * 60 * 1000) {
+      const mix = seasonMix(t) as Record<string, number>;
+      assert.ok(Math.abs(Object.values(mix).reduce((a, b) => a + b, 0) - 1) < 1e-9, 'weights sum to 1');
+      if (prev) for (const s of new Set([...Object.keys(mix), ...Object.keys(prev)])) {
+        assert.ok(Math.abs((mix[s] ?? 0) - (prev[s] ?? 0)) < 0.03, `${s} changes gradually around ${new Date(change).toISOString().slice(0, 10)}`);
+      }
+      prev = mix;
+    }
+    const before = seasonAt(change - DAY), after = seasonAt(change);
+    assert.equal((seasonMix(change - 1) as Record<string, number>)[after] > 0.49, true, 'half way on the day itself');
+    assert.ok(((seasonMix(change - 1) as Record<string, number>)[before] ?? 0) > 0.49);
+  }
+  // The look: trees turn and go bare in autumn and winter, petals drift in spring, nothing in winter.
+  for (const cold of ['autumn', 'winter'] as const) for (const warm of ['spring', 'summer'] as const) {
+    assert.ok(SEASON_LOOK[cold].deciduous.amount > SEASON_LOOK[warm].deciduous.amount, `${cold} changes the trees more than ${warm}`);
+  }
+  assert.ok(SEASONS.every((s) => SEASON_LOOK[s].deciduous.amount >= SEASON_LOOK[s].evergreen.amount), 'evergreens change less than trees that drop their leaves');
+  assert.ok(SEASON_LOOK.spring.drift.amount > 0 && SEASON_LOOK.autumn.drift.amount > SEASON_LOOK.spring.drift.amount, 'petals in spring, more leaves in autumn');
+  assert.equal(SEASON_LOOK.winter.drift.amount, 0, 'nothing drifts in winter');
+  // Mid-season the look is exactly that season's; blended looks lie between.
+  assert.deepEqual(seasonLookAt(Date.UTC(2026, 9, 15)).deciduous, SEASON_LOOK.autumn.deciduous);
+  const edge = seasonLookAt(Date.UTC(2026, 10, 30));
+  const [lo, hi] = [SEASON_LOOK.autumn.deciduous.amount, SEASON_LOOK.winter.deciduous.amount].sort((a, b) => a - b);
+  assert.ok(edge.deciduous.amount > lo && edge.deciduous.amount < hi, 'late November is between autumn and winter');
+});
+
+// ---------------------------------------------------------------- air doodads
+
+test('air doodads follow the seasons, the time of day and the weather', async () => {
+  const { AIR_DOODADS, AIR_KINDS, airPresence } = await import('../shared/airDoodads');
+  const { SEASONS } = await import('../shared/seasons');
+  const NOON = 1, MIDNIGHT = 0;
+  for (const kind of AIR_KINDS) {
+    const def = AIR_DOODADS[kind];
+    for (const s of SEASONS) assert.ok(def.seasons[s] >= 0 && def.seasons[s] <= 1, `${kind}: ${s} is a share`);
+    assert.ok(def.height > 0.2 && def.height < 1.5, `${kind}: flies at a sensible height`);
+    // Day flyers are out at noon and not at midnight; night flyers the other way round.
+    const best = SEASONS.reduce((a, b) => (def.seasons[b] > def.seasons[a] ? b : a));
+    const noon = airPresence(kind, { [best]: 1 }, NOON, 0), night = airPresence(kind, { [best]: 1 }, MIDNIGHT, 0);
+    assert.ok(def.hours === 'day' ? noon > 0.5 && night === 0 : night > 0.5 && noon === 0, `${kind} keeps ${def.hours} hours`);
+    // Rain and snow keep everything in.
+    assert.equal(airPresence(kind, { [best]: 1 }, def.hours === 'day' ? NOON : MIDNIGHT, 1), 0, `${kind} shelters from the rain`);
+  }
+  // Nothing flies in winter, and fireflies are a summer thing.
+  for (const kind of AIR_KINDS) assert.equal(AIR_DOODADS[kind].seasons.winter, 0, `no ${kind}s in winter`);
+  assert.ok(AIR_DOODADS.firefly.seasons.summer > AIR_DOODADS.firefly.seasons.spring);
+  // Something is about by day and by night in summer, and only water kinds live over water.
+  assert.ok(AIR_KINDS.some((k) => AIR_DOODADS[k].hours === 'day' && AIR_DOODADS[k].seasons.summer > 0.5));
+  assert.ok(AIR_KINDS.some((k) => AIR_DOODADS[k].hours === 'night' && AIR_DOODADS[k].seasons.summer > 0.5));
+  assert.ok(AIR_KINDS.some((k) => AIR_DOODADS[k].habitat === 'water'), 'something lives over the ponds');
+  // Late November: autumn turning to winter, so butterflies are rare.
+  const { seasonMix } = await import('../shared/seasons');
+  assert.ok(airPresence('butterfly', seasonMix(Date.UTC(2026, 10, 27)), NOON, 0) < airPresence('butterfly', { summer: 1 }, NOON, 0) / 2);
 });

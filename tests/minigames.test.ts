@@ -6,6 +6,7 @@ import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
 import type { WebSocket } from 'ws';
 import { FURNITURE, FURNITURE_LIST } from '../shared/catalogue';
+import { prizeGarments, prizeSource } from '../shared/clothing';
 import { CHIMES_GAME, MINIGAMES, minigameCard, chimesRoundSeconds } from '../shared/minigames';
 import { Game } from '../server/game';
 import { GAME_OPS, releasePlayer, sweepSessions } from '../server/minigames';
@@ -111,6 +112,29 @@ test('Wind Chimes: a perfect run plays every round, pays by tune length, and win
   assert.equal(u.tokens, paid);
   // A second perfect run pays pebbles but not the prize again.
   assert.deepEqual(playPerfectly(u, 'chimer').res.reward!.items, []);
+});
+
+test('minigame garment prizes: the label and card quote the rule, and only reaching it wins', () => {
+  for (const g of MINIGAMES) {
+    const garments = prizeGarments('minigame', g.id);
+    if (!g.garmentRule) { assert.deepEqual(garments, [], `${g.id}: a garment prize needs a garmentRule`); continue; }
+    assert.ok(garments.length, `${g.id}: garmentRule but no garment names this game`);
+    const threshold = String(g.rules[g.garmentRule]);
+    for (const w of garments) assert.ok(prizeSource(w)!.label.includes(threshold), `${w.id}: the label quotes ${g.garmentRule} (${threshold})`);
+    assert.ok(minigameCard(g).howTo.includes(threshold), `${g.id}: the card quotes the garment threshold`);
+  }
+  // Wind Chimes: the full tune wins the umbrella; stopping at the furniture prize doesn't.
+  const umbrella = prizeGarments('minigame', CHIMES_GAME.id).map(w => w.id);
+  const u = user(0);
+  assert.deepEqual(playPerfectly(u, 'brolly').res.reward!.garments, umbrella, 'a full tune wins the umbrella');
+  assert.deepEqual(playPerfectly(u, 'brolly').res.reward!.garments, [], 'only once');
+  const short = user(0);
+  const s = startChimes('short', 0);
+  let tune = s.tune, now = 0;
+  while (tune.length < C.prizeLength + 1) { now += 1000; tune = playChimes(short, 'short', s.sessionId, tune, now).tune!; }
+  const res = endChimes(short, 'short', s.sessionId);
+  assert.deepEqual(res.reward!.items, [CHIMES_GAME.prize], 'the furniture prize is won');
+  assert.deepEqual(res.reward!.garments, [], 'but not the umbrella, short of the full tune');
 });
 
 test('Wind Chimes: a wrong note or a late answer ends the game, paying for the best tune so far', () => {

@@ -6,6 +6,7 @@ import { FURNITURE, MATERIALS } from '../../../shared/catalogue';
 import { positionAlong } from '../../../shared/pathfinding';
 import { footprintCentre, dims } from '../../../shared/placement';
 import { WALK_SPEED } from '../../../shared/protocol';
+import { stepSoak, umbrellaWeather } from '../../../shared/weather';
 import { DOOR_ROWS, isFloorTile, WALL_ROW_HEIGHT } from '../../../shared/rooms';
 import type { AvatarLook, FurnitureDef, Occupant, Partition, PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot, WallSegment } from '../../../shared/types';
 import { PetView } from './pets';
@@ -15,10 +16,15 @@ import { fitWindowLight } from './windows';
 import { facet } from './lowpoly';
 import { borderTexture } from './lowpolyTextures';
 import { buildFurniture, ghostMaterial, materialFor } from './models';
-import { lightBalance, lowPoly, styleKey, styleRadius, tone } from './style';
+import { illustrative, lightBalance, lowPoly, styleKey, styleRadius, tone } from './style';
+import { illustrativeMaterial } from './illustrative';
 import { edgeTexture, facadeTexture, groundTexture, materialTexture } from './textures';
 import { outdoorMaterial, WeatherView } from './weather';
+import { GROUND, groundAtTile, isGroundKind, type GroundKind } from '../../../shared/ground';
 import { dayLook, sunOffset } from './daylight';
+import { Grass } from './grass';
+import { Pond } from './pond';
+import { AirDoodads } from './airDoodads';
 
 const WALL_T = 0.22;
 const ELEVATION = THREE.MathUtils.degToRad(33);
@@ -50,6 +56,11 @@ interface AvatarView {
   facing: number;
   targetFacing: number;
   sitAfter: { y: number; facing: number } | null;
+  /** How rain-soaked they look (0–1), and when their dancing feet next splash. */
+  soak: number;
+  splashIn: number;
+  /** Seconds until a wave in the snow throws up its puff (the hand is up by then). */
+  puffIn: number;
 }
 
 export class World {
@@ -59,6 +70,9 @@ export class World {
   camera: THREE.OrthographicCamera;
   private clock = new THREE.Clock();
   private roomGroup = new THREE.Group();
+  private grass: Grass | null = null;
+  /** Butterflies, bees, dragonflies, moths and fireflies, by season and time of day. */
+  private insects: AirDoodads | null = null;
   private itemGroup = new THREE.Group();
   private avatarGroup = new THREE.Group();
   private sun: THREE.DirectionalLight;
@@ -68,7 +82,7 @@ export class World {
   weather: WeatherView;
   /** Server clock minus local clock, so the weather lines up for everyone. */
   serverOffset = 0;
-  private waterTex: THREE.Texture | null = null;
+  private pond: Pond | null = null;
   private shape: RoomShape | null = null;
   private layout: RoomLayout | null = null;
   private floorMesh: THREE.Mesh | null = null;
@@ -86,6 +100,8 @@ export class World {
   private focus = new THREE.Vector3();
   /** See-through copies of materials, for tall outdoor items between the camera and the view. */
   private fadeMats = new Map<THREE.Material, THREE.Material>();
+  private occluderBounds = new WeakMap<THREE.Group, THREE.Box3>();
+  private avatarSightline = new THREE.Ray();
   private localAvatar = '';
   private pan = new THREE.Vector2();
   private az = Math.PI / 4;
@@ -191,9 +207,13 @@ export class World {
     this.camera.updateProjectionMatrix();
   }
 
-  rotateView(dir: 1 | -1) {
+  rotateView(dir: 1 | -1, instant = false) {
     this.viewStep = (this.viewStep + dir + 4) % 4;
     this.azTarget += (dir * Math.PI) / 2;
+    if (instant) {
+      this.az = this.azTarget;
+      this.updateCamera();
+    }
   }
 
   zoomBy(f: number) {
@@ -232,6 +252,13 @@ export class World {
   }
 
   private buildRoom(shape: RoomShape, layout: RoomLayout) {
+    for (const material of [this.floorMat, this.wallFaceMat, this.partitionFaceMat]) illustrativeMaterial(material);
+    this.grass?.dispose();
+    this.grass = null;
+    this.insects?.dispose();
+    this.insects = null;
+    this.pond?.dispose();
+    this.pond = null;
     this.roomGroup.clear();
     this.wallFaces = [];
     this.wallGroups.clear();
@@ -240,46 +267,72 @@ export class World {
 
     const W = shape.width, D = shape.depth, H = shape.wallRows * WALL_ROW_HEIGHT;
 
-    // A chunky diorama base under the floor. Outdoors it reaches further, to hold the hedge.
+    // A chunky diorama base under the floor. Outdoors it reaches further, to hold the hedge
+    // or railing, on the west too when that side is open.
     const ex = shape.outdoor ? 0.7 : 0;
-    const base = new THREE.Mesh(roomBox(W + WALL_T + 0.3 + ex, 0.5, D + WALL_T + 0.3 + ex, 0.12, 3),
+    const openWest = !!shape.outdoor && !shape.walls.some((w) => w.axis === 'z');
+    const exW = openWest ? 0.5 : 0;
+    const base = new THREE.Mesh(roomBox(W + WALL_T + 0.3 + ex + exW, 0.5, D + WALL_T + 0.3 + ex, 0.12, 3),
       new THREE.MeshStandardMaterial({ color: shape.outdoor ? '#cdb594' : lowPoly() ? '#e3c69d' : '#ead6bb', roughness: 0.9 }));
-    base.position.set(W / 2 - WALL_T / 2 + 0.075 + ex / 2, -0.25 - 0.001, D / 2 - WALL_T / 2 + 0.075 + ex / 2);
+    base.position.set(W / 2 - WALL_T / 2 + 0.075 + (ex - exW) / 2, -0.25 - 0.001, D / 2 - WALL_T / 2 + 0.075 + ex / 2);
     base.receiveShadow = true;
     this.roomGroup.add(base);
 
     // Floor tiles (supports masked shapes): one textured plane per row run.
-    this.waterTex = null;
     if (shape.ground) {
-      // Outdoors: one mesh per surface (grass, cobbles, gravel, beds, pond).
-      for (const kind of new Set(shape.ground.join(''))) {
-        const geo = this.tileRuns(shape, (x, z) => shape.ground![z]?.[x] === kind);
-        let mat: THREE.Material;
-        if (kind === 'w') {
-          this.waterTex = groundTexture('w');
-          mat = new THREE.MeshStandardMaterial({ map: this.waterTex, roughness: 0.12, metalness: 0.05 });
-        } else mat = outdoorMaterial(new THREE.MeshStandardMaterial({ map: groundTexture(kind), roughness: 0.95 }));
+      // What each letter means comes from shared/ground.ts. Water is drawn as a pond with
+      // its `under` ground beneath the shore; everything else is one textured mesh per kind.
+      const used = new Set([...shape.ground.join('')].filter(isGroundKind));
+      const drawnAs = (k: GroundKind): GroundKind => GROUND[k].water?.under ?? k;
+      for (const k of used) {
+        if (!GROUND[k].water || this.pond) continue;
+        this.pond = new Pond(shape, groundTexture(k));
+        this.roomGroup.add(this.pond.mesh);
+      }
+      if ([...used].some((k) => GROUND[k].water?.stones)) this.buildSteppingStones(shape);
+      for (const kind of new Set([...used].map(drawnAs))) {
+        const geo = this.tileRuns(shape, (x, z) => {
+          const surface = shape.ground![z]?.[x];
+          return !!surface && isGroundKind(surface) && drawnAs(surface) === kind;
+        });
+        // Ground that grows (grass, meadow) turns with the seasons.
+        const mat = outdoorMaterial(illustrativeMaterial(new THREE.MeshStandardMaterial({ map: groundTexture(kind), roughness: 0.95 })), false, GROUND[kind].grows ? 'grass' : undefined);
         const mesh = new THREE.Mesh(geo, mat);
-        mesh.position.y = kind === 'b' ? 0.03 : kind === 'w' ? 0.004 : 0;
+        mesh.position.y = GROUND[kind].raised ?? 0;
         mesh.receiveShadow = true;
         this.roomGroup.add(mesh);
       }
+      // Air doodads live over growing ground and water (shared/airDoodads.ts).
+      if (shape.outdoor && [...used].some((k) => GROUND[k].grows || GROUND[k].water)) {
+        this.insects = new AirDoodads(shape);
+        this.roomGroup.add(this.insects.group);
+      }
+      if (shape.outdoor && illustrative() && [...used].some((k) => GROUND[k].grows)) {
+        this.grass = new Grass(shape);
+        this.roomGroup.add(this.grass.mesh);
+      }
       this.floorMesh = null;
-      // A low hedge along the open edges.
-      const hedgeMat = outdoorMaterial(materialFor({ c: '#80aa66', t: 'leaf' }), true);
-      for (const [w, d, x, z] of [[W + 0.5, 0.42, W / 2 + 0.25, D + 0.27], [0.42, D, W + 0.27, D / 2]]) {
-        const hedge = new THREE.Mesh(new RoundedBoxGeometry(w, 0.55, d, 3, 0.16), hedgeMat);
-        hedge.position.set(x, 0.275, z);
-        hedge.castShadow = true; hedge.receiveShadow = true;
-        hedge.userData.noPick = true;
-        this.roomGroup.add(hedge);
+      // A low hedge or railing along the open edges: south and east always, and west too
+      // when there's no west wall (the Roof Terrace). Low enough to see over from any view.
+      const sides: [number, number, number, number][] = [[W + 0.5, 0.42, W / 2 + 0.25, D + 0.27], [0.42, D, W + 0.27, D / 2]];
+      if (openWest) sides.push([0.42, D + 0.5, -0.27, D / 2 + 0.25]);
+      if (shape.edge === 'railing') this.buildRailings(sides);
+      else {
+        const hedgeMat = outdoorMaterial(materialFor({ c: '#80aa66', t: 'leaf' }), true, 'evergreen');
+        for (const [w, d, x, z] of sides) {
+          const hedge = new THREE.Mesh(new RoundedBoxGeometry(w, 0.55, d, 3, 0.16), hedgeMat);
+          hedge.position.set(x, 0.275, z);
+          hedge.castShadow = true; hedge.receiveShadow = true;
+          hedge.userData.noPick = true;
+          this.roomGroup.add(hedge);
+        }
       }
     } else {
       // Rooms within the location can have their own floors; the rest uses the layout's.
       const floored = (shape.areas ?? []).filter((a) => a.floor);
       const inArea = (a: { x: number; z: number; w: number; d: number }, x: number, z: number) => x >= a.x && x < a.x + a.w && z >= a.z && z < a.z + a.d;
       for (const a of floored) {
-        const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, map: materialTexture(a.floor!) });
+        const mat = illustrativeMaterial(new THREE.MeshStandardMaterial({ roughness: 0.85, map: materialTexture(a.floor!) }));
         const mesh = new THREE.Mesh(this.tileRuns(shape, (x, z) => isFloorTile(shape, x, z) && inArea(a, x, z)), mat);
         mesh.receiveShadow = true;
         this.roomGroup.add(mesh);
@@ -353,7 +406,7 @@ export class World {
     this.buildingRoom = true;
     this.setLayout(layout);
     this.buildingRoom = false;
-    this.weather.setRoom(shape, layout, this.allItems(), this.waterTex);
+    this.weather.setRoom(shape, layout, this.allItems());
     this.updateCamera();
   }
 
@@ -386,6 +439,61 @@ export class World {
   sheltered(id: string): boolean {
     const t = this.avatarTile(id);
     return !t || this.weather.isCovered(t[0], t[1]);
+  }
+
+  /** Two flat, rounded stones on each stepping-stone tile (water marked `stones` in
+   *  shared/ground.ts), laid in a slight zigzag so a row of them reads as a crossing. They
+   *  take the outdoor wet and snow like any other low surface. */
+  private buildSteppingStones(shape: RoomShape) {
+    const geo = new THREE.CylinderGeometry(0.5, 0.54, 1, 14);
+    const mats = ['#cfc6b8', '#bdb3a4', '#d9d1c4'].map((c) => outdoorMaterial(materialFor({ c, role: 'hard' })));
+    const g = new THREE.Group();
+    for (let z = 0; z < shape.depth; z++) for (let x = 0; x < shape.width; x++) {
+      if (!groundAtTile(shape, x, z)?.water?.stones) continue;
+      for (let i = 0; i < 2; i++) {
+        // A fixed scatter per tile, so the stones are the same from every view and visit.
+        const h = Math.abs(Math.sin(x * 91.7 + z * 37.3 + i * 13.1) * 43758.5453) % 1;
+        const stone = new THREE.Mesh(geo, mats[Math.floor(h * mats.length)]);
+        const r = 0.36 + h * 0.06;
+        stone.scale.set(r, 0.07, r * (0.85 + h * 0.2));
+        stone.position.set(x + 0.3 + i * 0.42 + (h - 0.5) * 0.08, 0.035, z + 0.5 + (i ? -0.12 : 0.12) + (h - 0.5) * 0.1);
+        stone.rotation.y = h * 6;
+        stone.castShadow = true; stone.receiveShadow = true;
+        g.add(stone);
+      }
+    }
+    g.traverse((o) => { o.userData.noPick = true; });
+    this.roomGroup.add(g);
+  }
+
+  /** Painted railings along open edges, each given as the hedge's box [w, d, x, z]: a
+   *  post every tile, a top rail and a mid rail. Waist-high, so nobody is hidden behind it. */
+  private buildRailings(sides: [number, number, number, number][]) {
+    const mat = outdoorMaterial(materialFor({ c: '#5f6b66', role: 'metal' }));
+    const capMat = outdoorMaterial(materialFor({ c: '#e9e1d2', role: 'wood' }));
+    const H = 0.78;
+    const post = new THREE.CylinderGeometry(0.035, 0.035, H, 8);
+    const g = new THREE.Group();
+    for (const [w, d, x, z] of sides) {
+      const alongX = w > d, len = alongX ? w : d;
+      const at = (t: number): [number, number] => alongX ? [x - len / 2 + t, z] : [x, z - len / 2 + t];
+      const n = Math.max(1, Math.round(len - 0.1)); // about one post per tile, one at each end
+      for (let i = 0; i <= n; i++) {
+        const p = new THREE.Mesh(post, mat);
+        const [px, pz] = at(0.05 + (i * (len - 0.1)) / n);
+        p.position.set(px, H / 2, pz);
+        p.castShadow = true;
+        g.add(p);
+      }
+      for (const [y, thick, m] of [[H, 0.07, capMat], [H * 0.5, 0.035, mat]] as const) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(alongX ? len : thick, thick, alongX ? thick : len), m);
+        rail.position.set(x, y, z);
+        rail.castShadow = true;
+        g.add(rail);
+      }
+    }
+    g.traverse((o) => { o.userData.noPick = true; });
+    this.roomGroup.add(g);
   }
 
   /** Interior walls: wallpaper on both faces, a lintel over each doorway, one group each
@@ -521,6 +629,8 @@ export class World {
 
   setLayout(layout: RoomLayout) {
     this.layout = layout;
+    this.grass?.setLayout(layout);
+    this.insects?.setLayout(layout);
     // Materials
     const ft = materialTexture(layout.floor);
     if (this.floorMat.map !== ft) { this.floorMat.map = ft; this.floorMat.needsUpdate = true; }
@@ -557,6 +667,11 @@ export class World {
       obj.userData.key = key;
       obj.userData.uid = it.uid;
       this.placeFloorObject(obj, def, it.x, it.z, it.rot, it.parent ? this.surfaceHeight(it.parent, layout) : 0);
+      if (illustrative() && this.shape?.outdoor && def.height >= 1.8) {
+        // Use the body so the bounds include overhanging roofs but exclude halos and contact shadows.
+        obj.updateWorldMatrix(true, false);
+        this.occluderBounds.set(obj, new THREE.Box3().setFromObject(obj.children[0]));
+      }
     }
     for (const [uid, obj] of this.items) if (!seen.has(uid)) { this.itemGroup.remove(obj); this.items.delete(uid); }
 
@@ -673,7 +788,7 @@ export class World {
     this.removeAvatar(o.userId);
     const model = new AvatarModel(o.avatar);
     model.root.userData.avatar = o.userId;
-    const av: AvatarView = { model, x: o.x, z: o.z, from: [o.x, o.z], path: [], start: 0, facing: o.facing, targetFacing: o.facing, sitAfter: null };
+    const av: AvatarView = { model, x: o.x, z: o.z, from: [o.x, o.z], path: [], start: 0, facing: o.facing, targetFacing: o.facing, sitAfter: null, soak: 0, splashIn: 0, puffIn: -1 };
     if (o.path.length) {
       av.path = o.path;
       av.start = performance.now() - (Date.now() + serverOffset - o.pathStart);
@@ -707,10 +822,30 @@ export class World {
   emote(id: string, kind: 'wave' | 'dance' | 'stand') {
     const av = this.avatars.get(id);
     if (!av) return;
-    if (kind === 'wave') av.model.wave();
+    if (kind === 'wave') { av.model.wave(); av.puffIn = 0.35; }
     if (kind === 'dance') av.model.state = 'dance';
     if (kind === 'stand') av.model.state = 'stand';
   }
+
+  /** The weather on one avatar: the umbrella goes up out in rain or snow, rain soaks
+   *  them, a wave in falling snow throws up a puff and dancing in the rain splashes.
+   *  All of it is worked out on each screen from shared positions and weather. */
+  private weatherOn(av: AvatarView, dt: number) {
+    const fx = this.weather.fx;
+    const exposed = this.weather.isOutdoor && !this.weather.isCovered(Math.round(av.x), Math.round(av.z));
+    av.model.umbrellaWanted = exposed && umbrellaWeather(fx);
+    av.soak = stepSoak(av.soak, fx, exposed, av.model.umbrellaOpen, dt);
+    av.model.setSoak(av.soak);
+    if (av.puffIn >= 0 && (av.puffIn -= dt) < 0 && exposed && fx.snow > 0.1) {
+      this.weather.puffAt(av.model.waveHand(this.puffTmp));
+    }
+    if (exposed && fx.rain > 0.1 && av.model.state === 'dance' && !av.model.walking && (av.splashIn -= dt) < 0) {
+      av.splashIn = 0.12 + Math.random() * 0.12;
+      const a = Math.random() * Math.PI * 2, r = 0.1 + Math.random() * 0.2;
+      this.weather.splashAt(av.x + 0.5 + Math.cos(a) * r, av.z + 0.5 + Math.sin(a) * r);
+    }
+  }
+  private puffTmp = new THREE.Vector3();
 
   setLook(id: string, look: AvatarLook) { this.avatars.get(id)?.model.setLook(look); }
 
@@ -869,12 +1004,21 @@ export class World {
   private updateOccluders() {
     const outdoor = !!this.shape?.outdoor;
     const dx = Math.sin(this.az), dz = Math.cos(this.az); // ground direction towards the camera
+    const avatar = outdoor && illustrative() ? this.avatars.get(this.localAvatar) : undefined;
+    if (avatar) {
+      this.avatarSightline.origin.set(avatar.x + 0.5, 0.85, avatar.z + 0.5);
+      this.avatarSightline.direction.set(dx * Math.cos(ELEVATION), Math.sin(ELEVATION), dz * Math.cos(ELEVATION));
+    }
     for (const obj of this.items.values()) {
       const def = FURNITURE[obj.userData.def];
       let want = false;
       if (outdoor && def && !def.rug && def.height >= 1.8) {
         const front = (obj.position.x - this.focus.x) * dx + (obj.position.z - this.focus.z) * dz;
         want = front > 1 + Math.max(def.size[0], def.size[1]) / 2;
+      }
+      if (!want && avatar) {
+        const bounds = this.occluderBounds.get(obj);
+        want = !!bounds && this.avatarSightline.intersectsBox(bounds);
       }
       if (want !== !!obj.userData.faded) this.setFaded(obj, want);
     }
@@ -891,6 +1035,10 @@ export class World {
         let faded = this.fadeMats.get(base);
         if (!faded) {
           faded = base.clone();
+          if (illustrative()) {
+            faded.onBeforeCompile = base.onBeforeCompile;
+            faded.customProgramCacheKey = base.customProgramCacheKey;
+          }
           faded.transparent = true;
           faded.opacity = 0.28;
           this.fadeMats.set(base, faded);
@@ -953,11 +1101,16 @@ export class World {
       let d = av.targetFacing - av.facing;
       d = Math.atan2(Math.sin(d), Math.cos(d));
       av.facing += d * Math.min(1, dt * 12);
+      this.weatherOn(av, dt);
       av.model.update(dt, t);
       this.syncAvatar(av);
+      if (av.model.walking) this.grass?.disturb(av.x + 0.5, av.z + 0.5);
     }
     this.pets.frame(Date.now() + this.serverOffset);
     this.weather.update(dt, Date.now() + this.serverOffset, now, t);
+    this.pond?.update(dt, this.weather.fx);
+    this.grass?.update(dt, this.weather.ground.snow);
+    this.insects?.update(dt, day.day, this.weather.fx, this.weather.ground.snow, this.weather.seasonWeights);
     // Draw order: nearer avatars on top for overlapping bubbles is handled by DOM; nothing to sort here.
     for (const fn of this.onFrame) fn(dt);
     this.renderer.render(this.scene, this.camera);

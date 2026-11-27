@@ -2,7 +2,8 @@
 
 import { PETS } from '../../../shared/pets';
 import { QUIZ_COMBINATIONS } from '../../../shared/quizCombinations';
-import { FURNITURE, FURNITURE_SECTIONS, furnitureInSection, MATERIALS, MATERIALS_LIST, THEMES } from '../../../shared/catalogue';
+import { FURNITURE, FURNITURE_SECTIONS, furnitureInSection, inSeason, MATERIALS, MATERIALS_LIST, nextSeasonLabel, THEMES } from '../../../shared/catalogue';
+import { seasonAt } from '../../../shared/weather';
 import { GUESTBOOK_MAX, type QuizResult } from '../../../shared/protocol';
 import type { DirectoryEntry, FurnitureSectionId, GuestbookPost, QuizMeta, Reward, ThemeDef, UserProfile } from '../../../shared/types';
 import { app } from '../app';
@@ -13,7 +14,7 @@ import { openQuiz } from '../games/quiz';
 import { openPersona } from '../games/persona';
 import { daysUntil, outcomeLabel, PERSONA_BY_ID, PERSONA_FIRST_REWARD, PERSONA_QUIZZES, personaRetakeAt } from '../../../shared/personality';
 import { isNewCard, personaStatus, retakeReopened, sortPersonaIds } from '../../../shared/play';
-import { GARMENTS } from '../../../shared/clothing';
+import { GARMENTS, personaSource, prizeGarments, shopSource, UMBRELLAS } from '../../../shared/clothing';
 import { FINISH_LIST } from '../../../shared/finishes';
 import { currentAlerts, knowledgeQuizzes } from './playAlerts';
 import { net } from '../net';
@@ -233,16 +234,32 @@ export function openCatalogue(tab: FurnitureSectionId | 'pets' | 'materials' = '
       }));
     } else {
       const section = FURNITURE_SECTIONS.find((s) => s.id === active)!;
+      // The block's season comes with the weather; the server checks it again on purchase.
+      const season = state.weather?.season ?? seasonAt(Date.now());
       content = h('div', { class: 'stack' },
         section.set && setProgress(section.set, p),
+        section.id === 'weather' && h('small', { class: 'muted-text' }, `Weather pieces are sold in their own season. It's ${season} in the Court.`),
         h('div', { class: 'grid shop-grid' }, ...furnitureInSection(section.id).map((f) => {
           const count = p.inventory[f.id] ?? 0;
           const everOwned = p.collection.includes(f.id);
-          const action = f.price !== null ? buyButton(f.id, 'item', f.price)
+          const action = f.price !== null
+            ? inSeason(f, season) ? buyButton(f.id, 'item', f.price) : h('span', { class: 'chip small earn' }, nextSeasonLabel(f, season))
             : h('span', { class: `chip small earn ${everOwned ? 'got' : ''}` }, everOwned ? 'Collected' : f.source?.label ?? 'Earned');
           return h('div', { class: `shop-card ${everOwned ? 'collected' : ''}`, title: f.desc },
             catalogueThumb(f.id), h('b', null, f.name), h('small', { class: 'muted-text desc' }, f.desc),
             h('div', { class: 'row tight between' }, h('small', { class: 'muted-text' }, count ? `You have ${count}` : f.kind === 'wall' ? 'Wall item' : `${f.size[0]}×${f.size[1]}${f.small ? ' · fits on tables' : ''}`), action));
+        })),
+        // Umbrellas sold here go straight into the wardrobe.
+        section.id === 'weather' && h('h3', null, 'Umbrellas'),
+        section.id === 'weather' && h('div', { class: 'grid shop-grid' }, ...UMBRELLAS.flatMap((g) => {
+          const sale = shopSource(g);
+          if (!sale) return [];
+          const owned = (p.wardrobe ?? []).includes(g.id);
+          const action = owned ? h('span', { class: 'chip small friend' }, 'Owned')
+            : inSeason(sale, season) ? buyButton(g.id, 'garment', sale.shop) : h('span', { class: 'chip small earn' }, nextSeasonLabel(sale, season));
+          return [h('div', { class: `shop-card ${owned ? 'collected' : ''}`, title: g.desc },
+            catalogueThumb(g.id), h('b', null, g.name), h('small', { class: 'muted-text desc' }, g.desc),
+            h('div', { class: 'row tight between' }, h('small', { class: 'muted-text' }, 'Umbrella · wear it in Your look'), action))];
         })));
     }
     body.replaceChildren(tabs, content);
@@ -252,12 +269,13 @@ export function openCatalogue(tab: FurnitureSectionId | 'pets' | 'materials' = '
   const off = state.on('profile', draw);
 }
 
-function buyButton(id: string, kind: 'item' | 'material' | 'pet', price: number) {
+function buyButton(id: string, kind: 'item' | 'material' | 'pet' | 'garment', price: number) {
   const afford = (state.profile?.tokens ?? 0) >= price;
   return btn([icon('pebble', 16), String(price)], async () => {
     try {
       await net.request('shop.buy', { id, kind });
       sfx.coin();
+      if (kind === 'garment') { toast(`${GARMENTS.find((g) => g.id === id)!.name} is yours — wear it in Your look`, 'good'); return; }
       const name = kind === 'pet' ? PETS.get(id)!.name : kind === 'item' ? FURNITURE[id].name : MATERIALS[id].name;
       toast(`${name} is yours — find it in Decorate`, 'good');
     } catch (e) { toast((e as Error).message, 'warn'); }
@@ -272,7 +290,7 @@ function heldKeepsakes(quizId: string): string[] {
   const p = state.profile!;
   return [
     ...Object.values(FURNITURE).filter((f) => f.source?.type === 'persona' && f.source.id === quizId && p.collection.includes(f.id)).map((f) => f.name),
-    ...GARMENTS.filter((g) => g.availability !== 'free' && g.availability.quizId === quizId && (p.wardrobe ?? []).includes(g.id)).map((g) => g.name),
+    ...GARMENTS.filter((g) => personaSource(g)?.quizId === quizId && (p.wardrobe ?? []).includes(g.id)).map((g) => g.name),
     ...FINISH_LIST.filter((f) => f.source.quizId === quizId && (p.finishes ?? []).includes(f.id)).map((f) => f.name),
   ];
 }
@@ -392,13 +410,15 @@ export function openPlay(tab?: PlayTab) {
       }),
       ...quizzes.map((q) => {
         const theme = THEMES.find((t) => t.id === q.theme)!;
-        const got = q.rewardItem ? p.collection.includes(q.rewardItem) : q.rewardMaterial ? p.materials.includes(q.rewardMaterial) : false;
-        const prize = q.rewardItem ? FURNITURE[q.rewardItem]?.name : q.rewardMaterial ? MATERIALS[q.rewardMaterial]?.name : '';
+        // A quiz with no furniture or material prize may award a garment, such as an umbrella.
+        const wear = !q.rewardItem && !q.rewardMaterial ? prizeGarments('quiz', q.id)[0] : undefined;
+        const got = q.rewardItem ? p.collection.includes(q.rewardItem) : q.rewardMaterial ? p.materials.includes(q.rewardMaterial) : wear ? (p.wardrobe ?? []).includes(wear.id) : false;
+        const prize = q.rewardItem ? FURNITURE[q.rewardItem]?.name : q.rewardMaterial ? MATERIALS[q.rewardMaterial]?.name : wear?.name ?? '';
         return { id: q.id, el: h('div', { class: 'play-card', style: { '--theme': theme.colour } as any },
           kindRow(q.id, `Quiz · ${q.questionCount} questions`),
           h('h3', null, q.title),
           h('p', null, q.blurb),
-          h('div', { class: 'row between' }, h('div', { class: 'row tight' }, rewardThumb(q.rewardItem, q.rewardMaterial), h('small', null, prize ? (got ? `${prize} collected` : `${prize} to win`) : 'Pebbles for every score')),
+          h('div', { class: 'row between' }, h('div', { class: 'row tight' }, rewardThumb(q.rewardItem ?? wear?.id, q.rewardMaterial), h('small', null, prize ? (got ? `${prize} collected` : `${prize} to win`) : 'Pebbles for every score')),
             btn('Start', () => { m.close(); openQuiz(q); }, 'primary'))) };
       }),
     ];
@@ -475,9 +495,16 @@ export function showReward(r: Reward, onClose?: () => void) {
       return h('div', { class: 'reward-item' }, img, h('div', null, h('b', null, FURNITURE[id]?.name), h('small', null, bonus ? 'Set complete! Bonus item unlocked.' : 'New item — it’s in your Decorate drawer.')));
     }),
     ...r.materials.map((id) => h('div', { class: 'reward-item' }, h('img', { class: 'swatch big', src: swatch(id), alt: '' }), h('div', null, h('b', null, MATERIALS[id]?.name), h('small', null, 'New material unlocked.')))),
+    // Garment prizes (such as umbrellas) go to the wardrobe.
+    ...GARMENTS.filter((g) => r.garments?.includes(g.id)).map((g) => {
+      const img = h('img', { class: 'thumb' }) as HTMLImageElement;
+      thumbInto(img, g.id);
+      return h('div', { class: 'reward-item' }, img, h('div', null, h('b', null, g.name), h('small', null, 'Added to your wardrobe — wear it in Your look.')));
+    }),
   );
-  if (items.length || r.materials.length) sfx.chime(); else sfx.coin();
-  const m = modal(r.tokens > 0 || items.length || r.materials.length ? 'Nicely done' : 'Thanks for playing', body, { onClose });
+  const prizes = items.length + r.materials.length + (r.garments?.length ?? 0);
+  if (prizes) sfx.chime(); else sfx.coin();
+  const m = modal(r.tokens > 0 || prizes ? 'Nicely done' : 'Thanks for playing', body, { onClose });
   body.append(h('div', { class: 'row end' },
     items.length || r.materials.length ? btn('Decorate now', () => { m.close(); if (state.room?.id !== state.profile?.apartmentId) app.goHome().then(() => state.setMode('edit')); else state.setMode('edit'); }, 'ghost') : null,
     btn('Lovely', () => m.close(), 'primary')));

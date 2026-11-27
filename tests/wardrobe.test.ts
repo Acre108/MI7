@@ -1,20 +1,22 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canWear, DEFAULT_OUTFIT, GARMENTS } from '../shared/clothing';
+import { canWear, DEFAULT_OUTFIT, GARMENTS, personaSource, prizeGarments, prizeSource, shopSource, umbrellaOf, UMBRELLAS } from '../shared/clothing';
+import { umbrellaShopLabel } from '../shared/umbrellas';
+import { QUIZ_BY_ID } from '../server/data/quizzes';
+import type { Season } from '../shared/weather';
 import { FURNITURE_LIST } from '../shared/catalogue';
 import { BODY_KINDS, BODY_SKINS, hasHair, ownsLook, randomLook, validLook } from '../shared/avatar';
 import { PERSONA_BY_ID, PERSONA_RETAKE_DAYS } from '../shared/personality';
-import { revokeKeepsakes, submitPersona } from '../server/activities';
-import { toProfile } from '../server/economy';
+import { answerQuiz, revokeKeepsakes, startQuiz, submitPersona } from '../server/activities';
+import { buy, toProfile } from '../server/economy';
 import { Store } from '../server/store';
 import { testUser } from './helpers';
 
 test('garments have unique IDs and each reward refers to a real quiz outcome', () => {
   assert.equal(new Set(GARMENTS.map(g => g.id)).size, GARMENTS.length);
-  for (const { id, availability } of GARMENTS) {
-    if (availability !== 'free') {
-      assert.ok(PERSONA_BY_ID[availability.quizId]?.outcomes[availability.outcome], id);
-    }
+  for (const g of GARMENTS) {
+    const persona = personaSource(g);
+    if (persona) assert.ok(PERSONA_BY_ID[persona.quizId]?.outcomes[persona.outcome], g.id);
   }
   for (let i = 0; i < 100; i++) {
     const look = randomLook(i / 100);
@@ -31,7 +33,7 @@ test('every Four Letters result grants one furniture piece and three independent
     const user = testUser(0);
     const furniture = FURNITURE_LIST.filter(f => f.source?.type === 'persona' && f.source.id === quiz.id && f.source.outcome === outcome);
     assert.equal(furniture.length, 1, outcome);
-    const garments = GARMENTS.filter(g => g.availability !== 'free' && g.availability.quizId === quiz.id && g.availability.outcome === outcome);
+    const garments = GARMENTS.filter(g => personaSource(g)?.quizId === quiz.id && personaSource(g)?.outcome === outcome);
     assert.deepEqual(garments.map(g => g.slot).sort(), ['bottom', 'hat', 'top'], outcome);
 
     const first = submitPersona(user, quiz.id, answers(outcome), undefined, undefined, 0);
@@ -122,4 +124,104 @@ test('alien and robot bodies validate against their own palettes, and old looks 
   }
   assert.ok(!validLook({ ...look, body: 'ghost' as never }));
   assert.ok(!hasHair('robot') && hasHair('alien') && hasHair());
+});
+
+// ---------------------------------------------------------------- umbrellas
+
+const SEASONS: Season[] = ['spring', 'summer', 'autumn', 'winter'];
+
+test('the umbrella slot: one free default, a None choice, and every other umbrella unlockable one way', () => {
+  const free = UMBRELLAS.filter(g => g.availability === 'free');
+  assert.equal(free.length, 1, 'exactly one free umbrella, carried by default');
+  const look = randomLook(0.2);
+  assert.equal(umbrellaOf(look)?.id, free[0].id, 'an unset umbrella is the free one');
+  assert.equal(umbrellaOf({ ...look, umbrella: 'none' }), null, '"none" carries nothing');
+  assert.ok(validLook({ ...look, umbrella: 'none' }) && ownsLook({ ...look, umbrella: 'none' }, []));
+  assert.ok(!validLook({ ...look, umbrella: 'parasol-of-doom' as never }), 'unknown umbrellas are refused');
+  for (const g of UMBRELLAS) {
+    assert.ok(validLook({ ...look, umbrella: g.id }), `${g.id} is a valid choice`);
+    assert.equal(ownsLook({ ...look, umbrella: g.id }, []), g.availability === 'free', `${g.id}: locked until unlocked`);
+    assert.ok(ownsLook({ ...look, umbrella: g.id }, [g.id]), `${g.id}: wearable once unlocked`);
+    if (g.availability === 'free') continue;
+    const routes = [personaSource(g), shopSource(g), prizeSource(g)].filter(Boolean);
+    assert.equal(routes.length, 1, `${g.id} is unlocked exactly one way`);
+  }
+  // Each route the wardrobe offers has at least one umbrella.
+  assert.ok(UMBRELLAS.some(g => personaSource(g)), 'some umbrella comes from a personality result');
+  assert.ok(UMBRELLAS.some(g => shopSource(g)), 'some umbrella is sold');
+  assert.ok(UMBRELLAS.some(g => prizeSource(g)?.prize === 'quiz'), 'some umbrella is a quiz prize');
+  assert.ok(UMBRELLAS.some(g => prizeSource(g)?.prize === 'minigame'), 'some umbrella is a minigame prize');
+  for (const g of UMBRELLAS) {
+    const prize = prizeSource(g);
+    if (prize?.prize === 'quiz') assert.ok(QUIZ_BY_ID[prize.id], `${g.id}: unknown quiz ${prize.id}`);
+    assert.ok(g.canopy.length > 0, `${g.id} has a canopy`);
+  }
+});
+
+test('umbrellas sell in the Weather shop only in their seasons, once each', () => {
+  const sold = UMBRELLAS.flatMap(g => { const s = shopSource(g); return s ? [{ g, s }] : []; });
+  for (const { g, s } of sold) assert.equal(s.label, umbrellaShopLabel(s.seasons), `${g.id}: the label names its seasons`);
+  for (const season of SEASONS) {
+    assert.ok(sold.some(({ s }) => s.seasons.includes(season)), `an umbrella is on sale in ${season}`);
+    for (const { g, s } of sold) {
+      const u = testUser(1000);
+      const problem = buy(u, g.id, 'garment', season);
+      if (!s.seasons.includes(season)) {
+        assert.match(problem!, /not in season/i, `${g.id} is not sold in ${season}`);
+        assert.equal(u.tokens, 1000, 'nothing is charged');
+        continue;
+      }
+      assert.equal(problem, null, `${g.id} sells in ${season}`);
+      assert.equal(u.tokens, 1000 - s.shop);
+      assert.ok(ownsLook({ ...u.avatar, umbrella: g.id }, u.wardrobe ?? []), 'and can be carried straight away');
+      assert.match(buy(u, g.id, 'garment', season)!, /already/, 'buying twice is refused');
+      assert.equal(u.tokens, 1000 - s.shop);
+    }
+  }
+  const poor = testUser(0);
+  assert.match(buy(poor, sold[0].g.id, 'garment', sold[0].s.seasons[0])!, /not enough/i);
+  for (const g of UMBRELLAS.filter(x => !shopSource(x) && x.availability !== 'free')) {
+    assert.match(buy(testUser(1000), g.id, 'garment', 'spring')!, /not for sale/i, `${g.id} is earned, not bought`);
+  }
+});
+
+test('Which Season? umbrellas follow the latest result, and a lost one goes back to the default', () => {
+  const quiz = PERSONA_BY_ID.season;
+  const answers = (outcome: string) => quiz.questions.map(q => q.options.findIndex(o => o.s[outcome]));
+  const umbrellaFor = (outcome: string): string[] => UMBRELLAS.filter(g => personaSource(g)?.quizId === quiz.id && personaSource(g)?.outcome === outcome).map(g => g.id);
+  const week = PERSONA_RETAKE_DAYS * 24 * 60 * 60 * 1000;
+  const [a, b] = Object.keys(quiz.outcomes).filter(o => umbrellaFor(o).length);
+  assert.ok(a && b, 'at least two results award umbrellas');
+  const u = testUser(0);
+  const first = submitPersona(u, quiz.id, answers(a), undefined, undefined, 0);
+  assert.equal(first.outcome, a);
+  for (const id of umbrellaFor(a)) assert.ok(first.reward.garments?.includes(id), `${a} awards ${id}`);
+  u.avatar.umbrella = umbrellaFor(a)[0] as never;
+  const retake = submitPersona(u, quiz.id, answers(b), undefined, undefined, week);
+  assert.deepEqual(retake.lost.garments.filter(id => umbrellaFor(a).includes(id)), umbrellaFor(a), 'the old umbrella is taken back');
+  assert.equal(u.avatar.umbrella, undefined, 'and the look falls back to the free umbrella');
+  assert.ok(ownsLook(u.avatar, u.wardrobe ?? []));
+  for (const id of umbrellaFor(b)) assert.ok(u.wardrobe?.includes(id), `${b} awards ${id}`);
+});
+
+test('a perfect trivia quiz wins its umbrella once, and a near miss does not', () => {
+  for (const quizId of new Set(UMBRELLAS.flatMap(g => { const p = prizeSource(g); return p?.prize === 'quiz' ? [p.id] : []; }))) {
+    const quiz = QUIZ_BY_ID[quizId];
+    const play = (u: ReturnType<typeof testUser>, id: string, misses: number) => {
+      const s = startQuiz(id, quizId);
+      let last;
+      s.questions.forEach((pq, i) => {
+        const src = quiz.questions.find(q => q.q === pq.q)!;
+        const right = pq.options.indexOf(src.options[src.answer]);
+        last = answerQuiz(u, id, s.sessionId, i, i < misses ? (right + 1) % pq.options.length : right);
+      });
+      return last!.reward!;
+    };
+    const prizes = prizeGarments('quiz', quizId).map(g => g.id);
+    const u = testUser(0);
+    assert.deepEqual(play(u, 'nearly', 1).garments, [], 'one wrong answer wins no umbrella');
+    assert.deepEqual(play(u, 'perfect', 0).garments, prizes, 'a perfect score wins it');
+    assert.deepEqual(play(u, 'again', 0).garments, [], 'and only once');
+    assert.deepEqual(u.wardrobe, prizes);
+  }
 });
