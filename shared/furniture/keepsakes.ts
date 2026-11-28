@@ -1,6 +1,9 @@
 import type { FurnitureDef } from '../types';
-import { B, C, K, S, T, PAL, game } from './parts';
+import { B, C, K, S, T, PAL, game, quiz } from './parts';
 import { fourLettersFurniture } from './fourLetters';
+import { starSignFurniture } from './starSign';
+import { ninePointsLamps } from './ninePoints';
+import { personaKeepsakes } from './personaKeepsakes';
 
 export const keepsakeFurniture: FurnitureDef[] = [
   {
@@ -66,6 +69,39 @@ export const keepsakeFurniture: FurnitureDef[] = [
     ],
   },
   ...fourLettersFurniture,
+  ...starSignFurniture,
+  ...ninePointsLamps,
+  ...personaKeepsakes,
+  {
+    id: 'hearth-bread-cart', name: 'Hearth Bread Cart', theme: 'keepsakes',
+    desc: 'Three scored loaves and ten rolls on a gingham-lined cart from Hearth Bakery.',
+    source: quiz('bakers-dozen', 'Perfect score in Baker’s Dozen'),
+    kind: 'floor', size: [2, 1], height: 1.15, price: null,
+    parts: [
+      ...[-.66, .66].flatMap(x => [-.34, .34].flatMap(z => [
+        C([.29, .065, .29], [x, .113, z], '#585056', { role: 'metal', rot: [90, 0, 0] }),
+        C([.203, .074, .203], [x, .105, z], PAL.honey, { role: 'wood', rot: [90, 0, 0] }),
+        C([.069, .105, .069], [x, .09, z], PAL.brass, { role: 'metal', rot: [90, 0, 0] }),
+        B([.087, .72, .084], [x, .137, z * .88], PAL.oak, { role: 'wood', t: 'wood' }),
+      ])),
+      B([1.61, .074, .66], [0, .4, 0], PAL.oak, { role: 'wood', t: 'wood' }),
+      B([1.73, .10, .73], [0, .796, 0], PAL.oak, { role: 'wood', t: 'wood' }),
+      B([1.58, .017, .625], [0, .896, 0], PAL.cream, { role: 'fabric', t: 'gingham', c2: '#b64a50' }),
+      ...[-.295, .295].flatMap(z => [
+        B([1.64, .074, .056], [0, .903, z * 1.14], PAL.honey, { role: 'wood' }),
+        B([1.12, .151, .036], [0, .674, z * 1.16], PAL.cream, { role: 'fabric', t: 'gingham', c2: '#b64a50' }),
+        B([.31, .06, .071], [.788, .775, z], PAL.walnut, { role: 'wood' }),
+      ]),
+      B([.061, .061, .645], [.912, .775, 0], PAL.walnut, { role: 'wood' }),
+      ...[-.814, .814].map(x => B([.06, .073, .703], [x, .903, 0], PAL.honey, { role: 'wood' })),
+      ...[-.47, 0, .47].flatMap((x, i) => [
+        S([.40, .219, .45], [x, .905, 0], ['#cc8c53', '#a96a47', '#bb7649'][i]),
+        ...[-.12, 0, .12].map(z => S([.19, .024, .036], [x, 1.117 - z * z * 1.25, z], '#efc28a', { rot: [0, 18, 0] })),
+      ]),
+      ...[-.428, -.214, 0, .214, .428].flatMap((x, i) => [-.117, .117].map((z, row) =>
+        S([.182, .112, .161], [x, .466, z], (i + row) % 2 ? '#c28448' : '#deb073'))),
+    ],
+  },
   {
     id: 'chime-mobile', name: 'Chime Mobile', theme: 'keepsakes',
     desc: 'Five brass tubes on a wooden ring, tuned to the tune you played back. Won at Wind Chimes.',

@@ -3,9 +3,10 @@
 import * as THREE from 'three';
 import { BODY_KINDS, BODY_SKINS, bodyOf, BOTTOM_STYLES, CLOTH_COLOURS, HAIR_COLOURS, HAIR_STYLES, hasHair, STYLE_LABELS, TOP_STYLES } from '../../../shared/avatar';
 import type { AvatarLook, BodyKind } from '../../../shared/types';
+import { avatarShapeForTraits } from '../../../shared/quizCombinations';
 import { FINISH_LIST } from '../../../shared/finishes';
 import { finishPicker } from './finishPicker';
-import { BOTTOMS, canWear, GARMENTS, HATS, NECKWEAR, TOPS, UMBRELLAS, umbrellaOf } from '../../../shared/clothing';
+import { BOTTOMS, canWear, FOOTWEAR, GARMENTS, GARMENT_FINISH_SLOTS, HATS, NECKWEAR, OUTFITS, TOPS, UMBRELLAS, umbrellaOf } from '../../../shared/clothing';
 import { sfx } from '../audio';
 import { net } from '../net';
 import { AvatarModel } from '../render/avatar';
@@ -29,7 +30,7 @@ export function openAvatarEditor(firstTime = false) {
   const cam = new THREE.OrthographicCamera(-0.75, 0.75, 1.0, -0.78, 0.1, 20);
   cam.position.set(0, 1.2, 5);
   cam.lookAt(0, 0.55, 0);
-  const model = new AvatarModel(look);
+  const model = new AvatarModel(look, avatarShapeForTraits(state.profile?.traits));
   scene.add(model.root);
   const clock = new THREE.Clock();
   let wavedOnce = false;
@@ -66,7 +67,12 @@ export function openAvatarEditor(firstTime = false) {
     return h('button', {
       class: `chip-btn ${look[g.slot] === g.id ? 'on' : ''}`, disabled: !available,
       title: !available && g.availability !== 'free' ? g.availability.label : undefined,
-      onclick: () => { sfx.click(); Object.assign(look, { [g.slot]: g.id }); refresh(); },
+      onclick: () => {
+        sfx.click();
+        if (g.slot === 'top' && g.id !== look.top) delete look.topReversed;
+        Object.assign(look, { [g.slot]: g.id });
+        refresh();
+      },
     }, g.name, !available && g.availability !== 'free' ? ` · ${g.availability.label}` : '');
   };
   // Umbrellas: unset means the free Everyday Brolly, so it shows as chosen.
@@ -85,14 +91,23 @@ export function openAvatarEditor(firstTime = false) {
     }, g.name, !available && label ? ` · ${label}` : '');
   };
   const fabricFinishes =FINISH_LIST.filter(f => state.profile!.finishes?.includes(f.id) && f.roles.includes('fabric'));
-  const slotFinish = (slot: 'top' | 'bottom' | 'neck') => {
+  const slotFinish = (slot: typeof GARMENT_FINISH_SLOTS[number], label: string) => {
     if (!look[slot] || !fabricFinishes.length) return [];
     const key = `${slot}Finish` as const;
-    return [finishPicker(`${slot === 'neck' ? 'Neckwear' : slot === 'top' ? 'Top' : 'Bottom'} finish`, fabricFinishes, look[key], id => {
+    return [finishPicker(`${label} finish`, fabricFinishes, look[key], id => {
       if (id === null) delete look[key]; else look[key] = id;
       refresh();
     })!];
   };
+  const optionalGarment = (slot: 'neck' | 'hat' | 'feet' | 'outfit', label: string) => h('button', {
+    class: `chip-btn ${look[slot] ? '' : 'on'}`,
+    onclick: () => {
+      sfx.click();
+      delete look[slot];
+      if (slot !== 'hat') delete look[`${slot}Finish`];
+      refresh();
+    },
+  }, label);
   const bodyChip = (b: BodyKind) => h('button', {
     class: `chip-btn ${bodyOf(look) === b ? 'on' : ''}`,
     onclick: () => {
@@ -104,24 +119,33 @@ export function openAvatarEditor(firstTime = false) {
       refresh();
     },
   }, STYLE_LABELS[b]);
-  const draw = () => opts.replaceChildren(
-    row('Body', BODY_KINDS.map(bodyChip)),
-    row(bodyOf(look) === 'robot' ? 'Plating' : 'Skin', swatches('skin', BODY_SKINS[bodyOf(look)])),
-    ...(hasHair(look.body) ? [row('Hair', chips('hair', HAIR_STYLES)), row(bodyOf(look) === 'alien' ? 'Antennae' : '', swatches('hairColor', HAIR_COLOURS))] : []),
-    row('Top', TOPS.map(garmentChip)),
-    ...('color' in TOPS.find(g => g.id === look.top)! ? [] : [row('', swatches('topColor', CLOTH_COLOURS))]), ...slotFinish('top'),
-    row('Bottoms', BOTTOMS.map(garmentChip)),
-    ...('color' in BOTTOMS.find(g => g.id === look.bottom)! ? [] : [row('', swatches('bottomColor', CLOTH_COLOURS))]), ...slotFinish('bottom'),
-    row('Hats', [h('button', { class: `chip-btn ${look.hat ? '' : 'on'}`, onclick: () => {
-      sfx.click(); delete look.hat; refresh();
-    } }, 'None'), ...HATS.map(garmentChip)]),
-    row('Neckwear', [h('button', { class: `chip-btn ${look.neck ? '' : 'on'}`, onclick: () => {
-      sfx.click(); delete look.neck; delete look.neckFinish; refresh();
-    } }, 'None'), ...NECKWEAR.map(garmentChip)]), ...slotFinish('neck'),
-    row('Umbrella', [h('button', { class: `chip-btn ${look.umbrella === 'none' ? 'on' : ''}`, title: 'Carry nothing, and get rained on', onclick: () => {
-      sfx.click(); look.umbrella = 'none'; refresh();
-    } }, 'None'), ...UMBRELLAS.map(umbrellaChip)]),
-  );
+  const draw = () => {
+    const top = TOPS.find(g => g.id === look.top)!;
+    opts.replaceChildren(
+      row('Body', BODY_KINDS.map(bodyChip)),
+      row(bodyOf(look) === 'robot' ? 'Plating' : 'Skin', swatches('skin', BODY_SKINS[bodyOf(look)])),
+      ...(hasHair(look.body) ? [row('Hair', chips('hair', HAIR_STYLES)), row(bodyOf(look) === 'alien' ? 'Antennae' : '', swatches('hairColor', HAIR_COLOURS))] : []),
+      row('Outfit', [optionalGarment('outfit', 'Separates'), ...OUTFITS.map(garmentChip)]), ...slotFinish('outfit', 'Outfit'),
+      ...(!look.outfit ? [
+        row('Top', TOPS.map(garmentChip)),
+        ...('color' in top ? [] : [row('', swatches('topColor', CLOTH_COLOURS))]),
+        ...('reverseColor' in top ? [h('button', {
+          class: 'chip-btn', type: 'button', 'aria-pressed': String(!!look.topReversed),
+          onclick: () => { sfx.click(); look.topReversed = !look.topReversed; refresh(); },
+        }, look.topReversed ? 'Turn to sage' : 'Turn to coral')] : []),
+        ...slotFinish('top', 'Top'),
+        row('Bottoms', BOTTOMS.map(garmentChip)),
+        ...('color' in BOTTOMS.find(g => g.id === look.bottom)! ? [] : [row('', swatches('bottomColor', CLOTH_COLOURS))]),
+        ...slotFinish('bottom', 'Bottoms'),
+        row('Hats', [optionalGarment('hat', 'None'), ...HATS.map(garmentChip)]),
+      ] : []),
+      row('Neckwear', [optionalGarment('neck', 'None'), ...NECKWEAR.map(garmentChip)]), ...slotFinish('neck', 'Neckwear'),
+      row('Footwear', [optionalGarment('feet', 'Default shoes'), ...FOOTWEAR.map(garmentChip)]), ...slotFinish('feet', 'Footwear'),
+      row('Umbrella', [h('button', { class: `chip-btn ${look.umbrella === 'none' ? 'on' : ''}`, title: 'Carry nothing, and get rained on', onclick: () => {
+        sfx.click(); look.umbrella = 'none'; refresh();
+      } }, 'None'), ...UMBRELLAS.map(umbrellaChip)]),
+    );
+  };
   draw();
   const body = h('div', { class: 'avatar-editor' },
     firstTime ? h('p', { class: 'muted-text full' }, 'Welcome to Pebble Court! Pick a look — you can change it any time from the shirt button.') : null,
@@ -132,6 +156,9 @@ export function openAvatarEditor(firstTime = false) {
       const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
       const body = pick(BODY_KINDS);
       if (body === 'human') delete look.body; else look.body = body;
+      delete look.outfit;
+      delete look.outfitFinish;
+      delete look.topReversed;
       Object.assign(look, { skin: pick(BODY_SKINS[body]), hair: pick(HAIR_STYLES), hairColor: pick(HAIR_COLOURS), top: pick(TOP_STYLES), topColor: pick(CLOTH_COLOURS), bottom: pick(BOTTOM_STYLES), bottomColor: pick(CLOTH_COLOURS) });
       refresh();
     }, 'ghost'),

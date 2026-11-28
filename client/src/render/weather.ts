@@ -8,9 +8,10 @@ import { groundAtTile } from '../../../shared/ground';
 import { coveredTiles } from '../../../shared/placement';
 import { isFloorTile } from '../../../shared/rooms';
 import type { RoomLayout, RoomShape } from '../../../shared/types';
-import { blendFx, stepGround, weatherMix, windAloft, type GroundState, type Season, type WeatherFx, type WeatherKind, type WeatherState } from '../../../shared/weather';
+import { blendFx, coldness, NO_GROUND, seasonChill, stepGround, weatherMix, windAloft, type GroundState, type Season, type WeatherFx, type WeatherKind, type WeatherState } from '../../../shared/weather';
 import { seasonLookAt, seasonMix, type SeasonLook, type SeasonTint } from '../../../shared/seasons';
 import { settings, type WeatherDetail } from '../audio';
+import { live, weatherDebug } from './weatherDebug';
 import { cloudTexture, dotTexture, puddleTexture } from './textures';
 import { lightBalance } from './style';
 import { setWindowWeather } from './windows';
@@ -21,6 +22,8 @@ import { dayLook } from './daylight';
 /** Shared by every outdoor material: snow cover, wetness, wind and time. */
 const U = {
   uSnow: { value: 0 },
+  /** Frost on cold mornings (GroundState.frost): a speckled white rime on upward faces. */
+  uFrost: { value: 0 },
   uWet: { value: 0 },
   uWind: { value: 0 },
   uTime: { value: 0 },
@@ -33,13 +36,10 @@ const U = {
   uFolGrassA: { value: new THREE.Color() }, uFolGrassB: { value: new THREE.Color() }, uFolGrassK: { value: 0 },
 };
 
-/** `?date=2026-10-15` previews how that day's season looks (leaves, grass, drift). It only
- *  changes the look on this screen; the weather and the shop still follow the real date. */
-const SEASON_PREVIEW = (() => {
-  if (typeof location === 'undefined') return null;
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(new URLSearchParams(location.search).get('date') ?? '');
-  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3], 12) : null;
-})();
+/** The day whose season this screen shows: pinned by `?date=` or the debug menu
+ *  (weatherDebug.ts), otherwise the real one. The weather and the shop still follow the
+ *  real date. */
+const seasonDay = (serverNow: number) => weatherDebug.seasonDate ?? serverNow;
 
 /** What kind of green an outdoor material is, for the seasons: trees that drop their
  *  leaves, everything else leafy, or grass on the ground. */
@@ -84,7 +84,7 @@ export function outdoorMaterial(base: THREE.Material, sway = false, foliage?: Fo
         vec4 mvPosition = viewMatrix * wxWorld;
         gl_Position = projectionMatrix * mvPosition;`);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform float uSnow;\nuniform float uWet;\nuniform sampler2D uCover;\nuniform vec2 uCoverSize;\nvarying vec3 vWxPos;\nvarying float vWxUp;\n${fol ? `uniform vec3 ${fol}A;\nuniform vec3 ${fol}B;\nuniform float ${fol}K;\n` : ''}${NOISE}`)
+      .replace('#include <common>', `#include <common>\nuniform float uSnow;\nuniform float uFrost;\nuniform float uWet;\nuniform sampler2D uCover;\nuniform vec2 uCoverSize;\nvarying vec3 vWxPos;\nvarying float vWxUp;\n${fol ? `uniform vec3 ${fol}A;\nuniform vec3 ${fol}B;\nuniform float ${fol}K;\n` : ''}${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         ${fol ? `// The season: shift toward a tint that wanders between two colours across the
         // plant, keeping its light and shade (autumn trees go orange and gold).
@@ -102,7 +102,11 @@ export function outdoorMaterial(base: THREE.Material, sway = false, foliage?: Fo
         diffuseColor.rgb *= 1.0 - 0.3 * wxWet * wxUp;
         float wxN = wxNoise(vWxPos.xz * 2.3) * 0.6 + wxNoise(vWxPos.xz * 7.0) * 0.4;
         float wxSnow = smoothstep(0.5, 0.85, wxUp) * smoothstep(wxN - 0.15, wxN + 0.15, uSnow * wxOpen * 1.3 - 0.15);
-        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.0), wxSnow);`)
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.0), wxSnow);
+        // Frost: pale, speckled rime, mostly on upward faces and in the open, under any snow.
+        float wxSpeck = wxHash(floor(vWxPos.xz * 38.0 + vWxPos.y * 17.0));
+        float wxFrost = uFrost * wxOpen * (0.3 + 0.7 * wxUp) * (1.0 - wxSnow);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.94, 1.0), wxFrost * (0.42 + 0.4 * wxSpeck));`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         roughnessFactor = mix(roughnessFactor, 0.3, wxWet * wxUp * (1.0 - wxSnow));
         roughnessFactor = mix(roughnessFactor, 0.92, wxSnow);`);
@@ -163,7 +167,7 @@ function starLayers(alpha: number): string {
 const skyCol = new THREE.Color();
 /** The sky's top and bottom colours for a blend of weathers at a time of day, as seen
  *  through a window. (No lightning flash: indoors there is none.) */
-function skyColours(mix: Partial<Record<WeatherKind, number>>, fx: WeatherFx, look: { day: number; gold: number }, top: THREE.Color, bottom: THREE.Color) {
+export function skyColours(mix: Partial<Record<WeatherKind, number>>, fx: WeatherFx, look: { day: number; gold: number }, top: THREE.Color, bottom: THREE.Color) {
   top.setRGB(0, 0, 0); bottom.setRGB(0, 0, 0);
   for (const [k, wgt] of Object.entries(mix) as [WeatherKind, number][]) {
     top.add(skyCol.set(SKY[k][0]).multiplyScalar(wgt));
@@ -176,11 +180,15 @@ function skyColours(mix: Partial<Record<WeatherKind, number>>, fx: WeatherFx, lo
   bottom.lerp(GOLD.bottom, look.gold * 0.55 * clear);
 }
 
+const PUDDLE_WATER = new THREE.Color('#a7c1cf'), PUDDLE_ICE = new THREE.Color('#e4f0f6');
+/** Footprints start as a shadowed dent in the snow and fill back in over PRINT_LIFE seconds. */
+const PRINT_DENT = new THREE.Color('#9fb0c4'), PRINT_SNOW = new THREE.Color('#f2f6fb');
+const PRINT_LIFE = 70;
 const WIND_DIR = new THREE.Vector2(1, 0.45).normalize();
 const MAX = {
-  full: { rain: 1400, snow: 700, leaves: 40, splash: 90, puff: 64 },
-  light: { rain: 500, snow: 260, leaves: 16, splash: 40, puff: 32 },
-  off: { rain: 0, snow: 0, leaves: 0, splash: 0, puff: 0 },
+  full: { rain: 1400, snow: 700, leaves: 40, splash: 90, puff: 64, prints: 240, breath: 24 },
+  light: { rain: 500, snow: 260, leaves: 16, splash: 40, puff: 32, prints: 120, breath: 12 },
+  off: { rain: 0, snow: 0, leaves: 0, splash: 0, puff: 0, prints: 0, breath: 0 },
 };
 /** Flakes in one puff from a wave in the snow. */
 const PUFF_FLAKES = 22;
@@ -193,7 +201,11 @@ const reducedMotion = () => typeof matchMedia !== 'undefined' && matchMedia('(pr
 export class WeatherView {
   /** The blended weather this frame (also drives the ambience). */
   fx: WeatherFx = blendFx({ clear: 1 });
-  ground: GroundState = { wet: 0, snow: 0 };
+  /** The weather blend this frame (also for the region map's sky). */
+  mix: Partial<Record<WeatherKind, number>> = { clear: 1 };
+  ground: GroundState = NO_GROUND;
+  /** How cold it is outside right now, 0–1 (shared/weather.ts `coldness`): frost, ice, breath. */
+  cold = 0;
   private state: WeatherState | null = null;
   private outdoor = false;
   private shape: RoomShape | null = null;
@@ -240,6 +252,13 @@ export class WeatherView {
   private puffVel!: Float32Array;
   private puffAge!: Float32Array;
   private puffNext = 0;
+  /** Footprints in snow (and heavy frost): instanced ovals that fill back in with snow. */
+  private prints!: THREE.InstancedMesh;
+  private printAge!: Float32Array;
+  private printNext = 0;
+  /** Breath clouds on cold days: soft puffs that grow and fade. */
+  private breath: { sprite: THREE.Sprite; age: number }[] = [];
+  private breathNext = 0;
   private puddles = new THREE.Group();
   private puddleMat = new THREE.MeshStandardMaterial({ color: '#a7c1cf', roughness: 0.08, metalness: 0.1, transparent: true, depthWrite: false, opacity: 0 });
   private shade: THREE.Mesh;
@@ -264,6 +283,8 @@ export class WeatherView {
 
   private buildParticles() {
     for (const o of [this.rain, this.splash, this.snow, this.leaves, this.puff]) if (o) { this.group.remove(o); o.geometry.dispose(); }
+    if (this.prints) { this.group.remove(this.prints); this.prints.dispose(); }
+    for (const b of this.breath) { this.group.remove(b.sprite); b.sprite.material.dispose(); }
     const max = MAX[this.detail === 'full' && reducedMotion() ? 'light' : this.detail];
 
     this.rainPos = new Float32Array(max.rain * 6);
@@ -313,7 +334,8 @@ export class WeatherView {
     this.puff = new THREE.Points(pg, new THREE.PointsMaterial({ size: 6.5 * dpr, sizeAttenuation: false, map: dotTexture(), transparent: true, depthWrite: false, color: '#ffffff' }));
     this.puff.frustumCulled = false;
 
-    this.group.add(this.rain, this.splash, this.snow, this.leaves, this.puff);
+    this.buildWinterBits(max);
+    this.group.add(this.rain, this.splash, this.snow, this.leaves, this.puff, this.prints, ...this.breath.map((b) => b.sprite));
   }
 
   // ------------------------------------------------------------ inputs
@@ -341,6 +363,12 @@ export class WeatherView {
     // Fresh drops at random heights, so the room doesn't open on a sheet of rain.
     this.rainActive = 0; this.snowActive = 0; this.leafActive = 0;
     this.puffAge.fill(Infinity); this.puffPos.fill(-50);
+    // Footprints and breath belong to the room they were made in.
+    this.printAge.fill(Infinity);
+    this.tmp.makeScale(0, 0, 0);
+    for (let i = 0; i < this.printAge.length; i++) this.prints.setMatrixAt(i, this.tmp);
+    this.prints.instanceMatrix.needsUpdate = true;
+    for (const b of this.breath) { b.age = Infinity; b.sprite.visible = false; }
     (this.puff.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
   }
 
@@ -383,9 +411,102 @@ export class WeatherView {
     }
   }
 
+  // ------------------------------------------------------------ footprints and breath
+  private buildWinterBits(max: { prints: number; breath: number }) {
+    const foot = new THREE.CircleGeometry(0.5, 12);
+    foot.rotateX(-Math.PI / 2);
+    foot.scale(0.075, 1, 0.13);
+    const mat = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.6, depthWrite: false });
+    this.prints = new THREE.InstancedMesh(foot, mat, Math.max(1, max.prints));
+    this.prints.count = max.prints;
+    this.prints.frustumCulled = false;
+    this.prints.renderOrder = 2;
+    this.prints.userData.noPick = true;
+    this.printAge = new Float32Array(max.prints).fill(Infinity);
+    this.tmp.makeScale(0, 0, 0);
+    for (let i = 0; i < max.prints; i++) { this.prints.setMatrixAt(i, this.tmp); this.prints.setColorAt(i, PRINT_SNOW); }
+    this.printNext = 0;
+    this.breath = Array.from({ length: max.breath }, () => {
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: '#f4f8fc', transparent: true, opacity: 0, depthWrite: false }));
+      sprite.visible = false;
+      return { sprite, age: Infinity };
+    });
+    this.breathNext = 0;
+  }
+
+  /** Can feet leave a mark at (x, z)? Out in the open, on settled snow or a thick frost. */
+  printable(x: number, z: number) {
+    return this.outdoor && !this.isCovered(Math.floor(x), Math.floor(z)) && (this.ground.snow > 0.25 || this.ground.frost > 0.6);
+  }
+
+  /** A footprint at (x, z), facing `heading` (the avatar's rotation.y), on the left or
+   *  right foot. Prints start as a shadowed dent and fill back in with snow. */
+  footstep(x: number, z: number, heading: number, side: -1 | 1) {
+    const n = this.printAge.length;
+    if (!n || !this.printable(x, z)) return;
+    const i = this.printNext = (this.printNext + 1) % n;
+    this.printAge[i] = 0;
+    // Feet sit a little either side of the walking line.
+    const px = x + Math.cos(heading) * 0.07 * side, pz = z - Math.sin(heading) * 0.07 * side;
+    this.tmp.makeRotationY(heading).setPosition(px, 0.02 + this.ground.snow * 0.01, pz);
+    this.prints.setMatrixAt(i, this.tmp);
+    this.prints.setColorAt(i, PRINT_DENT);
+    this.prints.instanceMatrix.needsUpdate = true;
+    if (this.prints.instanceColor) this.prints.instanceColor.needsUpdate = true;
+  }
+
+  /** A breath cloud from a mouth at `at`, drifting with the wind. */
+  breathe(at: THREE.Vector3) {
+    const n = this.breath.length;
+    if (!n || !this.outdoor) return;
+    const b = this.breath[this.breathNext = (this.breathNext + 1) % n];
+    b.age = 0;
+    b.sprite.position.copy(at);
+    b.sprite.visible = true;
+  }
+
+  private updatePrints(dt: number, fx: WeatherFx) {
+    const n = this.printAge.length;
+    if (!n) return;
+    // Falling snow fills prints in three times as fast; a thaw takes them away quickly.
+    const melting = this.ground.snow < 0.2 && this.ground.frost < 0.4;
+    const rate = (1 + fx.snow * 2) * (melting ? 6 : 1) / PRINT_LIFE;
+    let dirty = false;
+    for (let i = 0; i < n; i++) {
+      if (this.printAge[i] === Infinity) continue;
+      this.printAge[i] += dt * rate;
+      const k = this.printAge[i];
+      if (k >= 1) {
+        this.printAge[i] = Infinity;
+        this.tmp.makeScale(0, 0, 0);
+        this.prints.setMatrixAt(i, this.tmp);
+        this.prints.instanceMatrix.needsUpdate = true;
+      } else this.prints.setColorAt(i, this.printCol.lerpColors(PRINT_DENT, PRINT_SNOW, k * k));
+      dirty = true;
+    }
+    if (dirty && this.prints.instanceColor) this.prints.instanceColor.needsUpdate = true;
+  }
+  private printCol = new THREE.Color();
+
+  private updateBreath(dt: number) {
+    for (const b of this.breath) {
+      if (b.age === Infinity) continue;
+      b.age += dt / 1.6;
+      if (b.age >= 1) { b.age = Infinity; b.sprite.visible = false; continue; }
+      const s = 0.06 + b.age * 0.22;
+      b.sprite.scale.set(s, s, s);
+      b.sprite.position.y += dt * 0.12;
+      b.sprite.position.x += WIND_DIR.x * U.uWind.value * dt * 0.4;
+      b.sprite.position.z += WIND_DIR.y * U.uWind.value * dt * 0.4;
+      (b.sprite.material as THREE.SpriteMaterial).opacity = 0.5 * Math.sin(Math.min(1, b.age) * Math.PI);
+    }
+  }
+
   /** Is (x, z) sheltered from rain and snow? Indoors, everywhere is. */
   isCovered(x: number, z: number) { return !this.outdoor || this.covered.has(`${x},${z}`); }
   get isOutdoor() { return this.outdoor; }
+  /** The colour distant things fade into: the sky's lower colour (render/backdrop.ts). */
+  get haze() { return this.fog.color; }
 
   /** A lightning strike happened at local time `at` (ms, performance clock). */
   strike(at: number) {
@@ -399,7 +520,9 @@ export class WeatherView {
   update(dt: number, serverNow: number, perfNow: number, t: number) {
     if (settings.detail !== this.detail) { this.detail = settings.detail; this.buildParticles(); }
     const w = this.state;
-    const mix = w ? weatherMix(w, serverNow) : { clear: 1 };
+    // The debug menu can show any weather on this screen; otherwise follow the forecast.
+    const mix = weatherDebug.kind ? { [weatherDebug.kind]: 1 } : w ? weatherMix(w, serverNow) : { clear: 1 };
+    this.mix = mix;
     const fx = this.fx = blendFx(mix);
     // Up high it's windier: more sway, more slant, more leaves, and a louder wind.
     if (this.outdoor) windAloft(fx, this.shape?.wind ?? 1);
@@ -407,15 +530,25 @@ export class WeatherView {
     this.look = dayLook(serverNow);
 
     // The ground keeps its own memory of the weather, indoors or out.
+    // Cold follows this screen's season and daylight (so date and time previews agree), even
+    // before any forecast has arrived.
+    this.cold = weatherDebug.cold ?? coldness(seasonChill(seasonDay(serverNow), w?.hemisphere ?? 'north'), fx, this.look.day);
     if (w) {
       let gap = (serverNow - this.groundAt) / 1000;
       this.groundAt = serverNow;
-      while (gap > 0) { const s = Math.min(gap, 5); this.ground = stepGround(this.ground, fx, s); gap -= s; }
+      while (gap > 0) { const s = Math.min(gap, 5); this.ground = stepGround(this.ground, fx, s, this.cold); gap -= s; }
     }
+    // The debug menu's "frost now", "freeze ponds" and so on.
+    if (weatherDebug.ground) { this.ground = { ...this.ground, ...weatherDebug.ground }; weatherDebug.ground = null; }
+    live.kind = (Object.entries(mix) as [WeatherKind, number][]).reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+    live.cold = this.cold;
+    live.ground = this.ground;
+    live.season = this.seasonWeights;
     U.uTime.value = t;
     U.uWind.value = THREE.MathUtils.lerp(U.uWind.value, this.outdoor ? fx.wind : 0, Math.min(1, dt * 2));
     U.uWet.value = this.outdoor ? this.ground.wet : 0;
     U.uSnow.value = this.outdoor ? this.ground.snow : 0;
+    U.uFrost.value = this.outdoor ? this.ground.frost : 0;
     // Windows show the sky and let the sun in, indoors as well as out.
     skyColours(mix, fx, this.look, this.skyTop, this.skyBottom);
     setWindowWeather(this.skyTop, this.skyBottom, fx, this.ground.snow, this.look, t, dt);
@@ -444,6 +577,9 @@ export class WeatherView {
     this.shadeTex.offset.y += WIND_DIR.y * drift;
 
     this.puddleMat.opacity = 0.75 * THREE.MathUtils.smoothstep(this.ground.wet, 0.35, 1) * (1 - this.ground.snow);
+    // Frozen puddles go pale and glassy (and don't dry while frozen: see stepGround).
+    this.puddleMat.color.lerpColors(PUDDLE_WATER, PUDDLE_ICE, this.ground.ice);
+    this.puddleMat.roughness = 0.08 + 0.17 * this.ground.ice;
     this.puddles.visible = this.puddleMat.opacity > 0.01 && this.detail !== 'off';
 
     this.updateRain(fx, dt);
@@ -451,6 +587,8 @@ export class WeatherView {
     this.updateSnow(fx, dt, t);
     this.updateLeaves(fx, dt, t);
     this.updatePuffs(dt, t);
+    this.updatePrints(dt, fx);
+    this.updateBreath(dt);
   }
 
   /** Puff flakes burst out, slow quickly, then drift down like the rest of the snow. */
@@ -480,7 +618,7 @@ export class WeatherView {
   private updateSeason(serverNow: number) {
     if (serverNow < this.seasonCheck) return;
     this.seasonCheck = serverNow + 1000;
-    const when = SEASON_PREVIEW ?? serverNow, hemisphere = this.state?.hemisphere ?? 'north';
+    const when = seasonDay(serverNow), hemisphere = this.state?.hemisphere ?? 'north';
     this.season = seasonLookAt(when, hemisphere);
     this.seasonWeights = seasonMix(when, hemisphere);
     const u = U as unknown as Record<string, { value: THREE.Color | number }>;

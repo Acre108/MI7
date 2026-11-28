@@ -6,11 +6,13 @@ import { Store } from '../server/store';
 import { positionAlong } from '../shared/pathfinding';
 import { PETS } from '../shared/pets';
 import type { ServerEvent } from '../shared/protocol';
-import { SHAPES, isFloorTile } from '../shared/rooms';
+import { isFloorTile } from '../shared/rooms';
+import { HOUSES } from '../shared/houses';
 import { emptyLayout as empty, signIn, testUser } from './helpers';
 
 const def = 'clover-rabbit';
-const shape = SHAPES.apartment;
+// A home is a city flat, the shape every new player starts in.
+const shape = HOUSES.flat.shape;
 
 test('a rabbit walks and idles for five simulated minutes, and yields its path to furniture', () => {
   let seed = 17;
@@ -50,7 +52,7 @@ test('pet purchase, placement, visits, greeting, limits and pickup use persisten
   }
   try {
     const owner = connect('Owner'), guest = connect('Guest');
-    store.saveRoom({ id: 'apt', name: 'Home', ownerId: 'Owner', ownerName: 'Owner', access: 'open', kind: 'apartment', shape: 'apartment', layout: empty(), createdAt: 0 });
+    store.saveRoom({ id: 'apt', name: 'Home', ownerId: 'Owner', ownerName: 'Owner', access: 'open', kind: 'apartment', shape: shape.id, layout: empty(), createdAt: 0 });
     const h = game.handlers;
     assert.deepEqual((await h['room.enter'](owner,{roomId:'apt'})).pets, []);
     for (let i=0; i<4; i++) await h['shop.buy'](owner, { id: def, kind: 'pet' });

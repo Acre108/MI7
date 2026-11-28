@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FURNITURE, FURNITURE_LIST, FURNITURE_SECTIONS, furnitureInSection, inSeason, MATERIALS, MATERIALS_LIST, nextSeasonLabel, STARTER_INVENTORY, STARTER_MATERIALS, THEMES, THEME_BY_ID } from '../shared/catalogue';
 import { filterText } from '../shared/filter';
+import { prizeGarments } from '../shared/clothing';
 import { findPath } from '../shared/pathfinding';
 import { PERSONA_BY_ID, PERSONA_FIRST_REWARD, PERSONA_QUIZZES, PERSONA_RETAKE_DAYS, scorePersona, starSign } from '../shared/personality';
 import { blockedTiles, cells, checkFloor, checkWall, localToWorld, relocateChildren, seatAt, worldToLocal } from '../shared/placement';
@@ -160,11 +161,12 @@ test('stacking: one level, small items only, one per tile', () => {
 
 test('wall items: bounds, overlap and the door opening', () => {
   const l = empty();
-  assert.ok(checkWall(shape, l, { def: 'cabin-window', wall: 'n', u: 5, v: 2 }).ok);
-  assert.equal(checkWall(shape, l, { def: 'cabin-window', wall: 'n', u: 9, v: 2 }).ok, false, 'off the end');
-  assert.equal(checkWall(shape, l, { def: 'cabin-window', wall: 'n', u: 5, v: 4 }).ok, false, 'too high');
+  assert.ok(checkWall(shape, l, { def: 'abstract-print', wall: 'n', u: 5, v: 2 }).ok);
+  assert.equal(checkWall(shape, l, { def: 'abstract-print', wall: 'n', u: 9, v: 2 }).ok, false, 'off the end');
+  assert.equal(checkWall(shape, l, { def: 'abstract-print', wall: 'n', u: 5, v: shape.wallRows - 1 }).ok, false, 'too high');
+  for (const d of FURNITURE_LIST.filter((f) => f.window)) assert.equal(checkWall(shape, l, { def: d.id, wall: 'n', u: 5, v: 2 }).ok, false, `${d.id}: windows are part of the building`);
   assert.equal(checkWall(shape, l, { def: 'lifebuoy', wall: 'n', u: shape.door.u, v: 1 }).ok, false, 'door');
-  l.wallItems.push({ uid: 'w', def: 'cabin-window', wall: 'n', u: 5, v: 2 });
+  l.wallItems.push({ uid: 'w', def: 'abstract-print', wall: 'n', u: 5, v: 2 });
   assert.equal(checkWall(shape, l, { def: 'lifebuoy', wall: 'n', u: 6, v: 3 }).ok, false, 'overlap');
   assert.ok(checkWall(shape, l, { def: 'lifebuoy', wall: 'w', u: 6, v: 3 }).ok, 'other wall is free');
   assert.equal(checkWall(shape, l, { def: 'pill-sofa', wall: 'w', u: 1, v: 0 }).ok, false, 'floor item on wall');
@@ -314,6 +316,15 @@ test('personality quizzes have unique IDs and reachable results', () => {
   }
 });
 
+test('every personality outcome is offered equally often', () => {
+  for (const quiz of PERSONA_QUIZZES) {
+    if (quiz.kind === 'birthday') continue;
+    const keys = quiz.kind === 'axes' ? quiz.axes!.flat() : Object.keys(quiz.outcomes);
+    const counts = keys.map(k => quiz.questions.filter(q => q.options.some(o => k in o.s)).length);
+    assert.equal(new Set(counts).size, 1, `${quiz.id}: outcomes appear ${keys.map((k, i) => `${k}×${counts[i]}`).join(', ')}`);
+  }
+});
+
 test('four letters builds a type from each axis', () => {
   const quiz = PERSONA_BY_ID['four-letters'];
   assert.equal(scorePersona(quiz, quiz.questions.map(() => 0)).outcome, 'ESTJ');
@@ -323,21 +334,36 @@ test('four letters builds a type from each axis', () => {
 });
 
 test('new quiz definitions play through the shared menu, scorer and economy', () => {
-  const u = user(0);
   const quiz = QUIZ_BY_ID['bakers-dozen'];
   const menu = quizList().find(entry => entry.id === quiz.id)!;
-  assert.equal(menu.questionCount, 4);
+  assert.equal(menu.questionCount, quiz.draw);
   assert.ok(!('questions' in menu));
-  const session = startQuiz('baker', quiz.id);
-  session.questions.forEach((q, i) => {
-    assert.deepEqual(Object.keys(q).sort(), ['options', 'q']);
-    const key = quiz.questions.find(original => original.q === q.q)!;
-    const correct = q.options.indexOf(key.options[key.answer]);
-    assert.throws(() => answerQuiz(u, 'baker', session.sessionId, i, -1));
-    const res = answerQuiz(u, 'baker', session.sessionId, i, correct);
-    if (res.done) assert.equal(res.reward?.tokens, 45);
-  });
-  assert.equal(u.tokens, 45);
+  const u = user(0);
+  const run = (missFirst = false) => {
+    const session = startQuiz('baker', quiz.id);
+    assert.equal(session.questions.length, menu.questionCount);
+    let reward;
+    for (const [i, q] of session.questions.entries()) {
+      assert.deepEqual(Object.keys(q).sort(), ['options', 'q']);
+      const key = quiz.questions.find(original => original.q === q.q)!;
+      const correct = q.options.indexOf(key.options[key.answer]);
+      assert.throws(() => answerQuiz(u, 'baker', session.sessionId, i, -1));
+      const choice = missFirst && i === 0 ? (correct + 1) % q.options.length : correct;
+      reward = answerQuiz(u, 'baker', session.sessionId, i, choice).reward;
+    }
+    assert.ok(reward);
+    return reward;
+  };
+  assert.ok(quiz.rewardItem);
+  const prizes = prizeGarments('quiz', quiz.id).map(g => g.id);
+  const near = run(true);
+  assert.deepEqual([near.items, near.garments], [[], []]);
+  const perfect = run();
+  assert.deepEqual([perfect.items, perfect.garments], [[quiz.rewardItem], prizes]);
+  assert.equal(perfect.tokens, quiz.bands[0].tokens);
+  const repeat = run();
+  assert.deepEqual([repeat.items, repeat.garments], [[], []]);
+  assert.equal(u.inventory[quiz.rewardItem], 1);
   assert.equal(submitPersona(u, 'market-day', [0, 2, 1], undefined, undefined, 0).outcome, 'host');
   assert.equal(submitPersona(u, 'market-day', [1, 0, 2], undefined, undefined, WEEK).outcome, 'maker');
   assert.equal(u.traits?.['market-day'], 'maker');

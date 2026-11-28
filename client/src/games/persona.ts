@@ -17,6 +17,16 @@ export function openPersona(quiz: PersonaQuiz, onDone?: () => void) {
   const body = h('div', { class: 'quiz persona', style: { '--theme': quiz.colour } as any });
   const m = modal(quiz.title, body, { onClose: onDone });
   const answers: number[] = [];
+  // One shuffle per question for this run, so Back shows the same order again. Answers are sent as original indices.
+  const orders = quiz.questions.map(q => {
+    const order = q.options.map((_, k) => k);
+    if (q.ordered) return order;
+    for (let k = order.length - 1; k > 0; k--) {
+      const j = Math.floor(Math.random() * (k + 1));
+      [order[k], order[j]] = [order[j], order[k]];
+    }
+    return order;
+  });
 
   const submit = async (p: { answers?: number[]; month?: number; day?: number }) => {
     body.replaceChildren(h('p', { class: 'muted-text', style: { textAlign: 'center' } }, 'Working you out…'));
@@ -39,7 +49,7 @@ export function openPersona(quiz: PersonaQuiz, onDone?: () => void) {
     body.replaceChildren(
       h('div', { class: 'persona-result' },
         h('div', { class: 'confetti' }, ...Array.from({ length: 14 }, (_, i) => h('i', { style: { '--i': String(i) } as any }))),
-        h('small', { class: 'muted-text' }, 'You are…'),
+        h('small', { class: 'muted-text' }, quiz.resultIntro ?? 'You are…'),
         h('h3', { class: 'persona-name' }, outcomeLabel(quiz.id, outcome)),
         h('p', null, o?.blurb ?? ''),
         bars,
@@ -63,7 +73,7 @@ export function openPersona(quiz: PersonaQuiz, onDone?: () => void) {
       h('div', { class: 'quiz-count' }, `${i + 1} of ${quiz.questions.length}`,
         i > 0 ? h('button', { class: 'link', type: 'button', onclick: () => { answers.pop(); ask(i - 1); } }, 'Back') : h('span')),
       h('p', { class: 'quiz-q' }, q.q),
-      h('div', { class: 'persona-options' }, ...q.options.map((opt, k) => btn(opt.text, () => {
+      h('div', { class: 'persona-options' }, ...orders[i].map(k => btn(q.options[k].text, () => {
         answers[i] = k;
         if (i + 1 < quiz.questions.length) ask(i + 1); else submit({ answers: answers.slice() });
       }, 'quiz-option'))));

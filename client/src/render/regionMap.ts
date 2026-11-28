@@ -18,6 +18,11 @@ import type { Part } from '../../../shared/types';
 import { facet } from './lowpoly';
 import { buildPart } from './models';
 import { lightBalance, lowPoly, tone } from './style';
+import { skyColours } from './weather';
+import { dayLook, sunOffset } from './daylight';
+import { previewGround, weatherDebug } from './weatherDebug';
+import { seasonLookAt, type SeasonLook } from '../../../shared/seasons';
+import { blendFx, NO_GROUND, type GroundState, type WeatherFx, type WeatherKind } from '../../../shared/weather';
 
 const [W, D] = REGION_SIZE;
 const LAND = 0.6;       // flat ground height
@@ -121,7 +126,70 @@ export function groundHeight(x: number, z: number) {
 
 // ---------------------------------------------------------------- baking
 
+// The map follows the block's season, weather and time of day like the outdoor rooms do. It
+// has its own uniforms (not the rooms' shared ones, which go quiet indoors), and each baked
+// vertex carries a `fol` tag saying what it is, since everything is merged into a few meshes.
+/** Values of the per-vertex `fol` attribute. */
+const FOL = { none: 0, deciduous: 1, evergreen: 2, grass: 3, window: 4 } as const;
+const MAP_U = {
+  uSnow: { value: 0 }, uFrost: { value: 0 }, uWet: { value: 0 }, uNight: { value: 0 },
+  uDecidA: { value: new THREE.Color() }, uDecidB: { value: new THREE.Color() }, uDecidK: { value: 0 },
+  uEverA: { value: new THREE.Color() }, uEverB: { value: new THREE.Color() }, uEverK: { value: 0 },
+  uGrassA: { value: new THREE.Color() }, uGrassB: { value: new THREE.Color() }, uGrassK: { value: 0 },
+};
+
 const bakedMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+bakedMaterial.onBeforeCompile = (sh) => {
+  Object.assign(sh.uniforms, MAP_U);
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nattribute float fol;\nvarying float vFol;\nvarying vec3 vMapPos;\nvarying float vMapUp;')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvFol = fol;\nvMapPos = (modelMatrix * vec4(position, 1.0)).xyz;\nvMapUp = normalize(mat3(modelMatrix) * normal).y;');
+  sh.fragmentShader = sh.fragmentShader
+    .replace('#include <common>', `#include <common>
+      uniform float uSnow; uniform float uFrost; uniform float uWet; uniform float uNight;
+      uniform vec3 uDecidA; uniform vec3 uDecidB; uniform float uDecidK;
+      uniform vec3 uEverA; uniform vec3 uEverB; uniform float uEverK;
+      uniform vec3 uGrassA; uniform vec3 uGrassB; uniform float uGrassK;
+      varying float vFol; varying vec3 vMapPos; varying float vMapUp;
+      float mapHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float mapNoise(vec2 p) {
+        vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(mapHash(i), mapHash(i + vec2(1, 0)), f.x), mix(mapHash(i + vec2(0, 1)), mapHash(i + vec2(1, 1)), f.x), f.y);
+      }`)
+    .replace('#include <color_fragment>', `#include <color_fragment>
+      // The season: trees that drop their leaves turn most, evergreens a little, fields fade.
+      float folN = mapNoise(vMapPos.xz * 1.3 + vMapPos.y * 2.0);
+      vec3 tintA = uGrassA, tintB = uGrassB; float tintK = 0.0;
+      if (vFol > 0.5 && vFol < 1.5) { tintA = uDecidA; tintB = uDecidB; tintK = uDecidK; }
+      else if (vFol > 1.5 && vFol < 2.5) { tintA = uEverA; tintB = uEverB; tintK = uEverK; }
+      else if (vFol > 2.5 && vFol < 3.5) { tintK = uGrassK; }
+      vec3 tint = mix(tintA, tintB, folN);
+      float lum = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+      diffuseColor.rgb = mix(diffuseColor.rgb, tint * (lum / max(0.05, dot(tint, vec3(0.299, 0.587, 0.114)))), tintK);
+      // Weather on everything that faces up: wet darkening, snow, then frost.
+      float up = clamp(vMapUp, 0.0, 1.0);
+      diffuseColor.rgb *= 1.0 - 0.25 * uWet * up;
+      float sn = mapNoise(vMapPos.xz * 3.0) * 0.6 + mapNoise(vMapPos.xz * 9.0) * 0.4;
+      float snow = smoothstep(0.45, 0.85, up) * smoothstep(sn - 0.15, sn + 0.15, uSnow * 1.3 - 0.15);
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.0), snow);
+      float frost = uFrost * (0.3 + 0.7 * up) * (1.0 - snow) * (0.45 + 0.4 * mapHash(floor(vMapPos.xz * 60.0)));
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.88, 0.94, 1.0), frost);`)
+    .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      // Windows light up after dark.
+      if (vFol > 3.5) totalEmissiveRadiance += vec3(1.0, 0.82, 0.5) * 0.9 * uNight;`);
+};
+bakedMaterial.customProgramCacheKey = () => 'region-map-weather';
+
+/** Everything that turns with the seasons: leaves of trees that drop them (FurnitureDef
+ *  `deciduous`) go deciduous; other leafy parts are evergreen; lit glass becomes a window. */
+const DECIDUOUS_PARTS = new Set(Object.values(FURNITURE).filter((d) => d.deciduous).flatMap((d) => d.parts));
+/** The window glass of the Willow Lane houses and the map's own towers (painted, not lit). */
+const WINDOW_GLASS = '#8cb5ba';
+function folOf(p: Part): number {
+  if (p.t === 'glow' || p.c === WINDOW_GLASS) return FOL.window;
+  if (p.t !== 'leaf') return FOL.none;
+  return DECIDUOUS_PARTS.has(p) ? FOL.deciduous : FOL.evergreen;
+}
 
 /** Collects parts at map positions and merges them into one vertex-coloured mesh. */
 class Baker {
@@ -139,6 +207,7 @@ class Baker {
       const colors = new Float32Array(g.attributes.position.count * 3);
       for (let i = 0; i < colors.length; i += 3) color.toArray(colors, i);
       g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      g.setAttribute('fol', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(folOf(p)), 1));
       this.geos.push(g);
     }
   }
@@ -366,9 +435,9 @@ function mine(): Part[] {
 const roundTree = (): Part[] => catalogue('court-tree');
 const pine = (): Part[] => [
   C([0.3, 0.8, 0.3], [0, 0, 0], PAL.bark, { role: 'natural' }),
-  K([1.9, 1.6, 1.9], [0, 0.6, 0], PAL.fern, { role: 'natural' }),
-  K([1.5, 1.4, 1.5], [0, 1.4, 0], '#5d8f52', { role: 'natural' }),
-  K([1.0, 1.1, 1.0], [0, 2.1, 0], PAL.fern, { role: 'natural' }),
+  K([1.9, 1.6, 1.9], [0, 0.6, 0], PAL.fern, { t: 'leaf', role: 'natural' }),
+  K([1.5, 1.4, 1.5], [0, 1.4, 0], '#5d8f52', { t: 'leaf', role: 'natural' }),
+  K([1.0, 1.1, 1.0], [0, 2.1, 0], PAL.fern, { t: 'leaf', role: 'natural' }),
 ];
 const bush = (c: string): Part[] => [S([1.4, 0.9, 1.4], [0, 0, 0], c, { t: 'leaf', role: 'natural' })];
 
@@ -492,13 +561,19 @@ function terrain(): THREE.Mesh {
   geo.translate(W / 2, 0, D / 2);
   const pos = geo.attributes.position as THREE.BufferAttribute;
   const colors = new Float32Array(pos.count * 3);
+  const fol = new Float32Array(pos.count);
   const c = new THREE.Color();
+  // Grass, hills and meadows turn with the seasons; sand, roads and fields keep their colour.
+  const growing = new Set<string>([GROUND.grass, GROUND.grass2, GROUND.hill, GROUND.top, ...GROUND.meadow]);
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), h = groundHeight(x, z);
     pos.setY(i, h);
-    c.set(tone(groundColour(x, z, h))).toArray(colors, i * 3);
+    const colour = groundColour(x, z, h);
+    c.set(tone(colour)).toArray(colors, i * 3);
+    fol[i] = growing.has(colour) ? FOL.grass : FOL.none;
   }
   geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  geo.setAttribute('fol', new THREE.BufferAttribute(fol, 1));
   geo.deleteAttribute('uv');
   const out = lowPoly() ? facet(geo) : (geo.computeVertexNormals(), geo);
   const mesh = new THREE.Mesh(out, bakedMaterial);
@@ -588,7 +663,7 @@ function scenery(): Baker {
     const a = THREE.MathUtils.degToRad(f.rot);
     for (const side of [-1, 1]) {
       const ox = -Math.sin(a) * (f.size[1] / 2 + 0.12) * side, oz = Math.cos(a) * (f.size[1] / 2 + 0.12) * side;
-      b.put([B([f.size[0] / 0.25, 1.0, 1.1], [0, 0, 0], PAL.fern, { r: 0.4, role: 'natural' })], f.at[0] + ox, f.at[1] + oz, -f.rot, 0.25);
+      b.put([B([f.size[0] / 0.25, 1.0, 1.1], [0, 0, 0], PAL.fern, { r: 0.4, t: 'leaf', role: 'natural' })], f.at[0] + ox, f.at[1] + oz, -f.rot, 0.25);
     }
   }
   // Landmarks.
@@ -626,6 +701,34 @@ function crossing(a: V2, b: V2, c: V2, d: V2): V2 | null {
 
 // ---------------------------------------------------------------- the view
 
+/** The block's conditions as the map shows them (the same values the outdoor rooms use). */
+export interface MapConditions {
+  mix: Partial<Record<WeatherKind, number>>;
+  fx: WeatherFx;
+  ground: GroundState;
+  season: SeasonLook;
+  /** Daylight 0–1, how golden the light is 0–1, and the game minute (for the sun's path). */
+  day: number;
+  gold: number;
+  minute: number;
+}
+
+const MAP_NIGHT = { sky: new THREE.Color('#7b88c9'), ground: new THREE.Color('#3e3b5c'), moon: new THREE.Color('#9fb2ff') };
+const MAP_GOLD = new THREE.Color('#ffc9a0');
+const MAP_SNOW = new THREE.Color('#eef2f6');
+
+/** No live weather (a new player choosing a home before the game starts): the real season
+ *  (or the debug menu's), this time of day, a clear sky (or the debug menu's weather) and bare
+ *  ground (or the `?snow=` and `?frost=` preview settings). */
+function defaultConditions(): MapConditions {
+  const look = dayLook(Date.now());
+  const kind = weatherDebug.kind ?? 'clear';
+  return {
+    mix: { [kind]: 1 }, fx: blendFx({ [kind]: 1 }), ground: previewGround(),
+    season: seasonLookAt(weatherDebug.seasonDate ?? Date.now()), ...look,
+  };
+}
+
 export class RegionMap {
   readonly renderer: THREE.WebGLRenderer;
   readonly camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 300);
@@ -646,6 +749,13 @@ export class RegionMap {
   private still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   /** Runs after each frame, so labels can follow the map. */
   onFrame: (() => void) | null = null;
+  /** The block's season, weather and time of day, read every frame. Whoever opens the map
+   *  sets it (in the game, from the live weather view); without it the map shows the real
+   *  season and time under a clear sky. */
+  conditions: (() => MapConditions) | null = null;
+  private hemi!: THREE.HemisphereLight;
+  private sun!: THREE.DirectionalLight;
+  private sky = { top: new THREE.Color(), bottom: new THREE.Color(), css: '' };
 
   constructor(private container: HTMLElement) {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
@@ -658,8 +768,9 @@ export class RegionMap {
 
     const balance = lightBalance();
     this.renderer.toneMappingExposure = balance.exposure;
-    this.scene.add(new THREE.HemisphereLight(balance.sky, balance.ground, 1.9 * balance.hemi));
-    const sun = new THREE.DirectionalLight(balance.sunColor, 2.1 * balance.sun);
+    this.hemi = new THREE.HemisphereLight(balance.sky, balance.ground, 1.9 * balance.hemi);
+    this.scene.add(this.hemi);
+    const sun = this.sun = new THREE.DirectionalLight(balance.sunColor, 2.1 * balance.sun);
     sun.position.set(W / 2 - 14, 22, D / 2 + 10);
     sun.target.position.set(W / 2, 0, D / 2);
     sun.castShadow = true;
@@ -786,9 +897,36 @@ export class RegionMap {
       this.ring.material.opacity = 0.6 + Math.sin(t * 3) * 0.25;
     }
     this.updateCamera();
+    this.applyConditions();
     this.renderer.render(this.scene, this.camera);
     this.onFrame?.();
   };
+
+  /** Season, weather and time of day on the map: foliage and fields, snow, frost and wet,
+   *  the sun's path and strength, lit windows after dark, and the sky behind the diorama. */
+  private applyConditions() {
+    const c = this.conditions?.() ?? defaultConditions();
+    const set = (prefix: 'uDecid' | 'uEver' | 'uGrass', tint: SeasonLook['grass']) => {
+      MAP_U[`${prefix}A`].value.set(tint.a); MAP_U[`${prefix}B`].value.set(tint.b); MAP_U[`${prefix}K`].value = tint.amount;
+    };
+    set('uDecid', c.season.deciduous); set('uEver', c.season.evergreen); set('uGrass', c.season.grass);
+    MAP_U.uSnow.value = c.ground.snow; MAP_U.uFrost.value = c.ground.frost; MAP_U.uWet.value = c.ground.wet;
+    const night = 1 - c.day;
+    MAP_U.uNight.value = THREE.MathUtils.smoothstep(night, 0.25, 0.85);
+    // Light: dimmer under cloud, blue and low at night, golden at dawn and dusk; never black.
+    const balance = lightBalance(), lerp = THREE.MathUtils.lerp, cloud = c.fx.cloud;
+    this.hemi.intensity = 1.9 * balance.hemi * (1 - 0.12 * cloud) * lerp(0.55, 1, c.day);
+    this.hemi.color.set(balance.sky).lerp(MAP_NIGHT.sky, night * 0.8).lerp(MAP_GOLD, c.gold * 0.35 * (1 - cloud * 0.6));
+    this.hemi.groundColor.set(balance.ground).lerp(MAP_NIGHT.ground, night * 0.7).lerp(MAP_SNOW, c.ground.snow * 0.6);
+    this.sun.intensity = 2.1 * balance.sun * (1 - 0.75 * cloud) * (1 - 0.5 * c.fx.fog) * lerp(0.25, 1, c.day);
+    this.sun.color.set(balance.sunColor).lerp(MAP_GOLD, c.gold * 0.6).lerp(MAP_NIGHT.moon, night);
+    this.sun.position.copy(this.sun.target.position).add(sunOffset(c.minute, this.sunTmp).multiplyScalar(1.6));
+    // The sky behind the map, the same colours as over the Court.
+    skyColours(c.mix, c.fx, c, this.sky.top, this.sky.bottom);
+    const css = `linear-gradient(180deg, #${this.sky.top.getHexString()} 0%, #${this.sky.bottom.getHexString()} 90%)`;
+    if (css !== this.sky.css) { this.container.style.background = css; this.sky.css = css; }
+  }
+  private sunTmp = new THREE.Vector3();
 
   dispose() {
     cancelAnimationFrame(this.raf);

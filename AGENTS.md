@@ -11,11 +11,13 @@ How the renderer copes (`client/src/render/world.ts`):
 - **Walls** drop to a short stub when they face the camera (`updateWallVisibility`). Whether a wall is cut depends only on its axis. The renderer assumes the inside faces +z for an x-axis wall and +x for a z-axis wall.
 - **Tall outdoor items** fade to see-through when they stand between the camera and the point it's looking at (`updateOccluders`). This applies only outdoors, and only to items whose `height` is 1.8 or more. Clicks pass through faded items.
 - **Indoor furniture** never fades. Flats rely on their walls instead.
+- **Back walls** close the open sides of indoor rooms (`buildBackWalls`). Every floor edge without a real wall gets one: the south and east sides, and the inside of an L-shaped room's notch. They're scenery: they take the room's wallpaper and trim but hold no wall items and can't be clicked. They follow the same cut rule facing the other way, so they stand only when the view is turned to put them at the back. Outdoor shapes don't get them. The ones along the room's outer south and east edges can take doors (`wall: 's'` or `'e'`) and windows. On an outside side (rule 9) with no windows listed, they get windows spaced clear of corners, interior walls and doors. Upstairs, the stairwell counts as part of the room, so it isn't walled in.
 - **Interior walls** (`partitions`) drop to a stub while they stand between the camera and any character, and stand back up about half a second after (`updatePartitions`). This works from all four views.
+- **Backdrops** (the out-of-focus building and street round a balcony, `client/src/render/backdrop.ts`) drop by side, as walls do. When the camera is north, everything above the balcony's floor on that side drops to a floor-plan section. When it's south, the row across the way drops to its ground floor if it's tall enough to hide the balcony. See "Backdrops live in one table" below.
 
 Rules that follow from this:
 
-1. **Put walls only on the north and west edges.** An x-axis wall goes at `z: 0` and a z-axis wall at `x: 0`. A wall anywhere else blocks the view instead of cutting away. The door's first step (`Game.enter`) relies on the same rule. The `room shapes follow the rotation rules` test in `tests/rooms.test.ts` enforces it. If a location needs an enclosed south or east side, change the wall model and that test first.
+1. **Put walls only on the north and west edges.** An x-axis wall goes at `z: 0` and a z-axis wall at `x: 0`. A wall anywhere else blocks the view instead of cutting away. The `room shapes follow the rotation rules` test in `tests/rooms.test.ts` enforces it. Indoors, the south and east sides are closed by back walls (above), and a door or window can go in those along the room's outer edge: give it `wall: 's'` or `'e'`. `doorFrame` and `doorTile` (`shared/rooms.ts`) place a door on any side; use them, not a wall lookup.
 2. **Close the open edges with something low.** Use a hedge, fence or the diorama base's lip, not a wall. The Court's hedge (`setRoom`) is the example to follow. Set `edge: 'railing'` for a waist-high railing instead, as the Roof Terrace and balconies do. Every side without a wall gets one, the west included. Open edges come to the front when the view turns.
 3. **Make buildings and big structures furniture.** Floor items with an accurate `height` let the fade work. Set `height` to the model's real top, roof and chimney included. An under-reported height means the building never fades and hides the player.
 4. **Model all four sides.** Give buildings finished backs and sides, roofs on every face, and no flat cardboard fronts. Don't rely on something visible from one side only, such as a sign's text, to tell players anything.
@@ -27,6 +29,14 @@ Rules that follow from this:
    - Keep the tiles on both sides of each doorway clear.
    - Name the rooms in `areas`. Each area can have its own `floor`, and the room card shows which room the player is in.
 8. **Outdoor shapes need ground data.** Set `outdoor: true` and give every row of `ground` the shape's full width. Build `mask` with `groundMask(ground)`, so water and planting beds are drawn but nobody walks on them. The letters and their rules come from `shared/ground.ts` (see "Outdoor ground lives in one table" below). Up high, set `wind` above 1 for a windier place. Use `decorThemes` to limit which shelves an owner can place, as balconies do.
+9. **Indoor shapes say which sides face outdoors.** List them in `outside` (`'n'`, `'w'`, `'s'`, `'e'`). The other sides back onto neighbours or the rest of the building. A balcony door must be on an outside side, and the tests check that every indoor shape lists its outside sides.
+   - **Windows are part of the building, not furniture.** Players can't buy, place or move them: window pieces are fixtures, and `checkWall` refuses them. Copies players owned from before are bought back for their old price (`boughtBack`), from the inventory at sign-in and from the walls when the room loads (`fitLayout`).
+   - Put windows in the shape's `windows`, each on an outside side: in a real wall, or in the back wall along the south or east edge. Those in real walls are kept clear like doors (`wallFixtures`). With none listed for a south or east side, its back wall is glazed automatically.
+   - Every window uses `outsideWindow` unless it names its own `def`. Pick the style that suits the building: `sash-window` in the city and towns, `casement-window` for cottages, the Cabin Window for farms, portholes by the sea.
+   - **What a window shows** comes from `faces`, which says whether each outside side looks onto the street or the back. The place's backdrop row turns that into a view (`views`, `outlook` in `shared/backdrops.ts`): the street opposite, gardens and roofs, the sea, or woods and fields.
+   - Windows in the wall a balcony hangs off show from the balcony, in its wall, as outside windows that glow after dark (`windowsSeenFrom` in `shared/balcony.ts`). The balcony keeps those slots clear too. A north wall reads mirrored from outside, so a window just west of the door inside is just east of it outside.
+   - Give each home a window beside its balcony door, within the balcony's width. The tests check that one shows.
+10. **Homes are several rooms, joined by doors that say where they lead.** See "Homes, corridors and gardens" below.
 
 ### Checking a new location
 
@@ -44,6 +54,22 @@ Rules that follow from this:
 
   The same file checks the shape rules for every room: rule 1, ground data, water and beds off the walkable mask, and areas that don't overlap.
 - Run `npm test`.
+
+## Homes, corridors and gardens
+
+A home is a set of rooms (`docs/plan-homes.md`):
+- **City flats** (`shared/houses.ts: flat`) are one bay wide, on any floor from the first to the one under the roof (`floorsIn`, `Address.floor`; missing means the second). New players start in one in Pebble Court's own block (`STARTER_PLACE`, `hasFlats`); the old starter studio is retired, and a home saved with it becomes a flat when it loads (`RETIRED_SHAPES`). A street flat has its front door north onto the corridor and its balcony south over the street; a back flat (`HouseDef.back`) is the other way round, over the inside of the block. A home's `address.side` says which, and its shape follows it (`shapeForSide`).
+- **Corridors** (`shared/corridor.ts`) are shared by the flats on a floor: one per floor of each city building (`corridor:<place>:<building>:<floor>`), made on first use, owned by nobody. Each flat's door is in line with that flat's front door, with the home's name on a plate. A locked home's door stays shut. The lift at the end opens the "where to?" panel, which lists the building's other floors first.
+- **Houses** have a front door north (`to: 'out'`, the "where to?" panel), a glazed back door south to their garden or yard (`HouseDef.garden`), and stairs up the west wall to an upstairs (`HouseDef.upstairs`) on the same footprint. A terraced house keeps a balcony, off its upstairs.
+- **The Common Room** (`shared/commonRoom.ts`) is each place's social space, made when the server starts. It's on the "where to?" panel and on the map.
+
+How the pieces fit:
+- **Doors say where they lead.** Every door in a shape has a `to` (`DoorTo`): `out`, `lift`, `corridor`, `flat`, `balcony`, `garden`, `home`, `upstairs` or `downstairs`. `doorways(shape)` lists the front door and `doors`. The server turns each into a room for this home and player (`linksFor` in `server/game.ts`) and sends them with the room (`RoomSnapshot.links`, `shared/links.ts`). The HUD's buttons, clicks on doors, `useLink` and `walkThrough` (`client/src/ui/doorway.ts`) and the arrival door (`arrivalDoor`) all read the links. Add a new kind of door by adding it to `DoorTo` and to `linksFor`, not by checking room ids in the client.
+- **A home's other rooms** (`annexOf`, `annexIdFor` in `shared/balcony.ts`) are its balcony, garden and upstairs. Each is owned with the home, visited on its terms, hidden from the directory, made the first time anyone goes in (`newAnnex`), takes the home's address, and is packed up by `rehouse`.
+- **Stairs** are a shape's `stairs` (`{ x, z, dir }`, the tile in front and the way they climb) plus a door with `wall: 'stairs'`. Downstairs they block their three tiles. Upstairs, `down: true` makes the same tiles a stairwell open to the floor below, and you arrive on the landing beyond the top step (`stairLanding`). Keep the stairs against a real wall: they're tall, and they drop with it.
+- **Gardens** are outdoor shapes with `backdrop: 'garden'`: a ground-level backdrop (`level: 'ground'`) with the house behind and the neighbours' gardens either side. A place's row names its garden view in `garden`, and the garden borrows the place's bays and facade.
+- **Redesigning a room is safe.** `fitLayout` places every saved piece again, in order, whenever a room loads. Anything that no longer fits goes back to the owner's inventory, with whatever stood on it. So when a shape changes, check the old layout still loads (`a home saved before its redesign...` in `tests/rooms.test.ts`); there's no migration to write.
+- **Previewing.** In the showroom: `&house=home-flat-back`, `&house=corridor`, `&house=common-room`, `&house=upstairs-cottage`, `&house=garden-cottage&place=thistle-end`, and `&house=balcony&place=marrowgate&side=back` for a back balcony.
 
 ## Outdoor ground lives in one table
 
@@ -66,21 +92,58 @@ The mask, the renderer and the weather all read these rules. Never check a groun
   - checks every area's letters and mask against the table
   - fails if a kind isn't laid out in any area, so put each new kind somewhere
 
+## Backdrops live in one table
+
+A balcony is a small roof terrace on the second floor. It sits on the flat roof of the two storeys below, which step forward to its edge, with the neighbours' terraces either side and the street (or gardens, the seafront, or fields) below. That scenery is a backdrop: a row in `BACKDROPS` in `shared/backdrops.ts`, named by each settlement's `backdrop`. A row sets:
+- the building: storeys, bays, depth, and how often side streets come
+- the facade's brick or render, colours, doors, roof and chimneys
+- the `bands` in front, each with a ground letter from `GROUND`
+- lamps, trees and tram rails
+- what's across the way, and the street life
+
+The renderer builds it, blurs it more the further each pixel is from the room, and draws it under the room. It's scenery: nothing in it is clicked, walked on, saved or sent.
+
+- **Addresses.** Every home has an `address` (`place`, `building`, `bay`, and for a flat its `side` of the block and its `floor`), saved on the record and copied to its balcony, garden and upstairs. Where homes are flats, a building fills every floor, lowest first, and both sides before the next (`sidesIn`, `floorsIn`). A flat's floor sets how far down the street is in its balcony's backdrop, and how far the camera may pan to look down to it (`panLimit` in `shared/camera.ts`).
+  - The address picks the view: the building's colour, its neighbours' heights, the shops opposite, where the side streets fall, and the seeds for everything else. No two homes in a place share an address, so no two residents see the same view.
+  - `rehouse` gives a new address in the new place, and with it a fresh balcony and garden. Everything in the old home's rooms goes back to the inventory.
+  - A back flat's balcony looks onto its row's `back` backdrop (the inside of the block); a garden onto its row's `garden` backdrop, at ground level.
+  - Homes saved before addresses get theirs when the server starts, oldest first.
+  - Treat addresses like other saved IDs: never renumber them.
+- **Seen from all four sides.** Anything above the balcony's floor that could stand between the camera and the balcony goes in a cut group (`n` or `s`) and drops when its side faces the camera. Everything else must stay under the sight line: something `d` tiles from the balcony may stand about `0.92 × d` above its floor (`SIGHT`). The renderer applies this to the far rows and the row across the way. Keep the neighbours' terrace dressing under 1.1 tall.
+- **Fitting the room.** The neighbours' terraces copy the room's own slab (the diorama base, passed in as `base`) and railings, so change them together. Your row is also written into the room's depth (`occlude`, on `OCCLUDE_LAYER`), so anything new built round the terrace should go in the `near` kit or the north cut group, or the room will be drawn over it.
+- **Adding a backdrop.** Add its id to `BackdropId` and a row to `BACKDROPS`, and name it from a settlement. Anything new it needs to draw goes in `streetThings` (`render/backdrop.ts`), behind a check of the row's fields, not its id, where you can.
+- **The way out.** A balcony is reached through a glazed door with `to: 'balcony'` (see "Homes, corridors and gardens" above).
+  - Walking through any door runs `walkThrough` (`client/src/ui/doorway.ts`): walk to the door, swing it open, step in, freeze the room as a picture, load the next room, then cut the picture away with a doorway-shaped opening as the camera draws back from the door. A glazed door open shows a lit passage behind it (`buildBeyond`).
+  - You arrive through the door that leads back where you came from (`arrivalDoor`).
+- **Previewing.** Open `/?showroom&house=balcony&place=<settlement>`. Add `&building=3&bay=0` for another address, `&floor=4` for another floor, `&time=21:30` for night, or `&weather=snow`. The debug menu's Backdrop section shows it sharp, to check the geometry.
+- **Settings.** The backdrop follows Weather detail. Full draws it at half resolution with street life, Light at a third, and Off keeps the scenery but empties the street.
+- **What the tests check.** `tests/backdrops.test.ts` checks:
+  - every place resolves to a backdrop, and every backdrop is used
+  - the rows' colours and ground letters are valid
+  - addresses are unique up to each place's cap, and freed ones are reused
+  - next-door buildings differ in colour
+  - the ground reaches past every view (`backdropReach`)
+  - street life thins at night and in bad weather
+
+  `settlements` and `saves` check addresses on the server.
+
 ## Air doodads live in one table
 
-Butterflies, bees, dragonflies, moths and fireflies are air doodads, defined in `AIR_DOODADS` in `shared/airDoodads.ts`. Each kind sets:
+Butterflies, bees, dragonflies, moths, fireflies, robins and passing flocks of birds are air doodads, defined in `AIR_DOODADS` in `shared/airDoodads.ts`. Each kind sets:
 - how common it is in each season
 - whether it flies by day or by night
-- whether it lives over growing ground or over water
+- whether it lives over growing ground, over water, or in the open sky
+- whether it loops over its own patch or now and then crosses the whole room (`flight`)
+- whether it's `hardy`: out in the snow, as the winter birds are
 - how high it flies
 
-`airPresence` combines the real season, the time of day and the weather (rain and snow keep everything in). The renderer, `client/src/render/airDoodads.ts`, gives each kind its wings, body and flight, and flies it in a small loop over its own patch. Each patch of growing ground gets a day flyer and a night flyer, and each patch of water gets a dragonfly. They're scenery: nothing is saved or sent.
+`airPresence` combines the real season, the time of day and the weather: rain keeps everything in, and snow keeps all but the hardy in. The renderer, `client/src/render/airDoodads.ts`, gives each kind its wings, body and flight. Each patch of growing ground gets a day flyer, a night flyer and, on every other patch, a robin. Each patch of water gets a dragonfly, and each outdoor room gets one flock that crosses the sky from a different corner each time. They're scenery: nothing is saved or sent.
 
 - **Adding a kind.** Add it to `AirKind` and `AIR_DOODADS`, give it a look in the renderer, and add it to the day or night rotation there.
 - **What the tests check.** `tests/weather.test.ts` checks that:
   - day flyers sleep at night and night flyers sleep by day
   - rain keeps everything in
-  - nothing flies in winter
+  - in winter, only hardy kinds are about, and some are
   - something lives over the water
 - **Previewing.** Use `?date=YYYY-MM-DD&time=HH:MM` in the showroom, for example `/?showroom&house=court&date=2026-07-15&time=23:00` for a summer night's fireflies.
 
@@ -94,7 +157,17 @@ The low-poly style facets every part except natural ones. Give `role: 'natural'`
 - **The test checks foliage.** A test in `tests/finishes.test.ts` fails if a part with `t: 'leaf'` isn't natural. It doesn't catch trunks, flowers or fruit, so mark those yourself.
 - **Finishes skip natural parts.** Never add `'natural'` to a finish's `roles`.
 - **Check it in the showroom.** Open `/?showroom&style=lowpoly` and turn the item through all four views. The plant should read as soft against the faceted furniture.
-- **Leaves turn with the real seasons outdoors.** Mark a tree `deciduous: true` if it drops its leaves, as the Court's plane tree does. Its `t: 'leaf'` parts then go orange in autumn and bare in winter. Other leafy outdoor items shift only slightly, and indoor plants stay green. The colours live in `SEASON_LOOK` in `shared/seasons.ts`. Preview a date with `?date=YYYY-MM-DD`.
+- **Leaves turn with the real seasons outdoors.** Mark a tree or bush `deciduous: true` if it drops its leaves, as the plane tree, silver birch, bramble and hydrangea do (`shared/furniture/trees.ts`). Its `t: 'leaf'` parts then go orange in autumn and bare in winter. Other leafy outdoor items, such as the Scots pine, holly and box, are evergreen and shift only slightly. Indoor plants stay green. The colours live in `SEASON_LOOK` in `shared/seasons.ts`. Preview a date with `?date=YYYY-MM-DD`.
+
+## Writing quizzes
+
+Personality quizzes live in `shared/personas/` and trivia in `server/data/trivia/`. Every new or edited quiz must meet the style guide in section 4 of [docs/plan-quizzes.md](docs/plan-quizzes.md). In short:
+- Write for a smart 30-year-old: plain and warm, never pretentious or babyish.
+- Personality answers describe behaviour, not the result's imagery: no snow in the Winter answer. Every option is a fair pick, with no obviously better answer.
+- Trivia is pub-quiz hard, with believable wrong answers and checked facts.
+- Run the review steps in section 4d before handing a quiz over.
+
+Outcome IDs are permanent. If a quiz feeds Kiki & Bouba or Wordcel vs Shape Rotator (`shared/quizCombinations.ts`), check the vote table in section 3 of the plan whenever an outcome's meaning changes.
 
 ## Adding a minigame
 
@@ -109,14 +182,15 @@ The prize is a keepsake with `source: game('<id>', label)`, and its label quotes
 
 - Tests live in `tests/*.test.ts`:
   - `rules`: catalogue, placement, economy and quizzes
-  - `rooms`
+  - `rooms`: shapes, doors and links, corridors, houses' gardens and stairs, Common Rooms, and `fitLayout`
   - `weather`
   - `minigames`
   - `pets`
   - `wardrobe`
   - `finishes`
-  - `settlements`: resident caps and moving in
-  - `saves`: old saves still load, and sign-in settles each player's rewards
+  - `settlements`: resident caps, moving in, and addresses
+  - `saves`: old saves still load, sign-in settles each player's rewards, and old homes get addresses
+  - `backdrops`: the backdrop table, addresses and street life
   - `daytime`, `renderStyle`
 - Shared fixtures are in `tests/helpers.ts`. Use them rather than writing new ones:
   - `emptyLayout`, `testUser` and `addPlayer` for rooms and saved players

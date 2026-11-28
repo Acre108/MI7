@@ -8,6 +8,7 @@ import { FURNITURE, MATERIALS } from '../shared/catalogue';
 import { HOUSES } from '../shared/houses';
 import { defaultApartmentLayout, layoutItemCounts } from '../shared/rooms';
 import { REGION_SIZE, SETTLEMENT_TIERS, SETTLEMENTS, settleError } from '../shared/settlements';
+import { BALCONY_SHAPE_ID, balconyIdFor, balconyLayout, ANNEX_KINDS, annexIdFor } from '../shared/balcony';
 import { addPlayer, assertUniqueIds, signIn, testUser } from './helpers';
 
 test('every settlement has a house, and houses start with things players can buy', () => {
@@ -37,9 +38,13 @@ test('moving house packs the old home away and furnishes the new one, as a gift 
       return { c, sent };
     };
     const owned = (id: string) => {
-      const d = store.userById(id)!.data, room = store.room(d.apartmentId)!;
+      // The inventory, and everything in the home and its other rooms (upstairs, garden, balcony).
+      const d = store.userById(id)!.data;
       const n: Record<string, number> = { ...d.inventory };
-      for (const [def, k] of Object.entries(layoutItemCounts(room.layout))) n[def] = (n[def] ?? 0) + k;
+      for (const roomId of [d.apartmentId, ...ANNEX_KINDS.map((k) => annexIdFor(d.apartmentId, k))]) {
+        const room = store.room(roomId);
+        if (room) for (const [def, k] of Object.entries(layoutItemCounts(room.layout))) n[def] = (n[def] ?? 0) + k;
+      }
       return n;
     };
     const total = (n: Record<string, number>) => Object.values(n).reduce((a, b) => a + b, 0);
@@ -58,7 +63,9 @@ test('moving house packs the old home away and furnishes the new one, as a gift 
     assert.equal(room.name, "Ada's farmhouse", 'the default name follows the house');
     const gift = layoutItemCounts({ ...HOUSES.farmhouse.layout(), floor: '', wall: '' });
     assert.deepEqual(layoutItemCounts(room.layout), gift, 'it comes fully furnished');
-    assert.equal(total(owned('Ada')), before + total(gift), 'the starter things went back to the inventory, plus the gift');
+    const upstairs = layoutItemCounts({ ...HOUSES.farmhouse.upstairs!.layout(), floor: '', wall: '' });
+    assert.deepEqual(layoutItemCounts(store.room(annexIdFor('apt-Ada', 'upstairs'))!.layout), upstairs, 'and so does its upstairs');
+    assert.equal(total(owned('Ada')), before + total(gift) + total(upstairs), 'the starter things went back to the inventory, plus the gift');
     assert.ok(store.userById('Ada')!.data.materials.includes(farm.wall), "the settlement's materials are hers");
     assert.ok(toBea.some((m) => m.t === 'room.closed'), 'a visitor is told the home has gone');
 
@@ -123,5 +130,50 @@ test('the server counts residents, enforces caps and frees a home when someone m
     assert.equal(store.settlementCounts()[small.id], small.max - 1, 'moving away frees a home');
     await h['settle.choose'](b, { id: small.id });
     assert.equal(store.userById('Bea')!.data.settlement, small.id);
+  } finally { game.stop(); store.db.close(); }
+});
+
+test('every home gets its own address, and moving house gives a fresh balcony there', async () => {
+  const store = new Store(':memory:');
+  const game = new Game(store);
+  try {
+    const join = (id: string) => {
+      store.saveRoom({ id: `apt-${id}`, kind: 'apartment', ownerId: id, ownerName: id, name: `${id}'s flat`, shape: 'apartment', access: 'open', layout: defaultApartmentLayout(), createdAt: 0 });
+      return signIn(game, store, id, testUser(0, { apartmentId: `apt-${id}` }));
+    };
+    const address = (id: string) => store.room(`apt-${id}`)!.address!;
+    const h = game.handlers;
+    const city = SETTLEMENTS.find((s) => s.house === 'flat')!;
+    const farm = SETTLEMENTS.find((s) => s.house === 'farmhouse')!;
+    const { client: ari } = join('Ari');
+    const { client: bo, sent: toBo } = join('Bo');
+
+    // Ari has set out her balcony, and Bo is out on it when Ari moves.
+    const balconyId = balconyIdFor('apt-Ari');
+    store.saveRoom({ id: balconyId, kind: 'balcony', ownerId: 'Ari', ownerName: 'Ari', name: "Ari's balcony", shape: BALCONY_SHAPE_ID, access: 'open',
+      layout: { ...balconyLayout(), items: [{ uid: 'f1', def: 'potted-fern', x: 1, z: 1, rot: 0 }] }, createdAt: 0 });
+    await h['room.enter'](bo, { roomId: balconyId });
+    const starter = address('Ari');
+    assert.ok(starter, 'a starter home has an address once it is loaded');
+    assert.deepEqual(store.room(balconyId)!.address, starter, "the balcony looks out from its home's address");
+
+    await h['settle.choose'](ari, { id: city.id });
+    const home = address('Ari'), balcony = store.room(balconyId)!;
+    assert.equal(home.place, city.id, 'the new home is on a street in the new place');
+    assert.deepEqual(balcony.address, home, 'and so is its balcony');
+    assert.deepEqual(balcony.layout.items, [], 'the new balcony is bare');
+    assert.ok((store.userById('Ari')!.data.inventory['potted-fern'] ?? 0) >= 1, 'what stood on the old balcony went back to the inventory');
+    assert.ok(toBo.some((m) => m.t === 'room.closed' && m.roomId === balconyId), 'a visitor out on the balcony is sent off');
+
+    await h['settle.choose'](bo, { id: city.id });
+    assert.notDeepEqual(address('Bo'), address('Ari'), 'two residents of one place never share an address');
+    const { client: cy } = join('Cy');
+    await h['settle.choose'](cy, { id: city.id });
+    const held = address('Ari');
+    await h['settle.choose'](ari, { id: farm.id });
+    assert.equal(address('Ari').place, farm.id);
+    const { client: di } = join('Di');
+    await h['settle.choose'](di, { id: city.id });
+    assert.deepEqual(address('Di'), held, "a newcomer gets the address the last resident left");
   } finally { game.stop(); store.db.close(); }
 });

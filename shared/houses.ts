@@ -4,10 +4,12 @@
 // house, that furniture is theirs to keep (server/game.ts: rehouse). Each settlement sets
 // the floor and wall material, so a cottage in Upper Jhana is stone and one in Gwern is not.
 //
-// Like every location, houses keep walls to the north and west edges, put tall pieces
-// against those walls, and split rooms with partitions (see AGENTS.md).
+// Like every location, homes keep real walls to the north and west edges, put tall pieces
+// against those walls, and split rooms with partitions (see AGENTS.md). Doors and windows can
+// go in the scenery walls along the south and east edges too.
 
-import type { PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot } from './types';
+import { groundMask } from './ground';
+import type { AddressSide, Doorway, PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot } from './types';
 
 export type HouseId = 'flat' | 'terrace' | 'cottage' | 'farmhouse';
 
@@ -18,6 +20,12 @@ export interface HouseDef {
   shape: RoomShape;
   /** Furniture only. The settlement supplies the floor and wall. */
   layout: () => Pick<RoomLayout, 'items' | 'wallItems'>;
+  /** Flats on the back of the block, if it differs from the street side (homeDesign). */
+  back?: { shape: RoomShape; layout: () => Pick<RoomLayout, 'items' | 'wallItems'> };
+  /** Houses: the floor up the stairs, and how it's first furnished. */
+  upstairs?: { shape: RoomShape; layout: () => Pick<RoomLayout, 'items' | 'wallItems'> };
+  /** Houses: the garden or yard through the back door. */
+  garden?: RoomShape;
 }
 
 function furnish(build: (put: (def: string, x: number, z: number, rot?: Rot, on?: string) => string, hang: (def: string, wall: 'n' | 'w', u: number, v: number) => void) => void) {
@@ -41,133 +49,319 @@ const walls = (width: number, depth: number) => [
   { id: 'w', x: 0, z: 0, axis: 'z' as const, length: depth },
 ];
 
-//  City flat, open plan.        x: 0  3        9
-//                              z0 ┌──┬─────door─┐
-//                                 │K │ living   │   K = kitchen strip
-//                               8 └──┴──────────┘
+// City flats, one bay of the building wide, either side of its shared corridor
+// (shared/corridor.ts, docs/plan-homes.md §2). A street flat has its front door on the north,
+// onto the corridor, and its balcony on the south over the street. A back flat is the other
+// way round, over the inside of the block. Neighbours are east and west, so all the windows
+// are on the balcony side: two of them, either side of the balcony door, both seen from the
+// balcony too (shared/balcony.ts: windowsSeenFrom).
+//
+//  Street flat                  x: 0  3    6  8       Back flat     x: 0 1  4 5   8
+//                              z0 ┌──┬──────door┐                  z0 ┌─▭▭─┬door▭▭─┐  ▭ = window
+//                                 │K │ living  │   K = kitchen        │K   │ living │
+//                               7 └─▭▭door▭▭───┘                    7 └door┴────────┘
 const flat: HouseDef = {
   id: 'flat', word: 'flat',
   shape: {
-    id: 'home-flat', name: 'City flat', width: 9, depth: 8, walls: walls(9, 8), wallRows: 6,
-    door: { wall: 'n', u: 6, x: 6, z: 0 }, capacity: 10,
+    id: 'home-flat', name: 'City flat', width: 8, depth: 7, walls: walls(8, 7), wallRows: 6,
+    door: { wall: 'n', u: 6, x: 6, z: 0, to: 'corridor' }, capacity: 10,
+    doors: [{ wall: 's', u: 3, x: 3, z: 6, to: 'balcony' }],
+    outside: ['s'],
+    faces: { s: 'street' },
+    outsideWindow: 'sash-window',
+    windows: [{ wall: 's', u: 1, v: 2 }, { wall: 's', u: 5, v: 2 }],
     areas: [
-      { id: 'kitchen', name: 'Kitchen', x: 0, z: 0, w: 3, d: 8, floor: 'checker-lino' },
-      { id: 'living', name: 'Living room', x: 3, z: 0, w: 6, d: 8 },
+      { id: 'kitchen', name: 'Kitchen', x: 0, z: 0, w: 3, d: 7, floor: 'checker-lino' },
+      { id: 'living', name: 'Living room', x: 3, z: 0, w: 5, d: 7 },
     ],
   },
   layout: furnish((put, hang) => {
     put('tulip-vase', 1, 0, 0, put('potting-bench', 0, 0));
     put('shell-lamp', 2, 0, 0, put('hut-dresser', 2, 0));
-    put('oval-table', 0, 4);
-    put('log-stool', 0, 5, 2); put('log-stool', 1, 5, 2);
-    put('cube-shelf', 4, 0);
-    put('monstera', 8, 0);
-    put('pill-sofa', 5, 3);
-    put('squiggle-rug', 5, 4);
-    put('globe-lamp', 7, 3);
-    put('succulent', 8, 6, 0, put('terrazzo-plinth', 8, 6));
-    hang('abstract-print', 'w', 4, 3);
-    hang('wall-sconce', 'n', 8, 3);
+    put('oval-table', 0, 3);
+    put('log-stool', 0, 4, 2); put('log-stool', 1, 4, 2);
+    put('cube-shelf', 3, 0);
+    put('monstera', 5, 0);
+    put('pill-sofa', 4, 2);
+    put('squiggle-rug', 4, 3);
+    put('globe-lamp', 6, 2);
+    put('succulent', 7, 4, 0, put('terrazzo-plinth', 7, 4));
+    hang('abstract-print', 'w', 3, 3);
+    hang('wall-sconce', 'n', 4, 3);
   }),
+  back: {
+    shape: {
+      id: 'home-flat-back', name: 'City flat', width: 8, depth: 7, walls: walls(8, 7), wallRows: 6,
+      door: { wall: 's', u: 1, x: 1, z: 6, to: 'corridor' }, capacity: 10,
+      doors: [{ wall: 'n', u: 4, x: 4, z: 0, to: 'balcony' }],
+      outside: ['n'],
+      faces: { n: 'back' },
+      outsideWindow: 'sash-window',
+      windows: [{ wall: 'n', u: 1, v: 2 }, { wall: 'n', u: 5, v: 2 }],
+      areas: [
+        { id: 'kitchen', name: 'Kitchen', x: 0, z: 0, w: 3, d: 7, floor: 'checker-lino' },
+        { id: 'living', name: 'Living room', x: 3, z: 0, w: 5, d: 7 },
+      ],
+    },
+    layout: furnish((put, hang) => {
+      put('tulip-vase', 0, 1, 0, put('potting-bench', 0, 0, 1));
+      put('shell-lamp', 0, 2, 0, put('hut-dresser', 0, 2));
+      put('oval-table', 0, 4);
+      put('log-stool', 0, 3); put('log-stool', 1, 3);
+      put('cube-shelf', 2, 0);
+      put('monstera', 7, 0);
+      put('squiggle-rug', 4, 1);
+      put('pill-sofa', 4, 4, 2);
+      put('globe-lamp', 6, 4);
+      put('succulent', 7, 6, 0, put('terrazzo-plinth', 7, 6));
+      hang('abstract-print', 'w', 3, 3);
+      hang('wall-sconce', 'n', 3, 3);
+      hang('wall-sconce', 'n', 7, 3);
+    }),
+  },
 };
 
-//  Terraced town house.         x: 0 door    7     12
-//                              z0 ┌─────────┬──────┐
-//                                 │ front   ┊ kit- │   ┊ = doorway at z 4
-//                               8 └─────────┴──────┘
+// Houses: a ground floor with the front door on the north (the street) and a glazed back door
+// on the south out to the garden or yard, stairs up the west wall, and an upstairs with the
+// bedrooms (docs/plan-homes.md §3). The stairs climb north from (0, 4) over three tiles, so
+// upstairs you arrive on the landing at (0, 0) beside the stairwell.
+
+/** A house's garden or yard: a bay wide, at ground level behind the house, with the glazed
+ *  door back in on its north wall (the back of the house). It starts bare, like a balcony:
+ *  what's planted in the ground is fixed, and everything else comes from the owner. */
+function garden(id: string, name: string, ground: string[]): RoomShape {
+  return {
+    id, name, width: ground[0].length, depth: ground.length,
+    walls: [{ id: 'n', x: 0, z: 0, axis: 'x', length: ground[0].length }], wallRows: 6,
+    door: { wall: 'n', u: 3, x: 3, z: 0, to: 'home' }, capacity: 10,
+    outdoor: true, ground, mask: groundMask(ground),
+    decorThemes: ['garden', 'weather'],
+    backdrop: 'garden',
+  };
+}
+
+/** The stairs, from the ground floor up and from upstairs down. */
+const STAIRS = { x: 0, z: 4, dir: 'n' as const };
+const UP: Doorway = { wall: 'stairs', u: 0, x: 0, z: 4, to: 'upstairs' };
+const DOWN: Doorway = { wall: 'stairs', u: 0, x: 0, z: 0, to: 'downstairs' };
+
+//  Terraced town house: front room and kitchen, two bedrooms upstairs, a paved back yard.
+//                               x: 0  2    5  8
+//                              z0 ┌──door──▭▭─┐   ▭ = window
+//                                 │▲ front    │   ▲ = stairs
+//                               5 ├───┊───────┤   ┊ = doorway
+//                                 │  kitchen  │
+//                              10 └─▭▭──door──┘   back door to the yard
 const terrace: HouseDef = {
   id: 'terrace', word: 'house',
   shape: {
-    id: 'home-terrace', name: 'Terraced house', width: 12, depth: 8, walls: walls(12, 8), wallRows: 6,
-    door: { wall: 'n', u: 2, x: 2, z: 0 }, capacity: 12,
-    partitions: [{ id: 'mid', x: 7, z: 0, axis: 'z', length: 8, doors: [4] }],
+    id: 'home-terrace', name: 'Terraced house', width: 8, depth: 10, walls: walls(8, 10), wallRows: 6,
+    door: { wall: 'n', u: 2, x: 2, z: 0, to: 'out' }, capacity: 12,
+    doors: [{ wall: 's', u: 5, x: 5, z: 9, to: 'garden' }, UP],
+    stairs: STAIRS,
+    // The street at the front, the yard at the back, next door either side.
+    outside: ['n', 's'],
+    faces: { n: 'street', s: 'back' },
+    outsideWindow: 'sash-window',
+    windows: [{ wall: 'n', u: 4, v: 2 }, { wall: 's', u: 1, v: 2 }],
+    partitions: [{ id: 'mid', x: 0, z: 5, axis: 'x', length: 8, doors: [3] }],
     areas: [
-      { id: 'front', name: 'Front room', x: 0, z: 0, w: 7, d: 8 },
-      { id: 'kitchen', name: 'Kitchen', x: 7, z: 0, w: 5, d: 8, floor: 'checker-lino' },
+      { id: 'front', name: 'Front room', x: 0, z: 0, w: 8, d: 5 },
+      { id: 'kitchen', name: 'Kitchen', x: 0, z: 5, w: 8, d: 5, floor: 'checker-lino' },
     ],
   },
   layout: furnish((put, hang) => {
-    put('potted-fern', 0, 0);
-    put('log-bookcase', 4, 0);
-    put('pill-sofa', 3, 2);
-    put('knit-rug', 3, 3);
-    put('brass-lantern', 5, 2, 0, put('stump-table', 5, 2));
-    put('plaid-armchair', 1, 4, 1);
-    put('tulip-vase', 9, 0, 0, put('potting-bench', 8, 0));
-    put('shell-lamp', 11, 0, 0, put('hut-dresser', 11, 0));
-    put('oval-table', 8, 3);
-    put('spindle-chair', 8, 2); put('spindle-chair', 9, 2);
-    put('spindle-chair', 8, 4, 2); put('spindle-chair', 9, 4, 2);
-    put('monstera', 11, 7);
-    hang('botanical-print', 'w', 3, 3);
-    hang('cabin-window', 'n', 9, 2);
+    put('potted-fern', 3, 0);
+    put('log-bookcase', 6, 0);
+    put('pill-sofa', 4, 2);
+    put('rope-rug', 4, 3);
+    put('plaid-armchair', 6, 3, 3);
+    put('brass-lantern', 7, 2, 0, put('stump-table', 7, 2));
+    put('tulip-vase', 6, 5, 0, put('potting-bench', 5, 5));
+    put('shell-lamp', 7, 5, 0, put('hut-dresser', 7, 5));
+    put('oval-table', 1, 7);
+    put('spindle-chair', 1, 6); put('spindle-chair', 2, 6);
+    put('spindle-chair', 1, 8, 2); put('spindle-chair', 2, 8, 2);
+    put('monstera', 7, 9);
+    hang('botanical-print', 'w', 7, 3);
   }),
+  upstairs: {
+    shape: {
+      id: 'upstairs-terrace', name: 'Upstairs', width: 8, depth: 10, walls: walls(8, 10), wallRows: 6,
+      door: DOWN, capacity: 10,
+      // The balcony is off the front bedroom.
+      doors: [{ wall: 'n', u: 5, x: 5, z: 0, to: 'balcony' }],
+      stairs: { ...STAIRS, down: true },
+      outside: ['n', 's'],
+      faces: { n: 'street', s: 'back' },
+      outsideWindow: 'sash-window',
+      windows: [{ wall: 'n', u: 2, v: 2 }, { wall: 'n', u: 6, v: 2 }, { wall: 's', u: 1, v: 2 }, { wall: 's', u: 5, v: 2 }],
+      partitions: [{ id: 'mid', x: 0, z: 5, axis: 'x', length: 8, doors: [3] }],
+      areas: [
+        { id: 'front', name: 'Front bedroom', x: 0, z: 0, w: 8, d: 5 },
+        { id: 'back', name: 'Back bedroom', x: 0, z: 5, w: 8, d: 5 },
+      ],
+    },
+    layout: furnish((put) => {
+      put('shell-lamp', 2, 0, 0, put('hut-dresser', 2, 0));
+      put('quilted-bed', 6, 1);
+      put('knit-rug', 3, 1);
+      put('rope-rug', 3, 7);
+      put('plaid-armchair', 6, 7, 3);
+      put('potted-fern', 7, 9);
+    }),
+  },
+  garden: garden('garden-terrace', 'Back yard', ['ppppppp', 'bpppppb', 'bpgggpb', 'bpgggpb', 'bpppppb']),
 };
 
-//  Village cottage.             x: 0       6     10
-//                              z0 ┌────────┬─────┐
-//                                 │parlour ┊ bed │   ┊ = doorway at z 5
-//                           door→ 5        ┊     │
-//                               8 └────────┴─────┘
+//  Village cottage: parlour and kitchen, two rooms upstairs, a cottage garden.
+//                               x: 0 1     6    10
+//                              z0 ┌door▭▭─┬─▭▭─┐
+//                                 │▲      ┊    ▭
+//                                 │parlour┊kit.│
+//                               8 └─▭▭────┴door┘
 const cottage: HouseDef = {
   id: 'cottage', word: 'cottage',
   shape: {
     id: 'home-cottage', name: 'Cottage', width: 10, depth: 8, walls: walls(10, 8), wallRows: 6,
-    door: { wall: 'w', u: 5, x: 0, z: 5 }, capacity: 10,
+    door: { wall: 'n', u: 1, x: 1, z: 0, to: 'out' }, capacity: 10,
+    doors: [{ wall: 's', u: 7, x: 7, z: 7, to: 'garden' }, UP],
+    stairs: STAIRS,
+    // Detached: windows all round.
+    outside: ['n', 'w', 's', 'e'],
+    faces: { n: 'street', s: 'back', e: 'back', w: 'back' },
+    outsideWindow: 'casement-window',
+    windows: [{ wall: 'n', u: 3, v: 2 }, { wall: 'n', u: 7, v: 2 }, { wall: 's', u: 2, v: 2 }, { wall: 'e', u: 1, v: 2 }, { wall: 'e', u: 5, v: 2 }],
     partitions: [{ id: 'mid', x: 6, z: 0, axis: 'z', length: 8, doors: [5] }],
     areas: [
       { id: 'parlour', name: 'Parlour', x: 0, z: 0, w: 6, d: 8 },
-      { id: 'bedroom', name: 'Bedroom', x: 6, z: 0, w: 4, d: 8 },
+      { id: 'kitchen', name: 'Kitchen', x: 6, z: 0, w: 4, d: 8, floor: 'checker-lino' },
     ],
   },
   layout: furnish((put, hang) => {
-    put('log-bookcase', 2, 0);
     put('potted-fern', 5, 0);
     put('brass-lantern', 3, 2, 0, put('stump-table', 3, 2));
     put('knit-rug', 2, 3);
     put('plaid-armchair', 1, 3, 1);
     put('spindle-chair', 4, 3, 3);
-    put('quilted-bed', 8, 0);
-    put('succulent', 6, 0, 0, put('hut-dresser', 6, 0));
-    put('rope-rug', 7, 4);
-    hang('cabin-window', 'n', 0, 2);
-    hang('botanical-print', 'w', 2, 3);
+    put('shell-lamp', 6, 0, 0, put('hut-dresser', 6, 0));
+    put('tulip-vase', 9, 0, 0, put('potting-bench', 8, 0));
+    put('oval-table', 7, 4);
+    put('spindle-chair', 7, 3); put('spindle-chair', 8, 3);
+    hang('botanical-print', 'w', 6, 3);
   }),
+  upstairs: {
+    shape: {
+      id: 'upstairs-cottage', name: 'Upstairs', width: 10, depth: 8, walls: walls(10, 8), wallRows: 6,
+      door: DOWN, capacity: 8,
+      stairs: { ...STAIRS, down: true },
+      outside: ['n', 'w', 's', 'e'],
+      faces: { n: 'street', s: 'back', e: 'back', w: 'back' },
+      outsideWindow: 'casement-window',
+      windows: [{ wall: 'n', u: 3, v: 2 }, { wall: 'n', u: 7, v: 2 }, { wall: 's', u: 2, v: 2 }, { wall: 's', u: 7, v: 2 }, { wall: 'e', u: 1, v: 2 }, { wall: 'e', u: 5, v: 2 }],
+      partitions: [{ id: 'mid', x: 6, z: 0, axis: 'z', length: 8, doors: [5] }],
+      areas: [
+        { id: 'bedroom', name: 'Bedroom', x: 0, z: 0, w: 6, d: 8 },
+        { id: 'little', name: 'Little room', x: 6, z: 0, w: 4, d: 8 },
+      ],
+    },
+    layout: furnish((put) => {
+      put('quilted-bed', 2, 1);
+      put('succulent', 5, 0, 0, put('hut-dresser', 5, 0));
+      put('rope-rug', 2, 5);
+      put('wicker-chair', 8, 2, 3);
+      put('brass-lantern', 9, 0, 0, put('stump-table', 9, 0));
+      put('potted-fern', 9, 7);
+    }),
+  },
+  garden: garden('garden-cottage', 'Cottage garden', ['sssssss', 'bbbsbbb', 'gggsggg', 'gggsggg', 'tttsggg', 'tttsggg', 'gggsggg']),
 };
 
-//  Farmhouse.                   x: 0           9     13
-//                              z0 ┌────────────┬─────┐
-//                                 │  kitchen   ┊ bed │   ┊ = doorway at z 7
-//                           door→ 7  (table)   ┊     │
-//                              10 └────────────┴─────┘
+//  Farmhouse: a big kitchen and a snug, bedrooms upstairs, a farmyard with a vegetable patch.
+//                               x: 0  2    6    9    13
+//                              z0 ┌──▭▭──door─┬─▭▭─┐
+//                                 │▲  kitchen ┊snug▭
+//                              10 └───door▭▭──┴─▭▭─┘
 const farmhouse: HouseDef = {
   id: 'farmhouse', word: 'farmhouse',
   shape: {
     id: 'home-farmhouse', name: 'Farmhouse', width: 13, depth: 10, walls: walls(13, 10), wallRows: 6,
-    door: { wall: 'w', u: 7, x: 0, z: 7 }, capacity: 14,
+    door: { wall: 'n', u: 6, x: 6, z: 0, to: 'out' }, capacity: 14,
+    doors: [{ wall: 's', u: 4, x: 4, z: 9, to: 'garden' }, UP],
+    stairs: STAIRS,
+    outside: ['n', 'w', 's', 'e'],
+    faces: { n: 'street', s: 'back', e: 'back', w: 'back' },
+    windows: [{ wall: 'n', u: 2, v: 2 }, { wall: 'n', u: 10, v: 2 }, { wall: 's', u: 6, v: 2 }, { wall: 's', u: 10, v: 2 }, { wall: 'e', u: 2, v: 2 }, { wall: 'e', u: 6, v: 2 }],
     partitions: [{ id: 'mid', x: 9, z: 0, axis: 'z', length: 10, doors: [7] }],
     areas: [
       { id: 'kitchen', name: 'Farmhouse kitchen', x: 0, z: 0, w: 9, d: 10 },
-      { id: 'bedroom', name: 'Bedroom', x: 9, z: 0, w: 4, d: 10 },
+      { id: 'snug', name: 'Snug', x: 9, z: 0, w: 4, d: 10 },
     ],
   },
   layout: furnish((put, hang) => {
-    put('log-bookcase', 1, 0);
-    put('tulip-vase', 5, 0, 0, put('potting-bench', 4, 0));
-    put('shell-lamp', 6, 0, 0, put('hut-dresser', 6, 0));
-    put('potted-fern', 8, 0);
+    put('shell-lamp', 2, 0, 0, put('hut-dresser', 2, 0));
+    put('log-bookcase', 4, 0);
+    put('tulip-vase', 8, 0, 0, put('potting-bench', 7, 0));
     // The long kitchen table: two tables end to end, with six chairs.
     put('oval-table', 3, 4); put('oval-table', 5, 4);
     for (const x of [3, 4, 5, 6]) put('spindle-chair', x, 3);
     for (const x of [4, 5]) put('spindle-chair', x, 5, 2);
-    put('plaid-armchair', 1, 9, 2);
+    put('plaid-armchair', 1, 8, 2);
     put('brass-lantern', 10, 0, 0, put('stump-table', 10, 0));
-    put('quilted-bed', 11, 0);
+    put('rope-rug', 10, 3);
     put('wicker-chair', 12, 5, 3);
-    hang('cabin-window', 'n', 4, 2);
-    hang('cabin-window', 'n', 10, 3);
-    hang('botanical-print', 'w', 4, 3);
+    put('potted-fern', 12, 9);
+    hang('botanical-print', 'w', 6, 3);
   }),
+  upstairs: {
+    shape: {
+      id: 'upstairs-farmhouse', name: 'Upstairs', width: 13, depth: 10, walls: walls(13, 10), wallRows: 6,
+      door: DOWN, capacity: 10,
+      stairs: { ...STAIRS, down: true },
+      outside: ['n', 'w', 's', 'e'],
+      faces: { n: 'street', s: 'back', e: 'back', w: 'back' },
+      windows: [{ wall: 'n', u: 2, v: 2 }, { wall: 'n', u: 10, v: 2 }, { wall: 's', u: 4, v: 2 }, { wall: 's', u: 10, v: 2 }, { wall: 'e', u: 2, v: 2 }, { wall: 'e', u: 6, v: 2 }],
+      partitions: [{ id: 'mid', x: 9, z: 0, axis: 'z', length: 10, doors: [7] }],
+      areas: [
+        { id: 'landing', name: 'Landing', x: 0, z: 0, w: 9, d: 10 },
+        { id: 'bedroom', name: 'Bedroom', x: 9, z: 0, w: 4, d: 10 },
+      ],
+    },
+    layout: furnish((put) => {
+      put('quilted-bed', 11, 0);
+      put('shell-lamp', 10, 0, 0, put('hut-dresser', 10, 0));
+      put('knit-rug', 4, 3);
+      put('plaid-armchair', 2, 4, 1);
+      put('brass-lantern', 6, 0, 0, put('stump-table', 6, 0));
+      put('potted-fern', 8, 0);
+    }),
+  },
+  garden: garden('garden-farmhouse', 'Farmyard', ['sssssss', 'tttsttt', 'tttsttt', 'sssssss', 'ggggggg', 'ggggggg', 'ggggggg']),
 };
 
 export const HOUSES: Record<HouseId, HouseDef> = { flat, terrace, cottage, farmhouse };
+
+/** The shape and furniture for a home of this kind on this side of its block. */
+export function homeDesign(house: HouseDef, side: AddressSide = 'street') {
+  return side === 'back' && house.back ? house.back : { shape: house.shape, layout: house.layout };
+}
+
+/** Shapes no home uses any more, and what a home saved with one becomes when it loads. The
+ *  starter studio, where everyone lived before choosing a place, is a city flat now. */
+export const RETIRED_SHAPES: Record<string, string> = { apartment: 'home-flat' };
+
+/** A home's shape for the side of the block its address is on: a flat's street shape and
+ *  back shape swap; a retired shape becomes its replacement; any other stays as it is. */
+export function shapeForSide(saved: string, side: AddressSide = 'street'): string {
+  const shapeId = RETIRED_SHAPES[saved] ?? saved;
+  const house = Object.values(HOUSES).find((h) => h.shape.id === shapeId || h.back?.shape.id === shapeId);
+  return house ? homeDesign(house, side).shape.id : shapeId;
+}
+
+/** The house a home's shape belongs to: any of its floors, either side of the block. */
+export function houseOfShape(shapeId: string): HouseDef | undefined {
+  return Object.values(HOUSES).find((h) => [h.shape, h.back?.shape, h.upstairs?.shape].some((s) => s?.id === shapeId));
+}
+
+/** Every home shape: both sides of the block, upstairs and gardens. */
+export const HOME_SHAPES: RoomShape[] = Object.values(HOUSES).flatMap((h) => [h.shape, h.back?.shape, h.upstairs?.shape, h.garden].filter((s): s is RoomShape => !!s));

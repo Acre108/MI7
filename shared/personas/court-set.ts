@@ -16,7 +16,7 @@ export const COURT_SET: PersonaQuiz = {
     pick('Your ideal Sunday…', ['Blanket, book, stove', 'cabin'], ['A long walk on the beach', 'seaside'], ['Repotting everything', 'garden'], ['Brunch and a gallery', 'studio']),
     pick('Pick a pattern.', ['Tartan', 'cabin'], ['Stripes', 'seaside'], ['Leaves', 'garden'], ['Squiggles', 'studio']),
     pick('What’s on your windowsill?', ['A candle', 'cabin'], ['Shells and sea glass', 'seaside'], ['Seedlings', 'garden'], ['A sculptural vase', 'studio']),
-    pick('Your friends describe you as…', ['Cosy', 'cabin'], ['Breezy', 'seaside'], ['Nurturing', 'garden'], ['Stylish', 'studio']),
-    pick('Pick a season to decorate for.', ['Deep winter', 'cabin'], ['High summer', 'seaside'], ['Spring', 'garden'], ['Any season, as long as it’s chic', 'studio']),
+    pick('What do you notice first in someone else’s flat?', ['Whether it feels lived-in', 'cabin'], ['How much light gets in', 'seaside'], ['Their plants, and whether they’re thriving', 'garden'], ['The lighting and what’s on the walls', 'studio']),
+    pick('A friend stays over. What’s waiting on the bedside table?', ['A hot-water bottle and a spare blanket', 'cabin'], ['A towel and directions to the best swim', 'seaside'], ['A sprig of something from the windowsill', 'garden'], ['A carefully chosen novel', 'studio']),
   ],
 };

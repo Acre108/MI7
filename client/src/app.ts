@@ -20,7 +20,10 @@ export const app = {
       this.serverOffset = snap.serverTime - Date.now();
       if (this.world) this.world.serverOffset = this.serverOffset;
       if (snap.weather) state.setWeather(snap.weather);
+      state.links = snap.links ?? [];
       state.setRoom(snap.room, snap.occupants);
+      state.setSnowman(snap.snowman ?? null);
+      state.setWindows(snap.windows ?? []);
       this.world?.pets.sync(snap.pets);
       return true;
     } catch (e) {

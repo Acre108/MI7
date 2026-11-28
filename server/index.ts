@@ -9,6 +9,7 @@ import { STARTER_INVENTORY, STARTER_MATERIALS, STARTER_TOKENS } from '../shared/
 import { isCleanName, USERNAME_RE } from '../shared/filter';
 import { randomLook } from '../shared/avatar';
 import { defaultApartmentLayout, layoutItemCounts } from '../shared/rooms';
+import { HOUSES } from '../shared/houses';
 import { Game } from './game';
 import { limits } from './ratelimit';
 import { Store, type UserRow } from './store';
@@ -51,7 +52,9 @@ function createAccount(username: string, password: string): UserRow {
   store.createUser(row);
   store.saveRoom({
     id: apartmentId, kind: 'apartment', ownerId: id, ownerName: username, name: `${username}'s flat`,
-    shape: 'apartment', access: 'open', layout, createdAt: Date.now(),
+    // A city flat in Pebble Court's block, until they choose a place. Its address, and so its
+    // floor and side of the block, comes when the home first loads (Game.settleAddress).
+    shape: HOUSES.flat.shape.id, access: 'open', layout, createdAt: Date.now(),
   });
   return row;
 }

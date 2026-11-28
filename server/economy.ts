@@ -23,6 +23,31 @@ export function addItem(d: UserData, id: string, n = 1) {
   if (!d.collection.includes(id)) d.collection.push(id);
 }
 
+/** A piece comes back to its owner, from a room it can't stay in: into the inventory, or,
+ *  if it's no longer sold (`boughtBack`), as pebbles. Returns the pebbles paid. */
+export function giveBack(d: UserData, id: string): number {
+  const refund = FURNITURE[id]?.boughtBack;
+  if (refund === undefined) { addItem(d, id); return 0; }
+  d.tokens += refund;
+  return refund;
+}
+
+/** Buy back every piece in the inventory that's no longer sold (windows, since they became
+ *  part of the building). Returns the pebbles paid, 0 if there were none. */
+export function buyBack(d: UserData): number {
+  let paid = 0;
+  for (const [id, n] of Object.entries(d.inventory)) {
+    const refund = FURNITURE[id]?.boughtBack;
+    if (refund === undefined) continue;
+    paid += refund * n;
+    delete d.inventory[id];
+  }
+  d.tokens += paid;
+  // A set that only lacked a piece that's gone completes now.
+  if (paid) checkSets(d);
+  return paid;
+}
+
 export function takeItem(d: UserData, id: string): boolean {
   if (!d.inventory[id]) return false;
   d.inventory[id] -= 1;

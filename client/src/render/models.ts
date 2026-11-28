@@ -7,6 +7,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { FINISHES } from '../../../shared/finishes';
 import { FURNITURE } from '../../../shared/catalogue';
 import type { FurnitureDef, Part } from '../../../shared/types';
+import type { WindowView } from '../../../shared/windows';
 import { lowPolyGeometry } from './lowpoly';
 import { boubaCurves, gouache, illustrative, lowPoly, styleKey, styleRadius, tone } from './style';
 import { illustrativeMaterial } from './illustrative';
@@ -141,7 +142,8 @@ export function finishMaterial(id: string | undefined, role: Part['role']) {
   if (!id || !role) return undefined;
   const finish = FINISHES.get(id);
   if (!finish?.roles.includes(role)) return undefined;
-  const key = `${id}|${styleKey()}`;
+  const opacity = role === 'glass' ? finish.glassOpacity : undefined;
+  const key = `${id}|${styleKey()}|${opacity ?? ''}`;
   let material = finishCache.get(key);
   if (!material) {
     const [c, c2] = finish.colors;
@@ -149,6 +151,8 @@ export function finishMaterial(id: string | undefined, role: Part['role']) {
     material = illustrativeMaterial(new THREE.MeshStandardMaterial({
       color: texture && !texture.tinted ? '#ffffff' : c, map: texture?.map ?? null,
       roughness: { matte: 0.94, soft: 0.7, gloss: 0.23 }[finish.sheen],
+      metalness: finish.metalness ?? 0,
+      ...(opacity === undefined ? {} : { transparent: true, opacity, depthWrite: false }),
     }));
     finishCache.set(key, material);
   }
@@ -175,6 +179,8 @@ export interface BuildOptions {
   contact?: boolean;
   /** Skip glow halos (for thumbnails). */
   noHalo?: boolean;
+  /** A window's view, for one built into a home (shared/backdrops.ts: outlook). */
+  view?: WindowView;
 }
 
 const blobMat = new THREE.MeshBasicMaterial({ color: '#5a3a28', transparent: true, opacity: 0.22, depthWrite: false, alphaMap: null as any });
@@ -235,9 +241,10 @@ export function buildFurniture(def: FurnitureDef, opts: BuildOptions = {}): THRE
     parent.add(mesh);
   };
   // A window's glass shows its view instead of a flat glow (the placement ghost keeps the glass).
-  const pane = def.window && !opts.ghost ? buildWindowPane(def) : null;
+  const pane = def.window && !opts.ghost ? buildWindowPane(def, opts.view) : null;
   if (pane) body.add(pane);
   if (!batched) for (const p of def.parts) if (!(pane && p.t === 'glow')) addPart(body, p);
+  if (def.rocking) g.userData.rock = (angle: number) => { body.rotation.x = angle; };
   if (pane && !opts.noHalo) addWindowLight(g, def);
   if (def.animation) {
     const { kind, pivot, parts } = def.animation;

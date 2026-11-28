@@ -10,6 +10,7 @@ import { app } from './app';
 import { Controller } from './controller';
 import { net } from './net';
 import { World } from './render/world';
+import { backdropFor, outlook } from '../../shared/backdrops';
 import { setShapeTraits } from './render/style';
 import { state } from './state';
 import { openAvatarEditor } from './ui/avatarEditor';
@@ -71,7 +72,11 @@ function handle(ev: ServerEvent) {
     }
     case 'avatar.traits': {
       const o = state.occupants.get(ev.userId);
-      if (o) o.traits = ev.traits;
+      if (o) {
+        o.traits = ev.traits;
+        o.avatarShape = ev.avatarShape;
+        app.world?.setAvatarShape(ev.userId, ev.avatarShape);
+      }
       break;
     }
     case 'chat': state.addChat(ev.message); break;
@@ -89,6 +94,7 @@ function handle(ev: ServerEvent) {
     case 'notice': toast(ev.text, ev.tone ?? 'info'); break;
     case 'reward': showReward(ev.reward); break;
     case 'weather': state.setWeather(ev.weather); break;
+    case 'snowman': if (ev.roomId === state.room?.id) state.setSnowman(ev.snowman); break;
     case 'weather.strike': {
       // Everyone outdoors sees the flash at the same moment; everyone hears the thunder.
       const lag = Date.now() + app.serverOffset - ev.at;
@@ -115,7 +121,11 @@ function startGame() {
 
   state.on('room', (room) => {
     world.clearAvatars();
-    world.setRoom(state.shape!, room.layout, state.you);
+    // A balcony looks out from its home's address (shared/backdrops.ts).
+    // Its windows show what each side of the home looks onto, from its address.
+    // A corridor's flat doors carry their homes' names.
+    const labels = Object.fromEntries(state.links.flatMap((l) => (l.kind === 'flat' && l.door ? [[`${l.door.wall}:${l.door.u}`, l.label]] : [])));
+    world.setRoom(state.shape!, room.layout, state.you, backdropFor(state.shape!, room), outlook(state.shape!, room.address), labels);
     for (const o of state.occupants.values()) world.addAvatar(o, app.serverOffset);
   });
   state.on('layout', (l) => world.setLayout(l));
@@ -125,6 +135,9 @@ function startGame() {
   state.on('emote', (e) => world.emote(e.userId, e.kind));
   state.on('look', (l) => world.setLook(l.userId, l.avatar));
   state.on('weather', (w) => world.weather.setWeather(w));
+  state.on('snowman', (s) => world.setSnowman(s));
+  state.on('windows', (w) => world.setSeenWindows(w));
+  world.setSnowman(state.snowman);
   if (state.weather) world.weather.setWeather(state.weather);
   world.onFrame.push((dt) => ambience.update(world.weather.fx, world.weather.isOutdoor, world.sheltered(state.you), dt));
 

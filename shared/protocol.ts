@@ -8,6 +8,10 @@ import type {
 import type { PetMotion, PlacedPet } from './pets';
 import type { SettlementCounts } from './settlements';
 import type { WeatherState } from './weather';
+import type { SnowmanSlot, SnowmanState } from './snowman';
+import type { AvatarShape } from './quizCombinations';
+import type { SeenWindow } from './balcony';
+import type { Link } from './links';
 
 export interface RoomSnapshot {
   room: RoomRecord;
@@ -17,6 +21,12 @@ export interface RoomSnapshot {
   serverTime: number;
   /** The block's weather; flats hear it muffled, outdoor rooms see it. */
   weather: WeatherState;
+  /** The room's snowman, if one is standing (outdoors, in the snow). */
+  snowman: SnowmanState | null;
+  /** A balcony: its home's windows on the wall behind it (shared/balcony.ts). */
+  windows?: SeenWindow[];
+  /** Where the room's doors lead, for you (shared/links.ts). */
+  links?: Link[];
 }
 
 export type QuizResult = {
@@ -38,6 +48,10 @@ export interface Requests {
   'move': [{ x: number; z: number; sit?: boolean }, { ok: true }];
   'chat': [{ text: string }, { ok: true }];
   'emote': [{ kind: 'wave' | 'dance' | 'stand' }, { ok: true }];
+  /** Start a snowman where you stand (outdoors, in settled snow), or add a roll of snow to it. */
+  'snowman.roll': [{}, SnowmanState];
+  /** Put one of your unlocked garments on the snowman, or take it off with null. */
+  'snowman.dress': [{ slot: SnowmanSlot; garment: string | null }, SnowmanState];
   'avatar.update': [{ avatar: AvatarLook }, UserProfile];
   /** Residents per settlement id (shared/settlements.ts). */
   'settle.list': [{}, SettlementCounts];
@@ -123,7 +137,7 @@ export type ServerEvent =
   | { t: 'avatar.move'; userId: string; from: [number, number]; path: [number, number][]; start: number; sit?: { y: number; facing: number } }
   | { t: 'avatar.emote'; userId: string; kind: 'wave' | 'dance' | 'stand' }
   | { t: 'avatar.look'; userId: string; avatar: AvatarLook }
-  | { t: 'avatar.traits'; userId: string; traits: Record<string, string> }
+  | { t: 'avatar.traits'; userId: string; traits: Record<string, string>; avatarShape: AvatarShape | null }
   | { t: 'chat'; message: ChatMessage }
   | { t: 'guestbook.new'; post: GuestbookPost }
   | { t: 'guestbook.deleted'; postId: number; roomId: string }
@@ -134,6 +148,7 @@ export type ServerEvent =
   | { t: 'notice'; text: string; tone?: 'info' | 'good' | 'warn' }
   | { t: 'reward'; reward: Reward }
   | { t: 'weather'; weather: WeatherState }
+  | { t: 'snowman'; roomId: string; snowman: SnowmanState | null }
   /** A lightning strike: everyone outdoors sees the flash at `at` (server time);
    *  `distance` (0.2–1) sets how loud the thunder is and how far it lags. */
   | { t: 'weather.strike'; at: number; distance: number };

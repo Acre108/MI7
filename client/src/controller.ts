@@ -2,9 +2,11 @@
 // ghost preview, placement, moving, rotating, storing and undo.
 
 import { PETS, PET_LIMIT } from '../../shared/pets';
+import { doorAt, useLink } from './ui/doorway';
 import { FURNITURE } from '../../shared/catalogue';
 import { blockedTiles, cells, checkFloor, checkWall, childrenOf, dims, seatAt } from '../../shared/placement';
-import { WALL_ROW_HEIGHT } from '../../shared/rooms';
+import { snowmanInTheWay } from '../../shared/snowman';
+import { DOOR_ROWS, WALL_ROW_HEIGHT } from '../../shared/rooms';
 import type { PlacedItem, PlacedWallItem, Rot } from '../../shared/types';
 import { sfx } from './audio';
 import { net } from './net';
@@ -170,7 +172,9 @@ export class Controller {
       const target: FloorTarget = parent
         ? { x: tile[0], z: tile[1], rot: pl.rot, parent }
         : { x: tile[0] - Math.floor((w - 1) / 2), z: tile[1] - Math.floor((d - 1) / 2), rot: pl.rot };
-      const check = checkFloor(shape, layout, { def: pl.def, ...target }, pl.moving);
+      // Nothing goes where the snowman stands, so the ghost turns red there too.
+      const check = snowmanInTheWay(state.snowman, def, target.x, target.z, target.rot, target.parent)
+        ? { ok: false } : checkFloor(shape, layout, { def: pl.def, ...target }, pl.moving);
       pl.target = target;
       pl.ok = check.ok;
       const baseY = parent ? FURNITURE[layout.items.find((i) => i.uid === parent)!.def].surface ?? 0 : 0;
@@ -178,13 +182,15 @@ export class Controller {
       this.world.showMarker(null);
     } else {
       const p = this.world.pick(x, y, { walls: true });
-      if (!p.wall) { this.world.showGhost(null); pl.target = undefined; return; }
-      const wall = shape.walls.find((w) => w.id === p.wall!.id)!;
+      // Only real walls take wall items, not the doors in the south and east edge walls.
+      const wall = p.wall && shape.walls.find((w) => w.id === p.wall!.id);
+      if (!p.wall || !wall) { this.world.showGhost(null); pl.target = undefined; return; }
       const [w, hgt] = def.size;
       const u = Math.max(0, Math.min(wall.length - w, Math.round(p.wall.along - w / 2)));
       const v = Math.max(0, Math.min(shape.wallRows - hgt, Math.round(p.wall.y / WALL_ROW_HEIGHT - hgt / 2)));
       const target = { wall: wall.id, u, v };
-      const check = checkWall(shape, layout, { def: pl.def, ...target }, pl.moving);
+      // On a balcony, the home's windows in the wall behind are kept clear too.
+      const check = checkWall(shape, layout, { def: pl.def, ...target }, pl.moving, state.windows);
       pl.target = target;
       pl.ok = check.ok;
       this.world.showGhost(pl.def, target, check.ok);
@@ -195,8 +201,13 @@ export class Controller {
   private async click(x: number, y: number) {
     if (!state.room || !state.shape) return;
     if (state.mode === 'walk') {
-      const p = this.world.pick(x, y, { items: true, avatars: true });
+      const p = this.world.pick(x, y, { items: true, avatars: true, walls: true });
       if (p.avatar) return this.onAvatarClick(p.avatar);
+      // A door that leads somewhere (out to the balcony, or back in): walk through it.
+      if (p.wall && !p.item && !p.wallItem && p.wall.y < DOOR_ROWS * WALL_ROW_HEIGHT) {
+        const link = doorAt(p.wall.id, Math.floor(p.wall.along));
+        if (link) return useLink(link);
+      }
       if (p.item && FURNITURE[p.item.def]?.seat && p.itemPoint) {
         const tile: [number, number] = [Math.floor(p.itemPoint.x), Math.floor(p.itemPoint.z)];
         const seat = seatAt(state.room.layout, tile[0], tile[1]) ? tile : cells(FURNITURE[p.item.def], p.item.x, p.item.z, p.item.rot)[0];
@@ -304,7 +315,7 @@ export class Controller {
     const [w, d] = dims(def, it.rot);
     const attempts: FloorTarget[] = [{ x: it.x, z: it.z, rot: next, parent: it.parent }];
     if (w !== d) attempts.push({ x: it.x + Math.floor((w - d) / 2), z: it.z + Math.floor((d - w) / 2), rot: next, parent: it.parent });
-    const target = attempts.find((t) => checkFloor(state.shape!, state.room!.layout, { def: it.def, ...t }, it.uid).ok);
+    const target = attempts.find((t) => !snowmanInTheWay(state.snowman, def, t.x, t.z, t.rot, t.parent) && checkFloor(state.shape!, state.room!.layout, { def: it.def, ...t }, it.uid).ok);
     if (!target) { toast("There isn't room to turn it here", 'warn'); return; }
     const prev = { x: it.x, z: it.z, rot: it.rot, parent: it.parent };
     await this.op(async () => {

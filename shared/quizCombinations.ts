@@ -36,3 +36,12 @@ export function combinationOutcome(combo: Combination, traits: Record<string, st
   }
   return combo.outcomes[votes > combo.sources.length / 2 ? 0 : 1];
 }
+
+export type AvatarShape = 'kiki' | 'bouba';
+const shapeQuiz = QUIZ_COMBINATIONS.find(combo => combo.id === 'kiki-bouba')!;
+
+/** The visible silhouette is separate from a player's card and its privacy setting. */
+export function avatarShapeForTraits(traits: Record<string, string> = {}): AvatarShape | null {
+  const result = combinationOutcome(shapeQuiz, traits);
+  return result === 'Kiki' ? 'kiki' : result === 'Bouba' ? 'bouba' : null;
+}

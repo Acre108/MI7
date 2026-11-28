@@ -6,8 +6,9 @@ import { QUIZ_BY_ID } from '../server/data/quizzes';
 import type { Season } from '../shared/weather';
 import { FURNITURE_LIST } from '../shared/catalogue';
 import { BODY_KINDS, BODY_SKINS, hasHair, ownsLook, randomLook, validLook } from '../shared/avatar';
-import { PERSONA_BY_ID, PERSONA_RETAKE_DAYS } from '../shared/personality';
-import { answerQuiz, revokeKeepsakes, startQuiz, submitPersona } from '../server/activities';
+import { PERSONA_BY_ID, PERSONA_FIRST_REWARD, PERSONA_QUIZZES, PERSONA_RETAKE_DAYS, starSign } from '../shared/personality';
+import { answerQuiz, revokeKeepsakes, settleRewards, startQuiz, submitPersona } from '../server/activities';
+import { validGarmentFinishes } from '../shared/finishes';
 import { buy, toProfile } from '../server/economy';
 import { Store } from '../server/store';
 import { addPlayer, assertUniqueIds, legacySave, testUser } from './helpers';
@@ -24,38 +25,103 @@ test('garments have unique IDs and each reward refers to a real quiz outcome', (
   }
 });
 
-test('every Four Letters result grants one furniture piece and three independently wearable garments', () => {
-  const quiz = PERSONA_BY_ID['four-letters'];
-  const answers = (outcome: string) => quiz.questions.map(q =>
-    q.options.findIndex(o => Object.keys(o.s).some(letter => outcome.includes(letter))));
-  const week = PERSONA_RETAKE_DAYS * 24 * 60 * 60 * 1000;
-  for (const outcome of Object.keys(quiz.outcomes)) {
-    const user = testUser(0);
-    const furniture = FURNITURE_LIST.filter(f => f.source?.type === 'persona' && f.source.id === quiz.id && f.source.outcome === outcome);
-    assert.equal(furniture.length, 1, outcome);
-    const garments = GARMENTS.filter(g => personaSource(g)?.quizId === quiz.id && personaSource(g)?.outcome === outcome);
-    assert.deepEqual(garments.map(g => g.slot).sort(), ['bottom', 'hat', 'top'], outcome);
-
-    const first = submitPersona(user, quiz.id, answers(outcome), undefined, undefined, 0);
-    assert.equal(first.outcome, outcome);
-    assert.deepEqual(first.reward.items, furniture.map(f => f.id));
-    assert.deepEqual(first.reward.garments, garments.map(g => g.id));
-    const original = { ...user.avatar };
-    for (const { slot, id } of garments) {
-      const singlePiece = { ...original, [slot]: id };
-      assert.ok(validLook(singlePiece) && ownsLook(singlePiece, [id]));
-      assert.ok(!ownsLook(singlePiece, []));
-      Object.assign(user.avatar, { [slot]: id });
+test('every saved personality result earns its complete set of rewards once', () => {
+  for (const quiz of PERSONA_QUIZZES) {
+    for (const outcome of Object.keys(quiz.outcomes)) {
+      const user = testUser(0, { traits: { [quiz.id]: outcome } });
+      const { reward } = settleRewards(user);
+      const garments = (reward.garments ?? []).map(id => GARMENTS.find(g => g.id === id)!);
+      const count = reward.items.length + garments.length + (reward.finishes?.length ?? 0);
+      const label = `${quiz.id}/${outcome}`;
+      const expected = quiz.id === 'four-letters' || quiz.id === 'star-sign' ? 4 : quiz.id === 'season' ? 2 : 1;
+      assert.equal(count, expected, label);
+      if (quiz.id === 'season') assert.equal(garments.filter(g => g.slot === 'umbrella').length, 1, label);
+      const again = settleRewards(user).reward;
+      assert.deepEqual([again.items, again.garments, again.finishes, user.tokens], [[], [], [], 0], label);
     }
-    const same = submitPersona(user, quiz.id, answers(outcome), undefined, undefined, week);
-    assert.deepEqual(same.reward.garments, []);
-    assert.deepEqual(same.lost.garments, []);
-    const changed = Object.keys(quiz.outcomes).find(key => key !== outcome)!;
-    const retake = submitPersona(user, quiz.id, answers(changed), undefined, undefined, week * 2);
-    assert.deepEqual(retake.lost.garments, garments.map(g => g.id));
-    assert.deepEqual([user.avatar.top, user.avatar.hat, user.avatar.bottom], [DEFAULT_OUTFIT.top, undefined, DEFAULT_OUTFIT.bottom]);
   }
 });
+
+test('earned outfits and shoes equip independently and are cleared on a changed result', () => {
+  const user = testUser(0, { traits: { 'lark-owl': 'owl', temperaments: 'phlegmatic', conflict: 'compromise' } });
+  const pyjamas = 'star-print-pyjamas', slippers = 'moss-fleece-slippers';
+  settleRewards(user);
+  const separates = { top: user.avatar.top, bottom: user.avatar.bottom };
+  const look = { ...user.avatar, feet: slippers, outfit: pyjamas, feetFinish: 'dip-dye', outfitFinish: 'dip-dye' } as const;
+  assert.ok(validLook(look) && ownsLook(look, user.wardrobe!));
+  assert.ok(!ownsLook(look, [slippers]) && !ownsLook(look, [pyjamas]));
+  assert.ok(!validLook({ ...look, feet: pyjamas }));
+  assert.ok(validGarmentFinishes(look, user.finishes!));
+  user.avatar = { ...look };
+  user.traits = { ...user.traits, 'lark-owl': 'lark', temperaments: 'choleric' };
+  assert.deepEqual(settleRewards(user).lost.garments.sort(), [slippers, pyjamas]);
+  assert.deepEqual([user.avatar.feet, user.avatar.outfit, user.avatar.feetFinish, user.avatar.outfitFinish],
+    [undefined, undefined, undefined, undefined]);
+  assert.deepEqual([user.avatar.top, user.avatar.bottom], [separates.top, separates.bottom]);
+  assert.ok(validLook(user.avatar));
+});
+
+test('turning the Reversible Jacket uses one unlocked top and clears when that top is lost', () => {
+  const user = testUser(0, { traits: { 'social-battery': 'ambivert' } });
+  settleRewards(user);
+  const jacket = { ...user.avatar, top: 'reversible-jacket', topReversed: true } as const;
+  assert.ok(validLook(jacket) && ownsLook(jacket, user.wardrobe!));
+  assert.ok(!validLook({ ...jacket, top: DEFAULT_OUTFIT.top }));
+  user.avatar = { ...jacket };
+  user.traits!['social-battery'] = 'introvert';
+  settleRewards(user);
+  assert.equal(user.avatar.top, DEFAULT_OUTFIT.top);
+  assert.equal(user.avatar.topReversed, undefined);
+});
+
+for (const id of ['four-letters', 'star-sign']) {
+  const quiz = PERSONA_BY_ID[id];
+  const birthdays = new Map(Array.from({ length: 12 }, (_, i) => [starSign(i + 1, 1), i + 1]));
+  test(`every ${quiz.title} result grants one furniture piece and three independently wearable garments`, () => {
+    const week = PERSONA_RETAKE_DAYS * 24 * 60 * 60 * 1000;
+    const take = (user: ReturnType<typeof testUser>, outcome: string, time: number) => {
+      if (quiz.kind === 'birthday') return submitPersona(user, quiz.id, [], birthdays.get(outcome), 1, time);
+      const answers = quiz.questions.map(q => q.options.findIndex(o => Object.keys(o.s).some(letter => outcome.includes(letter))));
+      return submitPersona(user, quiz.id, answers, undefined, undefined, time);
+    };
+    for (const outcome of Object.keys(quiz.outcomes)) {
+      const user = testUser(0);
+      const furniture = FURNITURE_LIST.filter(f => f.source?.type === 'persona' && f.source.id === quiz.id && f.source.outcome === outcome);
+      assert.equal(furniture.length, 1, outcome);
+      const garments = GARMENTS.filter(g => personaSource(g)?.quizId === quiz.id && personaSource(g)?.outcome === outcome);
+      assert.deepEqual(garments.map(g => g.slot).sort(), ['bottom', 'hat', 'top'], outcome);
+
+      assert.equal(furniture[0].theme, 'keepsakes', outcome);
+      assert.equal(furniture[0].price, null, outcome);
+      const first = take(user, outcome, 0);
+      assert.equal(first.outcome, outcome);
+      assert.deepEqual(first.reward.items, furniture.map(f => f.id));
+      assert.deepEqual(first.reward.garments, garments.map(g => g.id));
+      const original = { ...user.avatar };
+      for (const { slot, id } of garments) {
+        const singlePiece = { ...original, [slot]: id };
+        assert.ok(validLook(singlePiece) && ownsLook(singlePiece, [id]));
+        assert.ok(!ownsLook(singlePiece, []));
+        Object.assign(user.avatar, { [slot]: id });
+      }
+      assert.throws(() => take(user, outcome, week - 1), /retake/);
+      const same = take(user, outcome, week);
+      assert.deepEqual(same.reward.items, []);
+      assert.deepEqual(same.reward.garments, []);
+      assert.deepEqual(same.lost.items, []);
+      assert.deepEqual(same.lost.garments, []);
+      const changed = Object.keys(quiz.outcomes).find(key => key !== outcome)!;
+      const retake = take(user, changed, week * 2);
+      assert.equal(retake.outcome, changed);
+      assert.deepEqual(retake.lost.items, furniture.map(f => f.id));
+      assert.deepEqual(retake.lost.garments, garments.map(g => g.id));
+      assert.equal(retake.reward.items.length, 1);
+      assert.equal(retake.reward.garments?.length, 3);
+      assert.equal(user.tokens, PERSONA_FIRST_REWARD);
+      assert.deepEqual([user.avatar.top, user.avatar.hat, user.avatar.bottom], [DEFAULT_OUTFIT.top, undefined, DEFAULT_OUTFIT.bottom]);
+    }
+  });
+}
 
 test('a legacy avatar can earn, equip and remove neckwear across a reload', () => {
   const store = new Store(':memory:');

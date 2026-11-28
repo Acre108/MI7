@@ -6,7 +6,7 @@ import { QUIZ_COMBINATIONS, combinationOutcome } from '../shared/quizCombination
 import type { QuizResult } from '../shared/protocol';
 import { keepsakeFurniture } from '../shared/furniture/keepsakes';
 import { FINISH_LIST } from '../shared/finishes';
-import { DEFAULT_OUTFIT, GARMENTS, personaSource, prizeGarments } from '../shared/clothing';
+import { DEFAULT_OUTFIT, GARMENTS, GARMENT_FINISH_SLOTS, personaSource, prizeGarments } from '../shared/clothing';
 import { daysUntil, PERSONA_BY_ID, PERSONA_FIRST_REWARD, personaRetakeAt, scorePersona, starSign } from '../shared/personality';
 import type { QuizMeta, QuizQuestionPublic, Reward, RoomLayout } from '../shared/types';
 import { MINIGAMES } from '../shared/minigames';
@@ -162,12 +162,14 @@ export function revokeKeepsakes(user: UserData, lost: LostKeepsakes) {
   if (look.hat && lost.garments.includes(look.hat)) delete look.hat;
   // A lost umbrella goes back to the Everyday Brolly.
   if (look.umbrella && lost.garments.includes(look.umbrella)) delete look.umbrella;
-  for (const slot of ['top', 'bottom', 'neck'] as const) {
+  for (const slot of GARMENT_FINISH_SLOTS) {
     const worn = look[slot];
     if (worn && lost.garments.includes(worn)) {
-      if (slot === 'neck') delete look.neck;
-      else if (slot === 'top') look.top = DEFAULT_OUTFIT.top;
-      else look.bottom = DEFAULT_OUTFIT.bottom;
+      if (slot === 'top') {
+        look.top = DEFAULT_OUTFIT.top;
+        delete look.topReversed;
+      } else if (slot === 'bottom') look.bottom = DEFAULT_OUTFIT.bottom;
+      else delete look[slot];
       delete look[`${slot}Finish`];
     }
     const finish = look[`${slot}Finish`];

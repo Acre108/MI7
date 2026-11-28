@@ -6,14 +6,20 @@ import { blockedTiles, checkFloor, checkWall, dims } from '../../shared/placemen
 import { findPath } from '../../shared/pathfinding';
 import type { PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot } from '../../shared/types';
 import { randomLook } from '../../shared/avatar';
+import { DEFAULT_OUTFIT } from '../../shared/clothing';
+import { starSignGarments } from '../../shared/starSignClothing';
+import { starSignFurniture } from '../../shared/furniture/starSign';
 import { World } from './render/world';
 import { h } from './ui/dom';
 import { HOUSES } from '../../shared/houses';
 import { SETTLEMENT, SETTLEMENTS } from '../../shared/settlements';
 import { defaultApartmentLayout, isFloorTile, PUBLIC_LAYOUTS, SHAPES } from '../../shared/rooms';
 import { RAMP_MS, seasonAt } from '../../shared/weather';
-import { BALCONY_SHAPE_ID, balconyLayout } from '../../shared/balcony';
+import { BALCONY_SHAPE_ID, balconyLayout, windowsSeenFrom } from '../../shared/balcony';
 import { ROOFTOP_ID } from '../../shared/rooftop';
+import { backdropFor, outlook, placeBackdrop, STARTER_PLACE } from '../../shared/backdrops';
+import { CORRIDOR_SHAPE_ID, corridorLayout } from '../../shared/corridor';
+import { COMMON_ROOM_SHAPE_ID, commonRoomLayout } from '../../shared/commonRoom';
 
 function sampleBalcony(): RoomLayout {
   const it = (uid: string, def: string, x: number, z: number) => ({ uid, def, x, z, rot: 0 as const });
@@ -22,15 +28,28 @@ function sampleBalcony(): RoomLayout {
 import { installDebugMenu } from './ui/debugMenu';
 
 /** /?showroom&house=marrowgate (a settlement id, or a house id such as cottage): that home as a
- *  new resident finds it. &turn=1 to 3 starts the view turned, for checking each side. */
+ *  new resident finds it. &turn=1 to 3 starts the view turned, for checking each side. A
+ *  balcony looks out from &place=<settlement id>&building=<n>&bay=<n> (shared/backdrops.ts). */
 function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
-  // 'apartment' is the studio everyone starts in before they pick a settlement.
-  const starter = key === 'apartment';
+  // 'starter' is the flat a new player starts in, in Pebble Court's block.
+  const starter = key === 'starter';
   // A balcony previews with a few garden pieces, as an owner might set it out.
-  const previews: Record<string, () => RoomLayout> = { ...PUBLIC_LAYOUTS, [BALCONY_SHAPE_ID]: sampleBalcony };
+  // So do a corridor and a back-of-the-block flat (&house=home-flat-back).
+  const city = SETTLEMENT.marrowgate;
+  const previews: Record<string, () => RoomLayout> = { ...PUBLIC_LAYOUTS, [BALCONY_SHAPE_ID]: sampleBalcony, [CORRIDOR_SHAPE_ID]: corridorLayout,
+    [HOUSES.flat.back!.shape.id]: () => ({ ...HOUSES.flat.back!.layout(), floor: city.floor, wall: city.wall }),
+    [COMMON_ROOM_SHAPE_ID]: commonRoomLayout,
+    // A house's upstairs (&house=upstairs-cottage) and its garden (&house=garden-cottage&place=thistle-end).
+    ...Object.fromEntries(Object.values(HOUSES).flatMap((hd) => {
+      const at = SETTLEMENTS.find((p) => p.house === hd.id)!;
+      return [
+        ...(hd.upstairs ? [[hd.upstairs.shape.id, () => ({ ...hd.upstairs!.layout(), floor: at.floor, wall: at.wall })]] : []),
+        ...(hd.garden ? [[hd.garden.id, sampleBalcony]] : []),
+      ];
+    })) };
   const publicLayout = Object.hasOwn(previews, key) ? previews[key] : undefined;
   const place = starter || publicLayout ? null : SETTLEMENT[key] ?? SETTLEMENTS.find((s) => s.house === key) ?? SETTLEMENTS[0];
-  const shape = place ? HOUSES[place.house].shape : SHAPES[publicLayout ? key : 'apartment'];
+  const shape = place ? HOUSES[place.house].shape : publicLayout ? SHAPES[key] : HOUSES.flat.shape;
   const layout: RoomLayout = publicLayout ? publicLayout()
     : place ? { ...HOUSES[place.house].layout(), floor: place.floor, wall: place.wall } : defaultApartmentLayout();
   root.replaceChildren();
@@ -40,16 +59,28 @@ function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
   const chip = (label: string, id: string) => h('button', { class: `debug-chip${id === key || (place && id === place.id) ? ' on' : ''}`, type: 'button', onclick: () => go(id) }, label);
   root.append(stage,
     h('div', { class: 'card', style: { position: 'fixed', top: '14px', left: '14px', padding: '10px 14px' } },
-      h('b', null, place ? `${place.home} · ${place.name}` : publicLayout ? shape.name : 'Starter studio flat'),
+      h('b', null, place ? `${place.home} · ${place.name}` : publicLayout ? shape.name : 'Starter flat'),
       h('div', { class: 'muted-text' }, `${shape.name} · ${shape.width}×${shape.depth} · Q/E rotate · scroll to zoom`)),
     h('div', { class: 'card debug-switcher' },
-      chip('Starter studio', 'apartment'),
+      chip('Starter flat', 'starter'),
       chip('Courtyard', 'court'),
       chip('Roof', ROOFTOP_ID),
       chip('Balcony', BALCONY_SHAPE_ID),
       ...SETTLEMENTS.map((s) => chip(s.name, s.id))));
   const world = new World(stage);
-  world.setRoom(shape, layout, 'a');
+  // A balcony looks out from an address: &place=<settlement id>&building=<n>&bay=<n>.
+  const from = params.get('place') ?? STARTER_PLACE;
+  const bays = placeBackdrop(from).baysPerBuilding;
+  // &side=back for a flat (or its balcony) on the back of the block.
+  const side = params.get('side') === 'back' || key === HOUSES.flat.back!.shape.id ? { side: 'back' as const } : {};
+  const floor = Number.parseInt(params.get('floor') ?? '', 10);
+  const address = { place: key === HOUSES.flat.back!.shape.id ? 'marrowgate' : place?.id ?? from, building: Number.parseInt(params.get('building') ?? '0', 10) || 0, bay: (Number.parseInt(params.get('bay') ?? '1', 10) || 0) % bays, ...side, ...(floor > 0 ? { floor } : {}) };
+  // A corridor's doors carry made-up names.
+  const labels = shape.id === CORRIDOR_SHAPE_ID ? Object.fromEntries((shape.doors ?? []).map((d, i) => [`${d.wall}:${d.u}`, `${['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Flo', 'Gus', 'Hal'][i % 8]}'s flat`])) : {};
+  world.setRoom(shape, layout, 'a', backdropFor(shape, { address }), outlook(shape, address), labels);
+  // The windows of the home behind, as a new resident of that place has them.
+  const home = shape.id === BALCONY_SHAPE_ID ? SETTLEMENT[from] && HOUSES[SETTLEMENT[from].house] : null;
+  if (home) world.setSeenWindows(windowsSeenFrom(home.shape));
   const turns = (Number.parseInt(params.get('turn') ?? '', 10) || 0) % 4;
   for (let i = 0; i < turns; i++) world.rotateView(1, true);
   const [x, z] = previewSpot(shape, layout, params.get('spot'), key === 'court');
@@ -68,7 +99,7 @@ function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
   if (kind === 'clear' || kind === 'breezy' || kind === 'rain' || kind === 'snow') {
     const now = Date.now();
     world.weather.setWeather({ kind, prev: kind, next: kind, since: now - RAMP_MS, until: now + RAMP_MS,
-      rainbowUntil: 0, season: seasonAt(now), hemisphere: 'north', ground: { wet: kind === 'rain' ? 1 : 0, snow: kind === 'snow' ? 1 : 0 }, at: now });
+      rainbowUntil: 0, season: seasonAt(now), hemisphere: 'north', ground: { wet: kind === 'rain' ? 1 : 0, snow: kind === 'snow' ? 1 : 0, frost: Number(params.get('frost') ?? 0), ice: Number(params.get('ice') ?? 0) }, at: now });
   }
   window.addEventListener('keydown', (e) => {
     if (e.key === 'q') world.rotateView(-1);
@@ -94,16 +125,69 @@ function previewSpot(shape: RoomShape, layout: RoomLayout, spot: string | null, 
   return best;
 }
 
+function showStarSign(root: HTMLElement, sign: string) {
+  const shape: RoomShape = {
+    id: 'showroom', name: 'Star Sign', width: 5, depth: 4, wallRows: 5, capacity: 1,
+    walls: [{ id: 'n', x: 0, z: 0, axis: 'x', length: 5 }, { id: 'w', x: 0, z: 0, axis: 'z', length: 4 }],
+    door: { wall: 'n', u: 4, x: 4, z: 0 },
+  };
+  const stage = h('div', { id: 'stage' });
+  const select = h('select', { 'aria-label': 'Star sign' });
+  const pieces = h('select', { 'aria-label': 'Wear', onchange: () => world.setLook('a', outfit()) },
+    h('option', { value: 'all' }, 'Full outfit'),
+    h('option', { value: 'top' }, 'Top only'),
+    h('option', { value: 'hat' }, 'Hat only'),
+    h('option', { value: 'bottom' }, 'Bottoms only'));
+  const furniture = (outcome: string) => starSignFurniture.find(f => f.source?.type === 'persona' && f.source.outcome === outcome)!;
+  for (const def of starSignFurniture) {
+    if (def.source?.type !== 'persona') continue;
+    const key = def.source.outcome;
+    select.append(h('option', { value: key }, key[0].toUpperCase() + key.slice(1)));
+  }
+  select.value = Array.from(select.options).some(option => option.value === sign) ? sign : 'aries';
+  const name = h('b');
+  const rotate = (delta: 1 | -1) => world.rotateView(delta);
+  root.replaceChildren(stage, h('div', { class: 'card stack', style: { position: 'fixed', top: '14px', left: '14px', padding: '10px 14px' } },
+    name, h('div', { class: 'row tight' }, select, pieces),
+    h('div', { class: 'row tight' },
+      h('button', { type: 'button', onclick: () => rotate(-1) }, 'Rotate left'),
+      h('button', { type: 'button', onclick: () => rotate(1) }, 'Rotate right'))));
+  const world = new World(stage);
+  const base = { ...randomLook(.3), ...DEFAULT_OUTFIT };
+  const outfit = () => Object.assign({ ...base }, Object.fromEntries(starSignGarments
+    .filter(g => g.availability.outcome === select.value && (pieces.value === 'all' || g.slot === pieces.value))
+    .map(g => [g.slot, g.id])));
+  const show = () => {
+    const def = furniture(select.value);
+    name.textContent = def.name;
+    world.setRoom(shape, { floor: 'oak-planks', wall: 'buttermilk-plaster', wallItems: [],
+      items: [{ uid: 'prize', def: def.id, x: 1, z: 1, rot: 0 }] });
+    world.addAvatar({ userId: 'a', name: 'Model', avatar: outfit(), x: 3, z: 2, path: [], pathStart: 0, facing: 0, state: 'stand' }, 0);
+  };
+  select.addEventListener('change', show);
+  show();
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'q') rotate(-1);
+    if (e.key === 'e') rotate(1);
+  });
+  stage.addEventListener('wheel', (e) => world.zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1));
+}
+
 export function startShowroom(root: HTMLElement) {
   const params = new URLSearchParams(location.search);
+  const sign = params.get('sign');
+  if (sign !== null) return showStarSign(root, sign);
   const home = params.get('house');
   if (home) return showHouse(root, home, params);
   const theme = params.get('theme');
-  const defs = FURNITURE_LIST.filter((d) => !theme || d.theme === theme);
+  const quiz = params.get('quiz');
+  const defs = FURNITURE_LIST.filter(d => (!theme || d.theme === theme)
+    && (!quiz || ((d.source?.type === 'persona' || d.source?.type === 'quiz') && d.source.id === quiz)));
+  const size = quiz && defs.length <= 9 ? 8 : 14;
   const shape: RoomShape = {
-    id: 'showroom', name: 'Showroom', width: 14, depth: 14, wallRows: 6, capacity: 1,
-    walls: [{ id: 'n', x: 0, z: 0, axis: 'x', length: 14 }, { id: 'w', x: 0, z: 0, axis: 'z', length: 14 }],
-    door: { wall: 'n', u: 12, x: 12, z: 0 },
+    id: 'showroom', name: 'Showroom', width: size, depth: size, wallRows: 6, capacity: 1,
+    walls: [{ id: 'n', x: 0, z: 0, axis: 'x', length: size }, { id: 'w', x: 0, z: 0, axis: 'z', length: size }],
+    door: { wall: 'n', u: size - 2, x: size - 2, z: 0 },
   };
   const layout: RoomLayout = {
     floor: params.get('floor') ?? 'oak-planks', wall: params.get('wall') ?? 'buttermilk-plaster', items: [], wallItems: [],
@@ -130,12 +214,12 @@ export function startShowroom(root: HTMLElement) {
   let u = 0, wallId = 'w';
   for (const def of defs.filter((d) => d.kind === 'wall')) {
     let ok = false;
-    while (!ok && u < 14) {
+    while (!ok && u < size) {
       const cand = { def: def.id, wall: wallId, u, v: 2 };
       ok = checkWall(shape, layout, cand).ok;
       if (ok) layout.wallItems.push({ uid: `w${n++}`, ...cand } as PlacedWallItem);
       u += ok ? def.size[0] + 1 : 1;
-      if (u >= 13 && wallId === 'w') { wallId = 'n'; u = 0; }
+      if (u >= size - 1 && wallId === 'w') { wallId = 'n'; u = 0; }
     }
   }
   root.replaceChildren();
@@ -144,9 +228,12 @@ export function startShowroom(root: HTMLElement) {
     h('b', null, 'Showroom'), h('div', { class: 'muted-text' }, `${layout.items.length + layout.wallItems.length} items · Q/E rotate · scroll to zoom`)));
   const world = new World(stage);
   world.setRoom(shape, layout);
-  world.zoomBy(0.8);
-  world.addAvatar({ userId: 'a', name: 'Model', avatar: randomLook(0.3), x: 6, z: 12, path: [], pathStart: 0, facing: 0.6, state: 'stand' }, 0);
-  world.addAvatar({ userId: 'b', name: 'Model', avatar: randomLook(0.71), x: 8, z: 12, path: [], pathStart: 0, facing: -0.4, state: 'dance' }, 0);
+  if (size === 14) world.zoomBy(0.8);
+  const chair = quiz === 'court-set' ? layout.items.find(it => FURNITURE_LIST.some(def => def.id === it.def && def.rocking)) : undefined;
+  world.addAvatar({ userId: 'a', name: 'Model', avatar: randomLook(0.3), x: chair?.x ?? size / 2 - 1, z: chair?.z ?? size - 2,
+    path: [], pathStart: 0, facing: chair ? 0 : 0.6, state: chair ? 'sit' : 'stand',
+    sitY: chair && FURNITURE_LIST.find(def => def.id === chair.def)?.seat }, 0);
+  world.addAvatar({ userId: 'b', name: 'Model', avatar: randomLook(0.71), x: size / 2 + 1, z: size - 2, path: [], pathStart: 0, facing: -0.4, state: 'dance' }, 0);
   window.addEventListener('keydown', (e) => {
     if (e.key === 'q') world.rotateView(-1);
     if (e.key === 'e') world.rotateView(1);

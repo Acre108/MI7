@@ -2,13 +2,16 @@
 
 Pebble Court's design plans, what state each one is in, and the decisions still open. Update this page, and the date, when a plan's status changes.
 
-Last updated: 27 November 2026 (content expansion reviewed; rewards now settle at sign-in. Not yet committed).
+Last updated: 28 November 2026 (homes redesign built; quiz audit and quality pass. Not yet committed).
 
 | Plan | Status | Still to do |
 | --- | --- | --- |
 | [Content expansion](plan-content-expansion.md) | Done and reviewed. A real pre-expansion save is now a test fixture | Nothing |
 | [Weather and outdoor areas](plan-weather.md) | Built in full, with the Roof Terrace and balconies | Nothing. The open questions on seasons and gameplay are listed below. |
 | [Personality quiz rewards](plan-quiz-rewards.md) | Started: 4 of 88 rewards. Rule settled: pebbles on the first take, the keepsake follows the latest result (checked again at every sign-in), retakes are weekly | The rest of the furniture keepsakes (35 planned), clothing (26) and finishes (27). |
+| [Quiz quality and rewards](plan-quizzes.md) | Quality pass done: 10 personality quizzes rewritten or tidied, 4 trivia quizzes rewritten, answers shuffled. Ratings in sections 2–3, style guide for agents in section 4 | Playtest the rewrites. Finish partial rewards (Four Humours, Conflict Style, Kiki & Bouba). Decide the Wordcel/S-N question |
+| [Backdrops](plan-backdrops.md) | Milestones 1–4 built: every balcony looks out on its place's street, out of focus, from its home's own address. Moving house gives a fresh balcony | Milestone 5: backdrops for the Roof Terrace, the Court and Willow Lane |
+| [Homes, corridors and gardens](plan-homes.md) | Built: flats either side of a shared corridor with a lift, houses with a garden or yard and stairs up, a Common Room in every place | Nothing. New players start in a city flat; flats are on floors 1–4 |
 | [Low-poly style](plan-low-poly-style.md) | Stage 1 built, awaiting review. Lighting mostly done | Stages 2–5: shared recipes, avatars and pets, public spaces, and each catalogue theme. Then lighting follow-ups and the release performance check. Its "Remaining items" section lists every item. |
 
 ## Decisions waiting on you
@@ -23,7 +26,17 @@ Last updated: 27 November 2026 (content expansion reviewed; rewards now settle a
 
 **Weather**
 - ~~Real seasons, or a faster game calendar?~~ Decided: real seasons, for the server's hemisphere, now visible in trees, grass and drifting petals and leaves (see the weather plan's open questions).
-- Should weather ever matter to gameplay, or stay cosmetic?
+- Should weather ever matter to gameplay? Snowmen are the first step: built together in the snow, dressed with unlocked clothes, and gone when it melts (see the weather plan). Whether to go further, such as skating on frozen ponds, is still open.
+
+**Backdrops**
+- ~~Which storey are balconies on?~~ Decided: the second floor. Every resident gets their own address on the street, and moving house gives a fresh balcony.
+- When someone moves, should their balcony pieces go back to the inventory, or move with them? Built as planned: they go back, matching the home.
+- Should the neighbours' balconies show real neighbours' decorations? They have made-up ones for now.
+- Is the blur right? It's two numbers in `render/backdrop.ts`, easy to make softer or sharper.
+
+**Homes**
+- ~~Corridors, visits, house balconies, the social space, room height, name plates~~ Decided and built (see the plan's open questions).
+- ~~The starter studio~~ Retired: everyone starts in a city flat in Pebble Court's block. Flats are on every floor.
 
 ## Ideas that span plans
 

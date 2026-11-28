@@ -5,7 +5,7 @@ import { QUIZ_COMBINATIONS } from '../../../shared/quizCombinations';
 import { FURNITURE, FURNITURE_SECTIONS, furnitureInSection, inSeason, MATERIALS, MATERIALS_LIST, nextSeasonLabel, THEMES } from '../../../shared/catalogue';
 import { seasonAt } from '../../../shared/weather';
 import { GUESTBOOK_MAX, type QuizResult } from '../../../shared/protocol';
-import type { DirectoryEntry, FurnitureSectionId, GuestbookPost, QuizMeta, Reward, ThemeDef, UserProfile } from '../../../shared/types';
+import type { FurnitureSectionId, GuestbookPost, QuizMeta, Reward, ThemeDef, UserProfile } from '../../../shared/types';
 import { app } from '../app';
 import { sfx } from '../audio';
 import { GAME_LAUNCHERS } from '../games/registry';
@@ -22,8 +22,10 @@ import { observeThumbnails, swatch, thumbInto } from '../render/thumbs';
 import { state } from '../state';
 import { btn, confirmBox, h, icon, modal, NO_AUTOFILL, timeAgo, toast } from './dom';
 import { openReport } from './hud';
+import { finishSwatch } from './finishPicker';
 
-type PanelName = 'directory' | 'friends' | 'guestbook';
+// Visiting places and homes is on the map now (ui/settle.ts, from the dock's Map button).
+type PanelName = 'friends' | 'guestbook';
 let host: HTMLElement | null = null;
 let current: PanelName | null = null;
 let cleanup: (() => void) | null = null;
@@ -52,55 +54,11 @@ function openPanel(name: PanelName) {
   const el = ensureHost();
   current = name;
   el.classList.add('open');
-  const titles = { directory: 'Visit someone', friends: 'Friends', guestbook: 'Guestbook' };
+  const titles = { friends: 'Friends', guestbook: 'Guestbook' };
   const body = h('div', { class: 'panel-body' });
   el.replaceChildren(h('div', { class: 'panel-head' }, h('h2', null, titles[name]), btn(icon('close', 18), closePanel, 'icon-btn ghost', { 'aria-label': 'Close' })), body);
-  if (name === 'directory') cleanup = renderDirectory(body);
   if (name === 'friends') cleanup = renderFriends(body);
   if (name === 'guestbook') cleanup = renderGuestbook(body);
-}
-
-// ---------------------------------------------------------------- directory
-const PUBLIC_BLURBS: Record<string, string> = {
-  'court': 'The shared garden · everyone welcome',
-  'willow-lane': 'Shops, market square and pond walk',
-  'lantern-house': 'Hall, café, library and music room',
-};
-
-function renderDirectory(body: HTMLElement) {
-  let entries: DirectoryEntry[] = [];
-  let filter: 'all' | 'friends' | 'busy' = 'all';
-  const search = h('input', { ...NO_AUTOFILL, name: 'apartment-search', placeholder: 'Search by name…', 'aria-label': 'Search apartments' }) as HTMLInputElement;
-  const list = h('div', { class: 'list' });
-  const tabs = h('div', { class: 'tabs' });
-  const draw = () => {
-    tabs.replaceChildren(...(['all', 'busy', 'friends'] as const).map((f) => h('button', { class: `tab ${f === filter ? 'on' : ''}`, onclick: () => { filter = f; draw(); } }, { all: 'Everyone', busy: 'Busy now', friends: 'Friends' }[f])));
-    const q = search.value.trim().toLowerCase();
-    const shown = entries.filter((e) => (filter === 'all' || (filter === 'friends' ? e.isFriend : e.occupants > 0))
-      && (!q || e.name.toLowerCase().includes(q) || e.ownerName.toLowerCase().includes(q)));
-    list.replaceChildren(...(shown.length ? shown.map((e) => {
-      const here = state.room?.id === e.roomId;
-      const mine = e.ownerId === state.you;
-      return h('div', { class: 'list-row' },
-        h('div', { class: 'grow' },
-          h('div', { class: 'row tight' }, h('b', null, e.name),
-            e.isFriend ? h('span', { class: 'chip small friend' }, 'Friend') : null,
-            e.ownerId ? null : h('span', { class: 'chip small public' }, e.outdoor ? 'Outdoors' : 'Shared')),
-          e.ownerId
-            ? h('small', { class: 'muted-text' }, mine ? 'Your place' : `${e.ownerName}${e.ownerOnline ? ' · home' : ''}`, ' · ',
-              e.access === 'open' ? 'Open' : e.access === 'friends' ? 'Friends only' : 'Locked')
-            : h('small', { class: 'muted-text' }, PUBLIC_BLURBS[e.roomId] ?? 'A shared space · everyone welcome')),
-        h('span', { class: `occ ${e.occupants ? 'busy' : ''}`, title: 'People inside' }, icon('users', 16), String(e.occupants)),
-        here ? h('span', { class: 'chip small' }, 'Here') : btn('Visit', async () => { if (await app.goTo(e.roomId)) closePanel(); }, 'small primary', { disabled: e.access === 'locked' && !mine }));
-    }) : [h('p', { class: 'empty' }, filter === 'friends' ? 'No friends’ apartments yet — add someone from their player card.' : 'Nobody matches that search.')]));
-  };
-  search.addEventListener('input', draw);
-  search.addEventListener('keydown', (e) => e.stopPropagation());
-  const load = () => net.request('room.directory', {}).then((d) => { entries = d; draw(); }).catch((e) => toast(e.message, 'warn'));
-  body.append(search, tabs, list, btn('Refresh', load, 'small ghost'));
-  load();
-  const t = setInterval(load, 15000);
-  return () => clearInterval(t);
 }
 
 // ---------------------------------------------------------------- friends
@@ -234,20 +192,48 @@ export function openCatalogue(tab: FurnitureSectionId | 'pets' | 'materials' = '
       }));
     } else {
       const section = FURNITURE_SECTIONS.find((s) => s.id === active)!;
+      const furniture = furnitureInSection(section.id);
       // The block's season comes with the weather; the server checks it again on purchase.
       const season = state.weather?.season ?? seasonAt(Date.now());
       content = h('div', { class: 'stack' },
         section.set && setProgress(section.set, p),
         section.id === 'weather' && h('small', { class: 'muted-text' }, `Weather pieces are sold in their own season. It's ${season} in the Court.`),
-        h('div', { class: 'grid shop-grid' }, ...furnitureInSection(section.id).map((f) => {
+        h('div', { class: 'grid shop-grid' }, ...furniture.map((f) => {
           const count = p.inventory[f.id] ?? 0;
           const everOwned = p.collection.includes(f.id);
+          const source = f.source;
+          const outfit = source?.type === 'persona' ? GARMENTS.filter(g => {
+            const result = personaSource(g);
+            return result?.quizId === source.id && result.outcome === source.outcome;
+          }) : [];
           const action = f.price !== null
             ? inSeason(f, season) ? buyButton(f.id, 'item', f.price) : h('span', { class: 'chip small earn' }, nextSeasonLabel(f, season))
             : h('span', { class: `chip small earn ${everOwned ? 'got' : ''}` }, everOwned ? 'Collected' : f.source?.label ?? 'Earned');
           return h('div', { class: `shop-card ${everOwned ? 'collected' : ''}`, title: f.desc },
             catalogueThumb(f.id), h('b', null, f.name), h('small', { class: 'muted-text desc' }, f.desc),
+            outfit.length ? h('small', { class: 'muted-text' }, outfit.map(g => g.name).join(' · ')) : null,
             h('div', { class: 'row tight between' }, h('small', { class: 'muted-text' }, count ? `You have ${count}` : f.kind === 'wall' ? 'Wall item' : `${f.size[0]}×${f.size[1]}${f.small ? ' · fits on tables' : ''}`), action));
+        })),
+        section.id === 'keepsakes' && h('h3', null, 'Wardrobe'),
+        section.id === 'keepsakes' && h('div', { class: 'grid shop-grid' }, ...GARMENTS.flatMap(garment => {
+          const result = personaSource(garment);
+          if (!result || furniture.some(f => f.source?.type === 'persona'
+            && f.source.id === result.quizId && f.source.outcome === result.outcome)) return [];
+          const owned = (p.wardrobe ?? []).includes(garment.id);
+          return [h('div', { class: `shop-card ${owned ? 'collected' : ''}` },
+            h('b', null, garment.name),
+            h('span', { class: `chip small earn ${owned ? 'got' : ''}` }, owned ? 'Collected' : result.label))];
+        })),
+        section.id === 'keepsakes' && h('h3', null, 'Finishes'),
+        section.id === 'keepsakes' && h('div', { class: 'grid shop-grid' }, ...FINISH_LIST.map(finish => {
+          const { quizId, outcome } = finish.source;
+          const owned = (p.finishes ?? []).includes(finish.id);
+          const roles = finish.roles.map(role => role === 'hard' ? 'hard surfaces' : role).join(', ');
+          return h('div', { class: `shop-card ${owned ? 'collected' : ''}` },
+            finishSwatch(finish, 'swatch big'), h('b', null, finish.name),
+            h('small', { class: 'muted-text' }, `Fits ${roles}`),
+            h('span', { class: `chip small earn ${owned ? 'got' : ''}` },
+              owned ? 'Collected' : `Get ${outcomeLabel(quizId, outcome)} in ${PERSONA_BY_ID[quizId].title}`));
         })),
         // Umbrellas sold here go straight into the wardrobe.
         section.id === 'weather' && h('h3', null, 'Umbrellas'),

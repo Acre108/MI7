@@ -182,27 +182,93 @@ test('seasons follow the real calendar, flip for the south, and blend across eac
 
 test('air doodads follow the seasons, the time of day and the weather', async () => {
   const { AIR_DOODADS, AIR_KINDS, airPresence } = await import('../shared/airDoodads');
-  const { SEASONS } = await import('../shared/seasons');
-  const NOON = 1, MIDNIGHT = 0;
+  const { SEASONS, seasonMix } = await import('../shared/seasons');
+  const NOON = 1, MIDNIGHT = 0, DRY = { rain: 0, snow: 0 }, RAIN = { rain: 1, snow: 0 }, SNOWY = { rain: 0, snow: 1 };
   for (const kind of AIR_KINDS) {
     const def = AIR_DOODADS[kind];
     for (const s of SEASONS) assert.ok(def.seasons[s] >= 0 && def.seasons[s] <= 1, `${kind}: ${s} is a share`);
-    assert.ok(def.height > 0.2 && def.height < 1.5, `${kind}: flies at a sensible height`);
+    assert.ok(def.flight === 'cross' ? def.height > 2 : def.height > 0.2 && def.height < 1.5, `${kind}: flies at a sensible height`);
     // Day flyers are out at noon and not at midnight; night flyers the other way round.
     const best = SEASONS.reduce((a, b) => (def.seasons[b] > def.seasons[a] ? b : a));
-    const noon = airPresence(kind, { [best]: 1 }, NOON, 0), night = airPresence(kind, { [best]: 1 }, MIDNIGHT, 0);
+    const when = def.hours === 'day' ? NOON : MIDNIGHT;
+    const noon = airPresence(kind, { [best]: 1 }, NOON, DRY), night = airPresence(kind, { [best]: 1 }, MIDNIGHT, DRY);
     assert.ok(def.hours === 'day' ? noon > 0.5 && night === 0 : night > 0.5 && noon === 0, `${kind} keeps ${def.hours} hours`);
-    // Rain and snow keep everything in.
-    assert.equal(airPresence(kind, { [best]: 1 }, def.hours === 'day' ? NOON : MIDNIGHT, 1), 0, `${kind} shelters from the rain`);
+    // Rain keeps everything in; snow keeps all but the hardy in.
+    assert.equal(airPresence(kind, { [best]: 1 }, when, RAIN), 0, `${kind} shelters from the rain`);
+    const inSnow = airPresence(kind, { [best]: 1 }, when, SNOWY);
+    assert.ok(def.hardy ? inSnow > 0.5 : inSnow === 0, `${kind} ${def.hardy ? 'braves' : 'hides from'} the snow`);
   }
-  // Nothing flies in winter, and fireflies are a summer thing.
-  for (const kind of AIR_KINDS) assert.equal(AIR_DOODADS[kind].seasons.winter, 0, `no ${kind}s in winter`);
+  // Insects are gone in winter; only hardy birds are about, and they are.
+  for (const kind of AIR_KINDS) if (!AIR_DOODADS[kind].hardy) assert.equal(AIR_DOODADS[kind].seasons.winter, 0, `no ${kind}s in winter`);
+  const winterDay = AIR_KINDS.filter((k) => airPresence(k, { winter: 1 }, NOON, SNOWY) > 0.5);
+  assert.ok(winterDay.length > 0 && winterDay.every((k) => AIR_DOODADS[k].hardy), `winter has wildlife, all of it hardy (${winterDay.join(', ')})`);
   assert.ok(AIR_DOODADS.firefly.seasons.summer > AIR_DOODADS.firefly.seasons.spring);
-  // Something is about by day and by night in summer, and only water kinds live over water.
+  // Something is about by day and by night in summer; something lives over water; something crosses the sky.
   assert.ok(AIR_KINDS.some((k) => AIR_DOODADS[k].hours === 'day' && AIR_DOODADS[k].seasons.summer > 0.5));
   assert.ok(AIR_KINDS.some((k) => AIR_DOODADS[k].hours === 'night' && AIR_DOODADS[k].seasons.summer > 0.5));
   assert.ok(AIR_KINDS.some((k) => AIR_DOODADS[k].habitat === 'water'), 'something lives over the ponds');
-  // Late November: autumn turning to winter, so butterflies are rare.
-  const { seasonMix } = await import('../shared/seasons');
-  assert.ok(airPresence('butterfly', seasonMix(Date.UTC(2026, 10, 27)), NOON, 0) < airPresence('butterfly', { summer: 1 }, NOON, 0) / 2);
+  assert.ok(AIR_KINDS.every((k) => (AIR_DOODADS[k].habitat === 'sky') === (AIR_DOODADS[k].flight === 'cross')), 'sky kinds cross; the rest loop');
+  // Late November: autumn turning to winter, so butterflies are rare and robins common.
+  const lateNov = seasonMix(Date.UTC(2026, 10, 27));
+  assert.ok(airPresence('butterfly', lateNov, NOON, DRY) < airPresence('butterfly', { summer: 1 }, NOON, DRY) / 2);
+  assert.ok(airPresence('robin', lateNov, NOON, DRY) > airPresence('robin', { summer: 1 }, NOON, DRY));
+});
+
+// ---------------------------------------------------------------- cold, frost and ice
+
+test('frost and ice: clear winter nights freeze, sun and rain thaw, summer never freezes', async () => {
+  const { coldness, FREEZE, NO_GROUND, SEASON_CHILL, seasonChill, stepGround } = await import('../shared/weather');
+  const clear = blendFx({ clear: 1 }), cloudy = blendFx({ cloudy: 1 }), rain = blendFx({ rain: 1 }), snow = blendFx({ snow: 1 });
+  const NIGHT = 0, NOON = 1;
+  const run = (seconds: number, fx: typeof clear, cold: number, from = NO_GROUND) => {
+    let g = from;
+    for (let t = 0; t < seconds; t += 5) g = stepGround(g, fx, 5, cold);
+    return g;
+  };
+  // How cold: summer never; a clear winter night is coldest; sun and rain warm things up.
+  for (const fx of [clear, cloudy, rain, snow]) for (const day of [NIGHT, NOON]) assert.equal(coldness(SEASON_CHILL.summer, fx, day), 0, 'summer never freezes');
+  const winter = SEASON_CHILL.winter;
+  assert.ok(coldness(winter, clear, NIGHT) > coldness(winter, cloudy, NIGHT), 'clear nights are colder than cloudy ones');
+  assert.ok(coldness(winter, clear, NIGHT) > coldness(winter, clear, NOON), 'nights are colder than days');
+  assert.ok(coldness(winter, rain, NIGHT) < FREEZE.frost.forms, 'rain is too mild to freeze');
+  // A clear winter night: frost in a few minutes, the pond iced over within a game night.
+  const night = run(FREEZE.ice.formSeconds * 1.1, clear, coldness(winter, clear, NIGHT));
+  assert.equal(night.frost, 1, 'frosted');
+  assert.equal(night.ice, 1, 'pond frozen');
+  // The morning sun burns the frost off long before the ice melts.
+  const morning = run(FREEZE.frost.meltSeconds * 1.1, clear, coldness(winter, clear, NOON), night);
+  assert.equal(morning.frost, 0, 'frost gone by mid-morning');
+  assert.ok(morning.ice > 0.5, 'the pond is still frozen');
+  // A cloudy winter day neither forms nor melts ice; rain thaws it twice as fast.
+  const grey = coldness(winter, cloudy, NOON);
+  assert.ok(grey > FREEZE.ice.melts && grey < FREEZE.ice.forms, 'a grey winter day holds the ice');
+  assert.equal(run(600, cloudy, grey, night).ice, 1);
+  const thawed = run(FREEZE.ice.meltSeconds / 2 * 1.05, rain, coldness(winter, rain, NOON), night);
+  assert.equal(thawed.ice, 0, 'rain thaws a pond in half the time');
+  // Frozen puddles don't dry, and settled snow doesn't melt while it's freezing.
+  const icyPuddles = run(600, clear, coldness(winter, clear, NIGHT), { ...night, wet: 0.8 });
+  assert.equal(icyPuddles.wet, 0.8, 'frozen puddles stay');
+  assert.equal(run(600, clear, coldness(winter, clear, NIGHT), { ...night, snow: 0.9 }).snow, 0.9, 'snow lingers in the cold');
+  assert.ok(run(600, clear, coldness(winter, clear, NOON), { ...NO_GROUND, snow: 0.9 }).snow < 0.9, 'and melts in the sun');
+  // Late November: clear nights frost, but it's not yet cold enough to freeze the ponds.
+  const lateAutumn = coldness(seasonChill(Date.UTC(2026, 10, 27)), clear, NIGHT);
+  assert.ok(lateAutumn > FREEZE.frost.forms && lateAutumn < FREEZE.ice.forms, `late-autumn frosts without ice (${lateAutumn.toFixed(2)})`);
+  assert.ok(coldness(seasonChill(Date.UTC(2026, 9, 10)), clear, NIGHT) < FREEZE.frost.forms, 'early autumn nights stay frost-free');
+});
+
+test('the replayed ground carries frost and ice, so arrivals see the same frozen pond', () => {
+  // Find a winter moment after a clear night: somebody arriving then sees ice.
+  let found = false;
+  for (let d = 0; d < 20 && !found; d++) {
+    const t = Date.UTC(2026, 0, 5 + d, 0, 0);
+    for (let k = 0; k < 30 && !found; k++) {
+      const at = t + k * 48 * 60 * 1000 + 5 * 60 * 1000; // around each game dawn
+      const g = groundAt(at, WX);
+      assert.ok(g.frost >= 0 && g.frost <= 1 && g.ice >= 0 && g.ice <= 1);
+      if (g.ice > 0.3) found = true;
+      assert.deepEqual(groundAt(at, WX), g, 'the same moment gives the same ground');
+    }
+  }
+  assert.ok(found, 'some winter dawn has ice on the ponds');
+  for (let k = 0; k < 40; k++) assert.equal(groundAt(Date.UTC(2026, 6, 10) + k * 3_600_000, WX).ice, 0, 'never in July');
 });

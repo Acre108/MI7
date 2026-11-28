@@ -2,6 +2,8 @@
 // a seed, so the server never stores it, every process agrees, a restart picks up
 // where it left off, and tests can check any moment.
 
+import { daylight, minuteOfDay } from './daytime';
+
 export type WeatherKind = 'clear' | 'cloudy' | 'breezy' | 'drizzle' | 'rain' | 'storm' | 'fog' | 'snow';
 export const WEATHER_KINDS: WeatherKind[] = ['clear', 'cloudy', 'breezy', 'drizzle', 'rain', 'storm', 'fog', 'snow'];
 
@@ -17,6 +19,10 @@ export interface GroundState {
   wet: number;
   /** 0 = bare, 1 = fully white. */
   snow: number;
+  /** 0 = none, 1 = a thick white rime on every upward surface (cold mornings). */
+  frost: number;
+  /** 0 = open water, 1 = ponds frozen over (and puddles icy). Cosmetic: ice isn't walkable. */
+  ice: number;
 }
 
 export interface WeatherState {
@@ -66,6 +72,46 @@ export function seasonAt(t: number, hemisphere: 'north' | 'south' = 'north'): Se
   let m = new Date(t).getUTCMonth();
   if (hemisphere === 'south') m = (m + 6) % 12;
   return m < 2 || m === 11 ? 'winter' : m < 5 ? 'spring' : m < 8 ? 'summer' : 'autumn';
+}
+
+// The look of the seasons blends across each change (shared/seasons.ts), and so does how
+// cold it gets (coldness below), so the blend lives here beside seasonAt.
+const DAY = 24 * 60 * 60 * 1000;
+/** The look blends over this many days either side of a season's first day. */
+export const SEASON_BLEND_DAYS = 7;
+
+/** The first day (UTC midnight) of the season after the one at t. */
+function nextSeasonStart(t: number, hemisphere: 'north' | 'south'): number {
+  const now = seasonAt(t, hemisphere);
+  const d = new Date(t);
+  // Seasons change on the 1st of a month: walk forward month by month until it differs.
+  for (let i = 1; i <= 3; i++) {
+    const start = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + i, 1);
+    if (seasonAt(start, hemisphere) !== now) return start;
+  }
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 3, 1);
+}
+
+/** How much each season shows at time t: one season mid-season, two near a change.
+ *  The weights sum to 1 and move smoothly through each change. */
+export function seasonMix(t: number, hemisphere: 'north' | 'south' = 'north'): Partial<Record<Season, number>> {
+  const span = SEASON_BLEND_DAYS * DAY;
+  const now = seasonAt(t, hemisphere);
+  const next = nextSeasonStart(t, hemisphere);
+  if (next - t < span) {
+    // Approaching the change: lean into the next season.
+    const after = seasonAt(next, hemisphere);
+    const k = 0.5 * (1 - (next - t) / span);
+    return { [now]: 1 - k, [after]: k };
+  }
+  const prev = seasonAt(t - span, hemisphere);
+  if (prev !== now) {
+    // Just after a change: the last season is still letting go.
+    const start = nextSeasonStart(t - span, hemisphere);
+    const k = 0.5 * (1 - (t - start) / span);
+    return { [prev]: k, [now]: 1 - k };
+  }
+  return { [now]: 1 };
 }
 
 // ---------------------------------------------------------------- deterministic randomness
@@ -199,20 +245,63 @@ export function blendFx(mix: Partial<Record<WeatherKind, number>>): WeatherFx {
 
 // ---------------------------------------------------------------- ground
 
-/** Advance the ground by dt seconds: rain soaks it in about two minutes and it dries in
- *  about five; snow settles over about four minutes and melts over about ten. */
-export function stepGround(g: GroundState, fx: WeatherFx, dt: number): GroundState {
-  const wet = fx.rain > 0.05 ? g.wet + (fx.rain * dt) / 90 : g.wet - dt / 300;
-  const snow = fx.snow > 0.05 ? g.snow + (fx.snow * dt) / 240 : g.snow - dt / (fx.rain > 0.05 ? 240 : 600);
-  return { wet: Math.min(1, Math.max(0, wet)), snow: Math.min(1, Math.max(0, snow)) };
+// ---------------------------------------------------------------- cold, frost and ice
+
+/** How cold each season runs before the time of day and the sky have their say. Summer
+ *  never freezes; autumn and spring nights only frost as the season turns toward winter. */
+export const SEASON_CHILL: Record<Season, number> = { spring: 0.2, summer: 0, autumn: 0.3, winter: 0.62 };
+
+/** How cold it is right now, 0 (mild) to 1 (bitter). `chill` is the season's (blended across
+ *  a change, see `seasonChill`), `day` is daylight from shared/daytime.ts (1 = full sun).
+ *  Clear nights are coldest; snow keeps it cold; rain and daytime sun warm things up. */
+export function coldness(chill: number, fx: WeatherFx, day: number): number {
+  if (chill <= 0) return 0;
+  const clear = 1 - Math.min(1, fx.cloud), night = 1 - day;
+  const c = chill + 0.28 * night * (0.4 + 0.6 * clear) + 0.15 * fx.snow - 0.35 * fx.rain - 0.25 * day * clear;
+  return Math.min(1, Math.max(0, c));
 }
 
-/** Replay the last 40 minutes of weather to find how wet and snowy the ground is at t. */
+/** The season's chill at time t, blended across a change like the seasons' look. */
+export function seasonChill(t: number, hemisphere: 'north' | 'south' = 'north'): number {
+  return Object.entries(seasonMix(t, hemisphere)).reduce((n, [s, w]) => n + SEASON_CHILL[s as Season] * (w ?? 0), 0);
+}
+
+/** When frost and ice form and go, and how fast (seconds for the whole way). Each melts
+ *  only once it's properly milder than it formed, so a cloudy winter day keeps the ponds. */
+export const FREEZE = {
+  frost: { forms: 0.62, melts: 0.5, formSeconds: 240, meltSeconds: 150 },
+  ice: { forms: 0.72, melts: 0.42, formSeconds: 900, meltSeconds: 1500 },
+};
+
+// ---------------------------------------------------------------- ground
+
+/** Advance the ground by dt seconds. Rain soaks it in about two minutes and it dries in
+ *  about five; snow settles over about four minutes and melts over about ten. With `cold`
+ *  (from `coldness`): frost rimes it on cold nights and burns off in the sun, ponds ice
+ *  over in a long cold spell, frozen puddles don't dry, and snow doesn't melt while it's
+ *  freezing. Rain thaws everything twice as fast. */
+export function stepGround(g: GroundState, fx: WeatherFx, dt: number, cold = 0): GroundState {
+  const raining = fx.rain > 0.05, thaw = raining ? 2 : 1;
+  const frozen = g.ice > 0.5 && !raining;
+  const wet = raining ? g.wet + (fx.rain * dt) / 90 : frozen ? g.wet : g.wet - dt / 300;
+  const freezing = cold > FREEZE.frost.melts;
+  const snow = fx.snow > 0.05 ? g.snow + (fx.snow * dt) / 240 : freezing && !raining ? g.snow : g.snow - dt / (raining ? 240 : 600);
+  const step = (v: number, r: typeof FREEZE.frost) =>
+    cold > r.forms && !raining ? v + dt / r.formSeconds : cold < r.melts || raining ? v - (thaw * dt) / r.meltSeconds : v;
+  const clamp = (v: number) => Math.min(1, Math.max(0, v));
+  return { wet: clamp(wet), snow: clamp(snow), frost: clamp(step(g.frost, FREEZE.frost)), ice: clamp(step(g.ice, FREEZE.ice)) };
+}
+
+export const NO_GROUND: GroundState = { wet: 0, snow: 0, frost: 0, ice: 0 };
+
+/** Replay the last two hours of weather and daylight to find how wet, snowy, frosted and
+ *  frozen the ground is at t (long enough for a pond to have iced over in the night). */
 export function groundAt(t: number, o: WeatherOptions): GroundState {
-  const STEP = 20_000;
-  let g: GroundState = { wet: 0, snow: 0 };
-  for (let ti = t - 40 * 60 * 1000; ti < t; ti += STEP) {
-    g = stepGround(g, blendFx(weatherMix(weatherSlotAt(ti, o), ti)), STEP / 1000);
+  const STEP = 30_000;
+  let g: GroundState = NO_GROUND;
+  for (let ti = t - 2 * 60 * 60 * 1000; ti < t; ti += STEP) {
+    const fx = blendFx(weatherMix(weatherSlotAt(ti, o), ti));
+    g = stepGround(g, fx, STEP / 1000, coldness(seasonChill(ti, o.hemisphere), fx, daylight(minuteOfDay(ti))));
   }
   return g;
 }

@@ -1,4 +1,6 @@
-// Choosing where to live: a 3D map of the Commons beside a panel of places.
+// The map of the Commons: how players get about, and where they choose (or change) home.
+// In the game it opens over everything from the dock (Visit: the shared spaces and homes in
+// each place; Move house: choosing a new settlement).
 // New players see it after signing up; players with no settlement see it on their
 // next sign-in. Resident caps are checked again on the server when they move in.
 
@@ -6,11 +8,14 @@ import {
   isFull, REGION_NAME, SETTLEMENT, SETTLEMENT_TIERS, SETTLEMENTS,
   type SettlementCounts, type SettlementDef, type SettlementTier,
 } from '../../../shared/settlements';
-import type { UserProfile } from '../../../shared/types';
+import type { DirectoryEntry, UserProfile } from '../../../shared/types';
+import { PUBLIC_BLURB } from '../../../shared/rooms';
+import { app } from '../app';
 import { net } from '../net';
 import { RegionMap } from '../render/regionMap';
+import { dayLook } from '../render/daylight';
 import { state } from '../state';
-import { btn, h, icon, toast } from './dom';
+import { btn, confirmBox, h, icon, toast } from './dom';
 
 const fmt = (n: number) => n.toLocaleString('en-GB');
 const free = (p: SettlementDef, counts: SettlementCounts) => Math.max(0, p.max - (counts[p.id] ?? 0));
@@ -22,12 +27,27 @@ function keysAt(p: SettlementDef) {
   return p.kind === 'Farm' ? 'by the farmhouse door' : 'at the post office';
 }
 
-export function showSettle(root: HTMLElement, opts: { current: string | null; onDone: (profile: UserProfile) => void; turns?: number }) {
+export interface SettleOptions {
+  /** The player's settlement, or null for a new player choosing their first home. */
+  current: string | null;
+  /** After moving in (or, on the map, after moving house): the updated profile. */
+  onDone: (profile: UserProfile) => void;
+  turns?: number;
+  /** Open over the game as the map (a close button, Escape), rather than as the whole page. */
+  overlay?: boolean;
+  /** 'visit' shows where to go in each place; 'move' is choosing a home. */
+  mode?: 'visit' | 'move';
+}
+
+export function showSettle(root: HTMLElement, opts: SettleOptions) {
   let counts: SettlementCounts = {};
   let tier: SettlementTier = 'town';
   let selected = opts.current ?? 'fernhollow';
   let movedTo: string | null = null;
   let busy = false;
+  // New players can only choose a home; settled players open on where to go.
+  let mode: 'visit' | 'move' = opts.current ? opts.mode ?? 'visit' : 'move';
+  let entries: DirectoryEntry[] = [];
   if (opts.current) tier = SETTLEMENT[opts.current]?.tier ?? tier;
 
   const stage = h('div', { class: 'settle-stage' });
@@ -39,6 +59,12 @@ export function showSettle(root: HTMLElement, opts: { current: string | null; on
   const detail = h('section', { class: 'settle-detail', 'aria-live': 'polite' });
 
   const map = new RegionMap(stage);
+  // In the game the map shows the block's live season, weather and time (so the debug menu's
+  // overrides apply too); a new player's map shows the real season and time.
+  if (app.world?.weather) {
+    const w = app.world.weather;
+    map.conditions = () => ({ mix: w.mix, fx: w.fx, ground: w.ground, season: w.season, ...dayLook(Date.now() + app.serverOffset) });
+  }
   for (let i = 0; i < (opts.turns ?? 0); i++) map.rotate(1);
   const pins = new Map<string, HTMLButtonElement>();
   for (const p of SETTLEMENTS) {
@@ -96,10 +122,13 @@ export function showSettle(root: HTMLElement, opts: { current: string | null; on
   canvas.addEventListener('wheel', (e) => { e.preventDefault(); map.zoomBy(e.deltaY < 0 ? 1.12 : 1 / 1.12); }, { passive: false });
   const onKey = (e: KeyboardEvent) => {
     if ((e.target as HTMLElement)?.closest('input, textarea')) return;
+    // Over the game, the map's keys are the map's: the room behind doesn't turn too.
+    if (opts.overlay && ['q', 'Q', 'e', 'E', 'Escape'].includes(e.key)) e.stopPropagation();
     if (e.key === 'q' || e.key === 'Q') map.rotate(-1);
     if (e.key === 'e' || e.key === 'E') map.rotate(1);
+    if (e.key === 'Escape' && opts.overlay) close();
   };
-  window.addEventListener('keydown', onKey);
+  window.addEventListener('keydown', onKey, true);
 
   const tools = h('div', { class: 'settle-tools' },
     btn(icon('rotL', 20), () => map.rotate(-1), 'icon-btn ghost', { title: 'Turn (Q)', 'aria-label': 'Turn the map left' }),
@@ -173,7 +202,8 @@ export function showSettle(root: HTMLElement, opts: { current: string | null; on
       action = btn(`Full · ${fmt(p.max)} of ${fmt(p.max)} residents`, () => {}, 'big', { disabled: true });
     } else if (opts.current) {
       action = h('div', { class: 'stack tight' },
-        btn(`Move to ${p.name}`, () => choose(p.id), 'primary big', { disabled: busy }),
+        // Moving takes everything off display, so a settled player confirms first.
+        btn(`Move to ${p.name}`, () => confirmBox(`Move to ${p.name}? Everything in your home goes back into your inventory, ready to unpack in your new ${p.home.toLowerCase()}.`, 'Move house', () => choose(p.id)), 'primary big', { disabled: busy }),
         h('p', { class: 'muted-text' }, 'Moving packs everything in your home into your inventory, ready to unpack in the new place.'));
     } else {
       action = btn(`Move in to ${p.name}`, () => choose(p.id), 'primary big', { disabled: busy });
@@ -197,6 +227,15 @@ export function showSettle(root: HTMLElement, opts: { current: string | null; on
   function drawPins() {
     for (const [id, pin] of pins) {
       const p = SETTLEMENT[id], full = isFull(p, counts);
+      if (mode === 'visit') {
+        // On the map, pins say who's about and which is home.
+        const n = hereNow(id);
+        pin.classList.remove('dim', 'full');
+        pin.classList.toggle('on', id === selected);
+        pin.querySelector('small')!.textContent = opts.current === id ? (n ? `Home · ${fmt(n)} here` : 'Home') : n ? `${fmt(n)} here` : p.kind;
+        pin.setAttribute('aria-label', `${p.name}, ${p.kind}, ${n} people out and about`);
+        continue;
+      }
       pin.classList.toggle('dim', p.tier !== tier);
       pin.classList.toggle('on', id === selected);
       pin.classList.toggle('full', full);
@@ -205,14 +244,85 @@ export function showSettle(root: HTMLElement, opts: { current: string | null; on
     }
   }
 
+  // ---------------------------------------------------------------- visit mode
+  // Where to go: the shared spaces in the chosen place and the homes of the people who live
+  // there. The map replaces the old list of rooms.
+  const hereNow = (id: string) => entries.filter((e) => e.settlement === id).reduce((n, e) => n + e.occupants, 0);
+
+  async function go(roomId: string) {
+    if (await app.goTo(roomId)) close();
+  }
+
+  function drawVisitList() {
+    listTitle.textContent = 'Places';
+    listSum.textContent = `${fmt(entries.reduce((n, e) => n + e.occupants, 0))} out and about`;
+    list.replaceChildren(...SETTLEMENTS.map((p) => {
+      const n = hereNow(p.id);
+      return h('button', { class: 'settle-place', type: 'button', 'aria-pressed': String(p.id === selected), onclick: () => pick(p.id) },
+        h('span', null, h('b', null, p.name), ' ', h('small', null, p.kind), opts.current === p.id ? h('small', { class: 'settle-home' }, ' · your home') : null),
+        h('span', { class: 'settle-count' }, n ? `${fmt(n)} here` : 'Quiet'));
+    }));
+  }
+
+  function drawVisitDetail() {
+    const p = SETTLEMENT[selected];
+    const inPlace = entries.filter((e) => e.settlement === p.id);
+    const shared = inPlace.filter((e) => !e.ownerId);
+    const homes = inPlace.filter((e) => e.ownerId)
+      .sort((a, b) => Number(b.ownerId === state.you) - Number(a.ownerId === state.you) || Number(b.isFriend) - Number(a.isFriend)
+        || b.occupants - a.occupants || Number(b.ownerOnline) - Number(a.ownerOnline) || a.ownerName.localeCompare(b.ownerName));
+    const row = (e: DirectoryEntry) => {
+      const here = state.room?.id === e.roomId, mine = e.ownerId === state.you;
+      return h('div', { class: 'list-row' },
+        h('div', { class: 'grow' },
+          h('div', { class: 'row tight' }, h('b', null, e.name), e.isFriend ? h('span', { class: 'chip small friend' }, 'Friend') : null),
+          h('small', { class: 'muted-text' }, e.ownerId
+            ? `${mine ? 'Your home' : `${e.ownerName}${e.ownerOnline ? ' · home' : ''}`} · ${e.access === 'open' ? 'Open' : e.access === 'friends' ? 'Friends only' : 'Locked'}`
+            : PUBLIC_BLURB[e.roomId] ?? 'A shared space · everyone welcome')),
+        h('span', { class: `occ ${e.occupants ? 'busy' : ''}`, title: 'People inside' }, icon('users', 16), String(e.occupants)),
+        here ? h('span', { class: 'chip small' }, 'Here')
+          : btn(e.ownerId ? 'Visit' : 'Go', () => go(e.roomId), 'small primary', { disabled: e.access === 'locked' && !mine }));
+    };
+    const myHome = opts.current === p.id && state.profile ? state.profile.apartmentId : null;
+    detail.className = 'settle-detail';
+    const parts: HTMLElement[] = [h('div', null, h('p', { class: 'settle-eyebrow' }, p.kind), h('h2', null, p.name))];
+    if (myHome && state.room?.id !== myHome) parts.push(btn([icon('home', 18), 'Go home'], () => go(myHome), 'primary'));
+    if (shared.length) parts.push(h('div', { class: 'stack tight' }, h('h3', null, 'Places to go'), ...shared.map(row)));
+    parts.push(h('div', { class: 'stack tight' }, h('h3', null, `Homes (${homes.length})`),
+      ...(homes.length ? homes.slice(0, 40).map(row) : [h('p', { class: 'muted-text' }, 'Nobody has moved in yet.')]),
+      homes.length > 40 ? h('p', { class: 'muted-text' }, `And ${homes.length - 40} more.`) : null));
+    if (opts.current !== p.id) parts.push(btn(`Move house to ${p.name}…`, () => { mode = 'move'; render(); }, 'ghost'));
+    detail.replaceChildren(...parts);
+  }
+
+  const modeTabs = h('div', { class: 'tabs big settle-modes' });
+  function drawModes() {
+    modeTabs.style.display = opts.current ? '' : 'none';
+    modeTabs.replaceChildren(...(['visit', 'move'] as const).map((m) => h('button', {
+      class: `tab ${mode === m ? 'on' : ''}`, type: 'button', onclick: () => { mode = m; render(); },
+    }, m === 'visit' ? 'Visit' : 'Move house')));
+    heading.textContent = mode === 'visit' ? 'Where to?' : opts.current ? 'Move somewhere new?' : 'Where will you put down roots?';
+    tiersBox.style.display = mode === 'move' ? '' : 'none';
+    tagline.style.display = mode === 'move' ? '' : 'none';
+    // Visiting, the chosen place's spaces and homes come first; moving, the list of places does.
+    if (mode === 'visit') placesSection.before(detail); else placesSection.after(detail);
+  }
+
   function render() {
-    drawTiers(); drawList(); drawDetail(); drawPins();
+    drawModes();
+    if (mode === 'visit') { drawVisitList(); drawVisitDetail(); } else { drawTiers(); drawList(); drawDetail(); }
+    drawPins();
     map.select(selected);
   }
 
   // ---------------------------------------------------------------- server
   async function refresh() {
-    try { counts = await net.request('settle.list', {}); render(); } catch { /* keep the last numbers */ }
+    try {
+      counts = await net.request('settle.list', {});
+      // Settled players also get where everyone is, for the map's places to go.
+      if (opts.current) entries = await net.request('room.directory', {});
+      render();
+    } catch { /* keep the last numbers */ }
   }
 
   async function choose(id: string) {
@@ -232,27 +342,40 @@ export function showSettle(root: HTMLElement, opts: { current: string | null; on
     }
   }
 
-  function finish() {
+  /** Tear the page down: the map, the timer and the keys. */
+  function close() {
     clearInterval(timer);
-    window.removeEventListener('keydown', onKey);
+    window.removeEventListener('keydown', onKey, true);
     map.dispose();
+    if (opts.overlay) screen.remove();
+  }
+
+  function finish() {
+    close();
     opts.onDone(state.profile!);
   }
 
   const timer = setInterval(refresh, 15000);
 
-  const screen = h('div', { class: 'settle' },
+  const heading = h('h1');
+  const placesSection = h('section', { class: 'settle-places' }, h('div', { class: 'row between' }, listTitle, listSum), list);
+  const tagline = h('p', { class: 'tagline' }, `${REGION_NAME} has one busy harbour city, two towns and a scatter of villages and farms. Every place has room for a set number of residents.`);
+  const screen = h('div', { class: `settle${opts.overlay ? ' settle-overlay' : ''}`, role: opts.overlay ? 'dialog' : undefined, 'aria-label': opts.overlay ? 'Map' : undefined },
     h('div', { class: 'settle-map' }, stage, labels,
       h('div', { class: 'settle-chip' }, h('b', null, REGION_NAME), h('small', null, 'Drag to look around · Q and E turn the map')),
       tools),
     h('aside', { class: 'settle-panel card' },
-      h('div', { class: 'logo' }, h('span', { class: 'logo-pebble' }), h('span', { class: 'muted-text' }, 'Pebble Court')),
-      h('h1', null, opts.current ? 'Move somewhere new?' : 'Where will you put down roots?'),
-      h('p', { class: 'tagline' }, `${REGION_NAME} has one busy harbour city, two towns and a scatter of villages and farms. Every place has room for a set number of residents.`),
+      h('div', { class: 'row between' },
+        h('div', { class: 'logo' }, h('span', { class: 'logo-pebble' }), h('span', { class: 'muted-text' }, 'Pebble Court')),
+        opts.overlay ? btn(icon('close', 18), () => close(), 'icon-btn ghost', { 'aria-label': 'Close the map', title: 'Close (Esc)' }) : null),
+      heading,
+      modeTabs,
+      tagline,
       tiersBox,
-      h('section', { class: 'settle-places' }, h('div', { class: 'row between' }, listTitle, listSum), list),
+      placesSection,
       detail));
-  root.replaceChildren(screen);
+  // In the game the map opens over everything; for a new player it is the whole page.
+  if (opts.overlay) root.append(screen); else root.replaceChildren(screen);
   render();
   refresh();
 }

@@ -97,6 +97,8 @@ export const sfx = {
   place: () => { tone(330, 0.1, { to: 180, vol: 0.55 }); tone(660, 0.08, { type: 'triangle', delay: 0.04, vol: 0.2 }); },
   lift: () => tone(260, 0.1, { to: 480, vol: 0.4 }),
   blip: () => tone(880, 0.06, { type: 'sine', to: 990, vol: 0.18 }),
+  /** A latch and a soft swing, for walking through a door. */
+  door: () => { tone(1250, 0.03, { type: 'square', vol: 0.05 }); tone(210, 0.22, { type: 'triangle', to: 150, delay: 0.04, vol: 0.22 }); },
   nope: () => { tone(220, 0.09, { type: 'triangle', vol: 0.35 }); tone(180, 0.12, { type: 'triangle', delay: 0.08, vol: 0.35 }); },
   coin: () => { tone(988, 0.08, { type: 'triangle', vol: 0.3 }); tone(1319, 0.16, { type: 'triangle', delay: 0.07, vol: 0.3 }); },
   chime: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.35, { delay: i * 0.09, vol: 0.3 })),

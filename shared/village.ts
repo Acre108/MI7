@@ -40,7 +40,10 @@ export function villageLayout(): RoomLayout {
   place('lane-postbox', 8, 5);
   for (const x of [3, 13, 24, 33, 44]) place('lamp-post', x, 6);
   for (const x of [5, 15, 32, 45]) place('park-bench', x, 11, 2);
-  for (const x of [3, 10, 16, 31, 46]) place('court-tree', x, 15);
+  // A row of mixed trees along the south edge, and brambles in the meadow.
+  for (const [x, tree] of [[3, 'court-tree'], [10, 'silver-birch'], [16, 'court-tree'], [31, 'scots-pine'], [46, 'silver-birch']] as const) place(tree, x, 15);
+  place('bramble-bush', 6, 16);
+  place('bramble-bush', 13, 17);
   for (const x of [4, 10, 29, 43]) place('planter-box', x, 5);
   place('lane-stall', 18, 12);
   place('lane-stall', 25, 12, 2);

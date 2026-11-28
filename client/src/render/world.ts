@@ -4,11 +4,16 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { FURNITURE, MATERIALS } from '../../../shared/catalogue';
 import { positionAlong } from '../../../shared/pathfinding';
-import { footprintCentre, dims } from '../../../shared/placement';
+import type { AvatarShape } from '../../../shared/quizCombinations';
+import { footprintCentre, dims, seatAt } from '../../../shared/placement';
 import { WALK_SPEED } from '../../../shared/protocol';
 import { stepSoak, umbrellaWeather } from '../../../shared/weather';
-import { DOOR_ROWS, isFloorTile, WALL_ROW_HEIGHT } from '../../../shared/rooms';
-import type { AvatarLook, FurnitureDef, Occupant, Partition, PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot, WallSegment } from '../../../shared/types';
+import { SNOW_WHITE, snowballs, snowmanDone, snowmanLook, type SnowmanState } from '../../../shared/snowman';
+import { DOOR_ROWS, doorFrame, doorways, isFloorTile, STAIR_STEPS, stairStep, stairTiles, WALL_ROW_HEIGHT } from '../../../shared/rooms';
+import { BALCONY_SHAPE_ID, type SeenWindow } from '../../../shared/balcony';
+import { windowDef, windowPane } from '../../../shared/windows';
+import type { AvatarLook, Doorway, FurnitureDef, Occupant, Partition, PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot, Side, WallSegment } from '../../../shared/types';
+import type { WindowView } from '../../../shared/windows';
 import { PetView } from './pets';
 import { AvatarModel } from './avatar';
 import { LampLights } from './lamps';
@@ -25,10 +30,19 @@ import { dayLook, sunOffset } from './daylight';
 import { Grass } from './grass';
 import { Pond } from './pond';
 import { AirDoodads } from './airDoodads';
+import { Backdrop, renderTexture } from './backdrop';
+import { backdropFor, floorOf, type Address, type BackdropDef } from '../../../shared/backdrops';
+import { BACKDROP_MIN_ZOOM, ELEVATION, FOLLOW_MIN_ZOOM, MAX_ZOOM, MIN_ZOOM, PORTRAIT_STRETCH, VIEW_HEIGHT, panLimit } from '../../../shared/camera';
 
 const WALL_T = 0.22;
-const ELEVATION = THREE.MathUtils.degToRad(33);
-const VIEW_HEIGHT = 12.5; // world units visible vertically at zoom 1
+/** How long the camera takes to draw back from the door you came in by. */
+const INTRO_SECONDS = 1.3;
+/** Tiles walked between footprints, and how cold (0–1) it must be to see your breath. */
+const STRIDE = 0.3;
+const BREATH_COLD = 0.55;
+
+/** What a room looks out on (shared/backdrops.ts). */
+export type RoomView = { def: BackdropDef; address: Address } | null;
 
 /** A bevelled box for the room's own pieces: rounded in the classic style, a single flat
  *  chamfer in the low-poly one. */
@@ -61,6 +75,12 @@ interface AvatarView {
   splashIn: number;
   /** Seconds until a wave in the snow throws up its puff (the hand is up by then). */
   puffIn: number;
+  /** Footprints: distance walked since the last print, and which foot is next. */
+  stride: number; lastX: number; lastZ: number; foot: -1 | 1;
+  /** Seconds until the next breath cloud on a cold day. */
+  breathIn: number;
+  /** Stepping into a doorway on the way through it (World.stepThrough): from, to, and how far. */
+  through?: { x0: number; z0: number; x1: number; z1: number; t: number };
 }
 
 export class World {
@@ -82,13 +102,17 @@ export class World {
   weather: WeatherView;
   /** Server clock minus local clock, so the weather lines up for everyone. */
   serverOffset = 0;
+  /** The out-of-focus building and street around a balcony (render/backdrop.ts). */
+  private backdrop = new Backdrop();
+  private view: RoomView = null;
   private pond: Pond | null = null;
   private shape: RoomShape | null = null;
   private layout: RoomLayout | null = null;
   private floorMesh: THREE.Mesh | null = null;
   private wallFaces: { wall: WallSegment; meshes: THREE.Mesh[] }[] = [];
   private wallGroups = new Map<string, THREE.Group>();
-  private wallPick = new Map<string, THREE.Mesh>();
+  /** What a click on a wall lands on: a plane per real wall, and the doors in the edge walls. */
+  private wallPick = new Map<string, THREE.Object3D>();
   private wallFaceMat = new THREE.MeshStandardMaterial({ roughness: 0.92 });
   private floorMat = new THREE.MeshStandardMaterial({ roughness: 0.85 });
   private items = new Map<string, THREE.Group>();
@@ -115,6 +139,24 @@ export class World {
   private ghost: THREE.Group | null = null;
   private ghostMat = ghostMaterial();
   private wallCut = new Map<string, number>();
+  /** Indoors, the walls round the open south and east edges: scenery that stands only while
+   *  it's on the far side of the view, so the room reads as enclosed from every angle.
+   *  `nx`/`nz` is the way it faces, into the room. */
+  /** What each outside side's windows show (shared/backdrops.ts: outlook). */
+  private outlook: Partial<Record<Side, WindowView>> = {};
+  private backWalls: { g: THREE.Group; nx: number; nz: number; cut: number; items: THREE.Object3D[]; side: string | null }[] = [];
+  /** On a balcony, the outsides of its home's windows (setSeenWindows), by the wall they're in. */
+  private seenWindows: { obj: THREE.Object3D; wall: string }[] = [];
+  /** Their glass: dark by day, lit warm from inside after dark. */
+  private seenGlass = new THREE.MeshStandardMaterial({ color: '#3d4f5a', roughness: 0.18, metalness: 0.35, emissive: '#ffc77d', emissiveIntensity: 0 });
+  /** Each door's leaf, by "wall:slot", with how far open it is and how far it's meant to be. */
+  /** Stairs up a wall, which drop with it (buildStairs). */
+  private stairs: { g: THREE.Group; wall: string } | null = null;
+  private doorLeaves = new Map<string, { leaf: THREE.Group; open: number; want: number; glow: { mat: THREE.Material; max: number }[]; slide?: [THREE.Object3D, THREE.Object3D] }>();
+  /** Names over doors, by "wall:slot": a corridor's flat doors carry their home's name. */
+  private doorLabels: Record<string, string> = {};
+  /** Arriving through a door: the camera starts close on it and draws back (World.arriveThrough). */
+  private intro: { pan: THREE.Vector2; zoom: number; t: number } | null = null;
   /** Interior walls, each with how far up it stands (1 full, stub when cut) and a short hold. */
   private partitionViews: { p: Partition; g: THREE.Group; cut: number; hold: number }[] = [];
   private partitionFaceMat = new THREE.MeshStandardMaterial({ roughness: 0.92, side: THREE.DoubleSide });
@@ -127,7 +169,8 @@ export class World {
   private lamps: LampLights;
 
   constructor(private container: HTMLElement) {
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+    // A stencil, so what shows through an open door draws only within its doorway (buildBeyond).
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.NeutralToneMapping;
@@ -182,7 +225,7 @@ export class World {
     const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
     const aspect = w / h;
     // On narrow (portrait) screens fit the room's width rather than height.
-    const vh = (aspect < 1 ? VIEW_HEIGHT * 1.15 / aspect : VIEW_HEIGHT) / this.zoom;
+    const vh = (aspect < 1 ? VIEW_HEIGHT * PORTRAIT_STRETCH / aspect : VIEW_HEIGHT) / this.zoom;
     this.camera.left = (-vh * aspect) / 2;
     this.camera.right = (vh * aspect) / 2;
     this.camera.top = vh / 2;
@@ -216,8 +259,13 @@ export class World {
     }
   }
 
+  /** How far out this room lets you zoom: further with a backdrop, to see the street below. */
+  private minZoom() {
+    return this.shape?.followPlayer ? FOLLOW_MIN_ZOOM : this.view ? BACKDROP_MIN_ZOOM : MIN_ZOOM;
+  }
+
   zoomBy(f: number) {
-    this.zoomTarget = THREE.MathUtils.clamp(this.zoomTarget * f, this.shape?.followPlayer ? 0.3 : 0.7, 2.6);
+    this.zoomTarget = THREE.MathUtils.clamp(this.zoomTarget * f, this.minZoom(), MAX_ZOOM);
   }
 
   panBy(dxPx: number, dyPx: number) {
@@ -225,17 +273,22 @@ export class World {
     const unitsPerPx = (this.camera.top - this.camera.bottom) / h;
     this.pan.x -= dxPx * unitsPerPx;
     this.pan.y -= (dyPx * unitsPerPx) / Math.sin(ELEVATION) * 0.6;
-    const lim = this.shape?.followPlayer ? Math.hypot(this.shape.width, this.shape.depth) : this.zoom * 4;
+    const lim = this.shape?.followPlayer ? Math.hypot(this.shape.width, this.shape.depth) : panLimit(this.zoom, !!this.view, this.view && !this.view.def.level ? floorOf(this.view.address) : undefined);
     this.pan.clampScalar(-lim, lim);
   }
 
   resetPan() { this.pan.set(0, 0); }
 
   // ------------------------------------------------------------ room
-  setRoom(shape: RoomShape, layout: RoomLayout, localAvatar = '') {
+  /** `view` is what the room looks out on; leave it out to take the shape's own (a balcony
+   *  with no address previews the starter block). Pass the room record's via `backdropFor`. */
+  setRoom(shape: RoomShape, layout: RoomLayout, localAvatar = '', view: RoomView = backdropFor(shape), outlook: Partial<Record<Side, WindowView>> = {}, labels: Record<string, string> = {}) {
+    this.doorLabels = labels;
     this.localAvatar = localAvatar;
-    if (!shape.followPlayer) this.zoomTarget = Math.max(0.7, this.zoomTarget);
     this.shape = shape;
+    this.view = view;
+    this.outlook = outlook;
+    if (!shape.followPlayer) this.zoomTarget = Math.max(this.minZoom(), this.zoomTarget);
     this.target.set(shape.width / 2, 0.8, shape.depth / 2);
     if (shape.followPlayer) this.target.set(shape.door.x + 0.5, 0.8, shape.door.z + 0.5);
     this.pan.set(0, 0);
@@ -264,6 +317,9 @@ export class World {
     this.wallGroups.clear();
     this.wallPick.clear();
     this.wallCut.clear();
+    this.backWalls = [];
+    this.seenWindows = [];
+    this.doorLeaves.clear();
 
     const W = shape.width, D = shape.depth, H = shape.wallRows * WALL_ROW_HEIGHT;
 
@@ -272,11 +328,18 @@ export class World {
     const ex = shape.outdoor ? 0.7 : 0;
     const openWest = !!shape.outdoor && !shape.walls.some((w) => w.axis === 'z');
     const exW = openWest ? 0.5 : 0;
-    const base = new THREE.Mesh(roomBox(W + WALL_T + 0.3 + ex + exW, 0.5, D + WALL_T + 0.3 + ex, 0.12, 3),
-      new THREE.MeshStandardMaterial({ color: shape.outdoor ? '#cdb594' : lowPoly() ? '#e3c69d' : '#ead6bb', roughness: 0.9 }));
-    base.position.set(W / 2 - WALL_T / 2 + 0.075 + (ex - exW) / 2, -0.25 - 0.001, D / 2 - WALL_T / 2 + 0.075 + ex / 2);
+    // With a backdrop the base is a real balcony slab, the same concrete as the neighbours'
+    // (render/backdrop.ts), hanging off the building instead of floating.
+    // A garden's is the ground itself, barely above the lane; a balcony's a real slab.
+    const slab = shape.backdrop === 'garden' ? 0.12 : this.view ? 0.4 : 0.5;
+    const base = new THREE.Mesh(roomBox(W + WALL_T + 0.3 + ex + exW, slab, D + WALL_T + 0.3 + ex, this.view ? 0.05 : 0.12, 3),
+      // A garden's is earth; a balcony's the building's concrete.
+      new THREE.MeshStandardMaterial({ color: shape.backdrop === 'garden' ? '#9c7d5a' : this.view ? '#cbc3b8' : shape.outdoor ? '#cdb594' : lowPoly() ? '#e3c69d' : '#ead6bb', roughness: 0.9 }));
+    base.position.set(W / 2 - WALL_T / 2 + 0.075 + (ex - exW) / 2, -slab / 2 - 0.001, D / 2 - WALL_T / 2 + 0.075 + ex / 2);
     base.receiveShadow = true;
     this.roomGroup.add(base);
+    if (this.view) this.backdrop.build(this.view.def, this.view.address, { width: W, depth: D, height: H, base: new THREE.Box3().setFromObject(base) });
+    else this.backdrop.clear();
 
     // Floor tiles (supports masked shapes): one textured plane per row run.
     if (shape.ground) {
@@ -342,6 +405,7 @@ export class World {
       this.roomGroup.add(this.floorMesh);
     }
     this.buildPartitions(shape, H);
+    this.buildStairs(shape, H);
 
     // Walls, each in its own group so it can be cut away when it faces the camera.
     const capMat = new THREE.MeshStandardMaterial({ color: '#f3e6d2', roughness: 0.9 });
@@ -349,12 +413,16 @@ export class World {
     for (const wall of shape.walls) {
       const g = new THREE.Group();
       const faces: THREE.Mesh[] = [];
-      const door = shape.door.wall === wall.id ? shape.door.u : -1;
+      // Every door on this wall: the front door, and a home's glazed door out to its balcony.
+      const doors = doorways(shape).filter((d) => d.wall === wall.id).sort((a, b) => a.u - b.u);
       const startExt = wall.axis === 'x' ? WALL_T : 0;
       const pieces: [number, number, number, number][] = []; // along0, along1, y0, y1
-      if (door >= 0) {
-        pieces.push([-startExt, door, 0, H], [door + 1, wall.length, 0, H], [door, door + 1, DOOR_ROWS * WALL_ROW_HEIGHT, H]);
-      } else pieces.push([-startExt, wall.length, 0, H]);
+      let from = -startExt;
+      for (const d of doors) {
+        pieces.push([from, d.u, 0, H], [d.u, d.u + 1, DOOR_ROWS * WALL_ROW_HEIGHT, H]);
+        from = d.u + 1;
+      }
+      pieces.push([from, wall.length, 0, H]);
       for (const [a0, a1, y0, y1] of pieces) {
         const len = a1 - a0, hh = y1 - y0;
         const box = new THREE.Mesh(roomBox(len, hh, WALL_T, 0.04), capMat);
@@ -370,7 +438,7 @@ export class World {
         faces.push(face);
         if (lowPoly()) this.addWallTrim(g, wall, fa0, a1, y0, y1, H);
       }
-      if (door >= 0) g.add(this.buildDoor(wall, door));
+      for (const d of doors) g.add(this.buildDoor(wall, d.u, `${d.wall}:${d.u}`, doorStyle(shape, d)));
       // AO strip where the wall meets the floor.
       const ao = new THREE.Mesh(new THREE.PlaneGeometry(wall.length, 0.7), aoMat);
       ao.rotation.x = -Math.PI / 2;
@@ -390,6 +458,7 @@ export class World {
       this.wallGroups.set(wall.id, g);
       this.roomGroup.add(g);
     }
+    if (!shape.outdoor) this.buildBackWalls(shape, H, capMat, aoMat);
 
     // Sun and its shadow camera cover the whole room.
     // The low-poly look runs a warmer, slightly brighter sun and exposure to suit its lower fill.
@@ -408,6 +477,249 @@ export class World {
     this.buildingRoom = false;
     this.weather.setRoom(shape, layout, this.allItems());
     this.updateCamera();
+  }
+
+  /** Walls along every edge of the floor that has no real wall: the south and east sides,
+   *  and the inside of an L-shaped room's notch. They take the room's wallpaper and trim but
+   *  hold no wall items, and drop to a stub whenever they face the camera, exactly as the real
+   *  walls do (see updateWallVisibility), so turning the view brings them round to the back. */
+  private buildBackWalls(shape: RoomShape, H: number, capMat: THREE.Material, aoMat: THREE.Material) {
+    // The stairwell is part of the room, open to the floor below, not a hole to wall in.
+    const well = new Set(shape.stairs?.down ? stairTiles(shape).map(([x, z]) => `${x},${z}`) : []);
+    const floor = (x: number, z: number) => isFloorTile(shape, x, z) || well.has(`${x},${z}`);
+    const covered = (axis: 'x' | 'z', line: number, i: number) => shape.walls.some((w) =>
+      w.axis === axis && (axis === 'x' ? w.z === line && i >= w.x && i < w.x + w.length : w.x === line && i >= w.z && i < w.z + w.length));
+    // Runs of open edge, as [axis, line, from, to, facing]: facing is +1 when the floor is on
+    // the line's + side (a north or west edge), -1 when it's on the - side.
+    const runs: ['x' | 'z', number, number, number, 1 | -1][] = [];
+    for (const axis of ['x', 'z'] as const) {
+      const lines = axis === 'x' ? shape.depth : shape.width;
+      const span = axis === 'x' ? shape.width : shape.depth;
+      for (let line = 0; line <= lines; line++) for (const facing of [1, -1] as const) {
+        let start = -1;
+        for (let i = 0; i <= span; i++) {
+          const a = facing === 1 ? line : line - 1, b = facing === 1 ? line - 1 : line; // floor side, outside
+          const open = i < span && !covered(axis, line, i) &&
+            (axis === 'x' ? floor(i, a) && !floor(i, b) : floor(a, i) && !floor(b, i));
+          if (open && start < 0) start = i;
+          if (!open && start >= 0) { runs.push([axis, line, start, i, facing]); start = -1; }
+        }
+      }
+    }
+    for (const [axis, line, i0, i1, facing] of runs) {
+      // Into the room, and along the wall with the room on its left, as a north wall runs.
+      const nx = axis === 'z' ? facing : 0, nz = axis === 'x' ? facing : 0;
+      const ux = nz, uz = -nx;
+      // Reach round an outside corner to meet the next wall, but not into the floor at an inside one.
+      const outer = (i: number) => {
+        const a = facing === 1 ? line : line - 1, b = facing === 1 ? line - 1 : line;
+        return axis === 'x' ? !floor(i, a) && !floor(i, b) : !floor(a, i) && !floor(b, i);
+      };
+      const ext0 = outer(i0 - 1) ? WALL_T : 0, ext1 = outer(i1) ? WALL_T : 0;
+      const len = i1 - i0;
+      // Built as if it were a north wall at the origin, then turned and moved into place.
+      const local: WallSegment = { id: `back-${axis}${line}:${i0}`, x: 0, z: 0, axis: 'x', length: len };
+      const holder = new THREE.Group();
+      holder.rotation.y = Math.atan2(nx, nz);
+      // The along direction (ux, uz) runs from i0 to i1 or back, depending on the facing.
+      const start = (ux + uz) > 0 ? i0 : i1;
+      holder.position.set(axis === 'x' ? start : line, 0, axis === 'x' ? line : start);
+      const g = new THREE.Group();
+      const [eStart, eEnd] = (ux + uz) > 0 ? [ext0, ext1] : [ext1, ext0];
+      // Doors in this stretch: only the room's outer south and east edges take them.
+      const side = axis === 'x' ? (facing === 1 ? 'n' : 's') : (facing === 1 ? 'w' : 'e');
+      const edge = facing === -1 && line === (axis === 'x' ? shape.depth : shape.width);
+      const doors = edge ? doorways(shape).filter((d) => d.wall === side && d.u >= i0 && d.u < i1) : [];
+      /** A slot along the room's side, in the wall's own frame (which runs from `start`). */
+      const toLocal = (a: number, b: number): [number, number] => (start === i0 ? [a - i0, b - i0] : [i1 - b, i1 - a]);
+      const doorTop = DOOR_ROWS * WALL_ROW_HEIGHT;
+      const pieces: [number, number, number, number][] = [];
+      let from = i0;
+      for (const d of [...doors].sort((a, b) => a.u - b.u)) {
+        pieces.push([...toLocal(from, d.u), 0, H], [...toLocal(d.u, d.u + 1), doorTop, H]);
+        from = d.u + 1;
+      }
+      pieces.push([...toLocal(from, i1), 0, H]);
+      for (const [a0, a1, y0, y1] of pieces) {
+        if (a1 <= a0) continue;
+        const hh = y1 - y0;
+        // The full-height pieces at either end reach round an outside corner.
+        const x0 = a0 === 0 && y0 === 0 ? -eStart : a0, x1 = a1 === len && y0 === 0 ? len + eEnd : a1;
+        const box = new THREE.Mesh(roomBox(x1 - x0, hh, WALL_T, 0.04), capMat);
+        this.placeOnWall(box, local, (x0 + x1) / 2, y0 + hh / 2, -WALL_T / 2);
+        box.castShadow = true; box.receiveShadow = true;
+        g.add(box);
+        const face = this.wallFace(a0, a1, y0, y1);
+        this.placeOnWall(face, local, 0, 0, 0.002);
+        face.receiveShadow = true;
+        g.add(face);
+        if (lowPoly()) this.addWallTrim(g, local, a0, a1, y0, y1, H);
+      }
+      g.traverse((o) => { o.userData.noPick = true; });
+      // The doors, and a plane over each so it can be clicked like a door in a real wall.
+      const pick = new THREE.Group();
+      for (const d of doors) {
+        const [lu] = toLocal(d.u, d.u + 1);
+        g.add(this.buildDoor(local, lu, `${d.wall}:${d.u}`, doorStyle(shape, d)));
+        const plane = new THREE.Mesh(new THREE.PlaneGeometry(1, doorTop), new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide }));
+        this.placeOnWall(plane, local, lu + 0.5, doorTop / 2, 0.01);
+        plane.userData.wall = side;
+        pick.add(plane);
+      }
+      if (doors.length) { holder.add(pick); this.wallPick.set(side, pick); }
+      holder.add(g);
+      const ao = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.7), aoMat);
+      ao.rotation.x = -Math.PI / 2;
+      ao.position.set(len / 2, 0.006, 0.35);
+      ao.userData.noPick = true;
+      holder.add(ao);
+      // On a side that faces the outdoors, windows: real window pieces, with their painted
+      // view and the daylight they let in, spaced along the wall between its corners and
+      // wherever an interior wall meets it.
+      const items: THREE.Object3D[] = [];
+      // The shape can place them itself (RoomShape.windows), or leave them to be spaced out.
+      const listed = edge ? (shape.windows ?? []).filter((w) => w.wall === side) : [];
+      const auto = FURNITURE[windowDef(shape)];
+      const wins = listed.length
+        ? listed.map((w) => ({ def: FURNITURE[windowDef(shape, w)], u: w.u, v: w.v }))
+        : auto?.window && shape.outside?.includes(side as Side)
+          ? backWindowSlots(shape, axis, line, i0, i1, auto.size[0], doors.map((d) => d.u)).map((u) => ({ def: auto, u, v: Math.max(1, Math.min(2, shape.wallRows - auto.size[1])) }))
+          : [];
+      for (const { def, u, v } of wins) {
+        if (!def?.window) continue;
+        {
+          const obj = buildFurniture(def, { view: this.outlook[side as Side] });
+          obj.name = def.id;
+          // The slot in the wall's own frame, which runs from `start`.
+          const lu = start === i0 ? u - i0 : i1 - (u + def.size[0]);
+          this.placeWallObject(obj, def, local, lu, v);
+          obj.traverse((o) => { o.userData.noPick = true; });
+          holder.add(obj);
+          items.push(obj);
+        }
+      }
+      this.roomGroup.add(holder);
+      this.backWalls.push({ g, nx, nz, cut: -1, items, side: doors.length ? side : null });
+    }
+  }
+
+  /** The home's windows seen from its balcony, in the wall behind (shared/balcony.ts). They
+   *  are the outsides of the windows: a painted frame and sill round dark glass, lit warm
+   *  from inside after dark, mirrored to match the room where the wall needs it. */
+  setSeenWindows(list: SeenWindow[]) {
+    for (const s of this.seenWindows) s.obj.removeFromParent();
+    this.seenWindows = [];
+    const shape = this.shape;
+    if (!shape || !list.length) return;
+    const wall = shape.walls.find((w) => w.id === shape.door.wall);
+    const g = wall && this.wallGroups.get(wall.id);
+    if (!wall || !g) return;
+    const frameMat = outdoorMaterial(materialFor({ c: '#f4efe6', role: 'wood' }));
+    for (const s of list) {
+      const def = FURNITURE[s.def];
+      const pane = def && windowPane(def);
+      if (!pane) continue;
+      const obj = new THREE.Group();
+      const [cols, rows] = def.window!.panes;
+      const { w, h } = pane;
+      const add = (m: THREE.Mesh, x: number, y: number, z: number) => { m.position.set(x, y, z); m.castShadow = true; obj.add(m); };
+      if (pane.round) {
+        const glass = new THREE.Mesh(new THREE.CircleGeometry(w / 2, 32), this.seenGlass);
+        glass.position.z = 0.02;
+        obj.add(glass);
+        add(new THREE.Mesh(new THREE.TorusGeometry(w / 2 + 0.04, 0.06, 8, 32), frameMat), 0, 0, 0.05);
+      } else {
+        const glass = new THREE.Mesh(new THREE.PlaneGeometry(w, h), this.seenGlass);
+        glass.position.z = 0.02;
+        obj.add(glass);
+        const t = 0.09;
+        add(new THREE.Mesh(roomBox(w + 2 * t, t, 0.08, 0.02), frameMat), 0, h / 2 + t / 2, 0.04);
+        add(new THREE.Mesh(roomBox(t, h, 0.08, 0.02), frameMat), -w / 2 - t / 2, 0, 0.04);
+        add(new THREE.Mesh(roomBox(t, h, 0.08, 0.02), frameMat), w / 2 + t / 2, 0, 0.04);
+        // The glazing bars, as inside.
+        for (let i = 1; i < cols; i++) add(new THREE.Mesh(roomBox(0.04, h, 0.04, 0.01), frameMat), -w / 2 + (w * i) / cols, 0, 0.04);
+        for (let i = 1; i < rows; i++) add(new THREE.Mesh(roomBox(w, 0.04, 0.04, 0.01), frameMat), 0, -h / 2 + (h * i) / rows, 0.04);
+        // A stone sill that stands proud of the wall.
+        add(new THREE.Mesh(roomBox(w + 0.36, 0.07, 0.16, 0.02), frameMat), 0, -h / 2 - 0.035, 0.08);
+      }
+      const along = s.u + def.size[0] / 2 + (s.mirror ? -pane.x : pane.x);
+      this.placeOnWall(obj, wall, along, s.v * WALL_ROW_HEIGHT + pane.y, 0.004);
+      obj.traverse((o) => { o.userData.noPick = true; });
+      this.roomGroup.add(obj);
+      this.seenWindows.push({ obj, wall: wall.id });
+    }
+  }
+
+  /** A house's stairs (RoomShape.stairs). Downstairs, a flight of steps climbing the wall to
+   *  the ceiling, with a handrail on its open side. Upstairs, the stairwell: the top of the
+   *  flight going down, a railing round three sides and the landing open. Either can be
+   *  clicked, as a door is, to go up or down. Stairs along a wall drop with it. */
+  private buildStairs(shape: RoomShape, H: number) {
+    this.stairs = null;
+    const s = shape.stairs;
+    if (!s) return;
+    const tiles = stairTiles(shape);
+    const [dx, dz] = stairStep(s.dir);
+    // Across the flight, towards the middle of the room: the open side.
+    const mx = shape.width / 2 - (tiles[1][0] + 0.5), mz = shape.depth / 2 - (tiles[1][1] + 0.5);
+    const [ax, az] = dx === 0 ? [Math.sign(mx) || 1, 0] : [0, Math.sign(mz) || 1];
+    const g = new THREE.Group();
+    const tread = new THREE.MeshStandardMaterial({ color: '#c99a62', roughness: 0.8 });
+    const riser = new THREE.MeshStandardMaterial({ color: '#f1e6d4', roughness: 0.9 });
+    const rail = new THREE.MeshStandardMaterial({ color: '#8a6248', roughness: 0.7 });
+    const per = 4, n = STAIR_STEPS * per, rise = H / n, run = 1 / per;
+    // The edge the flight starts from, at floor level.
+    const ex = s.x + 0.5 + dx * 0.5, ez = s.z + 0.5 + dz * 0.5;
+    const box = (along0: number, along1: number, y0: number, y1: number, across0: number, across1: number, m: THREE.Material) => {
+      const la = along1 - along0, lc = across1 - across0;
+      const mesh = new THREE.Mesh(roomBox(dx !== 0 ? la : lc, y1 - y0, dx !== 0 ? lc : la, 0.02), m);
+      const ca = (along0 + along1) / 2, cc = (across0 + across1) / 2;
+      mesh.position.set(ex + dx * ca + ax * cc, (y0 + y1) / 2, ez + dz * ca + az * cc);
+      mesh.castShadow = true; mesh.receiveShadow = true;
+      g.add(mesh);
+    };
+    const railRun = (y0: number, y1: number, across: number) => {
+      // A sloping handrail along the flight, from the bottom step to the top.
+      const len = Math.hypot(STAIR_STEPS, y1 - y0);
+      const mesh = new THREE.Mesh(roomBox(0.07, 0.07, len, 0.02), rail);
+      mesh.position.set(ex + dx * STAIR_STEPS / 2 + ax * across, (y0 + y1) / 2, ez + dz * STAIR_STEPS / 2 + az * across);
+      mesh.lookAt(ex + dx * STAIR_STEPS + ax * across, y1, ez + dz * STAIR_STEPS + az * across);
+      mesh.castShadow = true;
+      g.add(mesh);
+    };
+    if (!s.down) {
+      for (let k = 0; k < n; k++) {
+        box(k * run, (k + 1) * run, 0, (k + 1) * rise - 0.03, -0.45, 0.45, riser);
+        box(k * run - 0.02, (k + 1) * run, (k + 1) * rise - 0.04, (k + 1) * rise, -0.47, 0.47, tread);
+      }
+      // Banisters on the open side, and the rail on top.
+      for (let i = 0; i <= STAIR_STEPS; i++) box(i - 0.03, i + 0.03, i * per * rise, i * per * rise + 0.9, 0.42, 0.48, rail);
+      railRun(0.9, H + 0.9, 0.45);
+    } else {
+      // The well: the top steps going down, each a little darker, into the dark below. (The
+      // room's base fills the space under the floor, so they're painted on, flat.)
+      const well = new THREE.MeshStandardMaterial({ color: '#3f3127', roughness: 1 });
+      box(0, STAIR_STEPS, -0.02, 0.003, -0.5, 0.5, well);
+      const lit = new THREE.Color('#c99a62'), dark = new THREE.Color('#3f3127');
+      for (let k = 0; k < per * 2; k++) {
+        const m = new THREE.MeshStandardMaterial({ color: lit.clone().lerp(dark, k / (per * 2)), roughness: 0.9 });
+        box(STAIR_STEPS - (k + 1) * run + 0.03, STAIR_STEPS - k * run, 0.004, 0.008, -0.45, 0.45, m);
+      }
+      for (const side of [-0.47, 0.47]) {
+        for (let i = 0; i <= STAIR_STEPS * 2; i++) box(i / 2 - 0.025, i / 2 + 0.025, 0, 0.95, side - 0.025, side + 0.025, rail);
+        box(0, STAIR_STEPS, 0.92, 0.98, side - 0.04, side + 0.04, rail);
+      }
+      // Across the far end, away from the landing.
+      box(-0.04, 0.04, 0.92, 0.98, -0.5, 0.5, rail);
+      for (let i = -2; i <= 2; i++) box(-0.025, 0.025, 0, 0.95, i * 0.22 - 0.025, i * 0.22 + 0.025, rail);
+    }
+    g.traverse((o) => { o.userData.wall = 'stairs'; });
+    g.userData.wall = 'stairs';
+    this.roomGroup.add(g);
+    this.wallPick.set('stairs', g);
+    // Which wall the flight runs along, if any, so it drops with it.
+    const along = tiles.every(([x]) => x === 0) ? 'w' : tiles.every(([, z]) => z === 0) ? 'n' : '';
+    this.stairs = along && shape.walls.some((w) => w.id === along) && !s.down ? { g, wall: along } : null;
   }
 
   /** Low-poly wall border: a wooden skirting board where the piece meets the floor and a
@@ -588,25 +900,119 @@ export class World {
     return new THREE.Mesh(g, this.wallFaceMat);
   }
 
-  private buildDoor(wall: WallSegment, u: number): THREE.Group {
+  /** A door in its frame. The leaf hangs on a hinge (`doorLeaves`) so it can swing open as
+   *  someone walks through. A glazed door, the way out to a balcony, has panes that glow with
+   *  the daylight outside instead of a solid panel. */
+  private buildDoor(wall: WallSegment, u: number, key: string, style: DoorStyle): THREE.Group {
+    const { glazed, beyond, lift } = style;
     const g = new THREE.Group();
     const h = DOOR_ROWS * WALL_ROW_HEIGHT;
-    const trim = new THREE.MeshStandardMaterial({ color: '#dca46a', roughness: 0.8 });
-    const panel = new THREE.MeshStandardMaterial({ color: '#9cc7b4', roughness: 0.75 });
+    const trim = new THREE.MeshStandardMaterial({ color: lift ? '#a7afb3' : '#dca46a', roughness: lift ? 0.45 : 0.8, metalness: lift ? 0.4 : 0 });
+    const panel = new THREE.MeshStandardMaterial({ color: glazed ? '#f1ece2' : '#9cc7b4', roughness: 0.75 });
+    let slide: [THREE.Object3D, THREE.Object3D] | undefined;
     const add = (m: THREE.Mesh, along: number, y: number, out: number) => { this.placeOnWall(m, wall, along, y, out); m.castShadow = true; g.add(m); };
-    add(new THREE.Mesh(roomBox(0.86, h - 0.06, 0.08, 0.03), panel), u + 0.5, (h - 0.06) / 2, -WALL_T + 0.08);
+    // The leaf: placed on the wall at its hinge side, then swung about the hinge.
+    const mount = new THREE.Group();
+    this.placeOnWall(mount, wall, u + 0.07, 0, -WALL_T + 0.08);
+    const leaf = new THREE.Group();
+    mount.add(leaf);
+    g.add(mount);
+    const onLeaf = (m: THREE.Mesh, x: number, y: number, z = 0) => { m.position.set(x, y, z); m.castShadow = true; leaf.add(m); return m; };
+    if (glazed) {
+      // A frame round two tall panes, split by a glazing bar, and a kick panel below.
+      const glass = beyond === 'warm'
+        ? new THREE.MeshStandardMaterial({ color: '#f3d3a0', emissive: '#ffc983', emissiveIntensity: 0.6, roughness: 0.15 })
+        : new THREE.MeshStandardMaterial({ color: '#cfe6f2', emissive: '#d9eef8', emissiveIntensity: 0.55, roughness: 0.15 });
+      for (const [x, w] of [[0.035, 0.07], [0.825, 0.07]] as const) onLeaf(new THREE.Mesh(roomBox(w, h - 0.06, 0.08, 0.02), panel), x, (h - 0.06) / 2);
+      onLeaf(new THREE.Mesh(roomBox(0.86, 0.07, 0.08, 0.02), panel), 0.43, h - 0.095);
+      onLeaf(new THREE.Mesh(roomBox(0.86, 0.5, 0.08, 0.02), panel), 0.43, 0.25);
+      onLeaf(new THREE.Mesh(roomBox(0.05, h - 0.62, 0.085, 0.015), panel), 0.43, 0.5 + (h - 0.62) / 2);
+      onLeaf(new THREE.Mesh(roomBox(0.74, 0.05, 0.085, 0.015), panel), 0.43, 0.5 + (h - 0.62) * 0.55);
+      onLeaf(new THREE.Mesh(roomBox(0.72, h - 0.64, 0.03, 0.01), glass), 0.43, 0.5 + (h - 0.62) / 2);
+    } else if (lift) {
+      // Two brushed steel doors that slide apart into the wall, a call button beside them
+      // and a little floor dial over the top.
+      const steel = new THREE.MeshStandardMaterial({ color: '#c3c9cc', roughness: 0.35, metalness: 0.55 });
+      const halves = [0.215, 0.645].map((x) => onLeaf(new THREE.Mesh(roomBox(0.43, h - 0.06, 0.06, 0.01), steel), x, (h - 0.06) / 2));
+      slide = [halves[0], halves[1]];
+      add(new THREE.Mesh(roomBox(0.07, 0.12, 0.03, 0.01), trim), u + 1.13, 1.05, 0.02);
+      add(new THREE.Mesh(new THREE.SphereGeometry(0.022, 10, 6), new THREE.MeshStandardMaterial({ color: '#ffd38a', emissive: '#ffb347', emissiveIntensity: 0.8 })), u + 1.13, 1.05, 0.04);
+      add(new THREE.Mesh(roomBox(0.34, 0.16, 0.03, 0.02), new THREE.MeshStandardMaterial({ color: '#3d3b38', roughness: 0.6 })), u + 0.5, h + 0.24, 0.03);
+      add(new THREE.Mesh(roomBox(0.07, 0.07, 0.02, 0.01), new THREE.MeshStandardMaterial({ color: '#ffcf7a', emissive: '#ffb347', emissiveIntensity: 1 })), u + 0.5, h + 0.24, 0.05);
+    } else {
+      onLeaf(new THREE.Mesh(roomBox(0.86, h - 0.06, 0.08, 0.03), panel), 0.43, (h - 0.06) / 2);
+      const win = new THREE.Mesh(lowPoly() ? roomBox(0.42, 0.42, 0.04, 0.015) : new RoundedBoxGeometry(0.4, 0.4, 0.04, 2, 0.12), new THREE.MeshStandardMaterial({ color: '#d6ecf7', emissive: '#d6ecf7', emissiveIntensity: 0.5 }));
+      onLeaf(win, 0.43, 1.5, 0.05);
+    }
+    if (!lift) onLeaf(new THREE.Mesh(lowPoly() ? facet(new THREE.SphereGeometry(0.055, 8, 5)) : new THREE.SphereGeometry(0.05, 12, 8), new THREE.MeshStandardMaterial({ color: '#d8b36a', roughness: 0.4 })), 0.71, 1.0, 0.08);
+    const glow = beyond ? this.buildBeyond(g, wall, u, h, beyond) : [];
+    this.doorLeaves.set(key, { leaf, open: 0, want: 0, glow, slide });
+    // A brass name plate over a corridor's flat doors: the home's name.
+    const label = this.doorLabels[key];
+    if (label) {
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.17), new THREE.MeshStandardMaterial({ map: namePlate(label), roughness: 0.5, metalness: 0.2 }));
+      this.placeOnWall(plate, wall, u + 0.5, h + 0.3, 0.012);
+      plate.userData.noPick = true;
+      g.add(plate);
+    }
     add(new THREE.Mesh(roomBox(0.1, h + 0.08, 0.1, 0.03), trim), u + 0.02, (h + 0.08) / 2, 0.03);
     add(new THREE.Mesh(roomBox(0.1, h + 0.08, 0.1, 0.03), trim), u + 0.98, (h + 0.08) / 2, 0.03);
     add(new THREE.Mesh(roomBox(1.08, 0.12, 0.12, 0.04), trim), u + 0.5, h + 0.04, 0.03);
-    add(new THREE.Mesh(lowPoly() ? facet(new THREE.SphereGeometry(0.055, 8, 5)) : new THREE.SphereGeometry(0.05, 12, 8), new THREE.MeshStandardMaterial({ color: '#d8b36a', roughness: 0.4 })), u + 0.78, 1.0, -WALL_T + 0.16);
-    const win = new THREE.Mesh(lowPoly() ? roomBox(0.42, 0.42, 0.04, 0.015) : new RoundedBoxGeometry(0.4, 0.4, 0.04, 2, 0.12), new THREE.MeshStandardMaterial({ color: '#d6ecf7', emissive: '#d6ecf7', emissiveIntensity: 0.5 }));
-    add(win, u + 0.5, 1.5, -WALL_T + 0.13);
     // Welcome mat on the door tile.
     const mat = new THREE.Mesh(roomBox(0.8, 0.03, 0.55, 0.012), new THREE.MeshStandardMaterial({ color: tone('#c47a5a'), roughness: 0.95 }));
     this.placeOnWall(mat, wall, u + 0.5, 0.015, 0.36);
     mat.receiveShadow = true;
     g.add(mat);
     return g;
+  }
+
+  /** What shows through an open glazed door: a short lit passage behind the opening (warm
+   *  lamplight going in from a balcony, bright daylight going out), a glow round the frame and
+   *  a spill of light across the floor in front. The passage stands where the building behind
+   *  the wall is written into the depth (render/backdrop.ts: occlude), so it draws first and
+   *  ignores that depth. The leaf, the frame and anyone stepping through draw over it. Returns
+   *  the glow's materials, which fade in as the door opens. */
+  private buildBeyond(g: THREE.Group, wall: WallSegment, u: number, h: number, beyond: 'warm' | 'day') {
+    const warm = beyond === 'warm';
+    const D = 0.9; // how deep the passage runs behind the wall
+    const back = -WALL_T - D;
+    // The doorway is marked in the stencil first, and the passage draws only there, so it is
+    // seen through the opening and never sticks out past the room's edge.
+    const inner = (map: THREE.Texture, order: number) => {
+      const m = new THREE.MeshBasicMaterial({ map, depthFunc: THREE.AlwaysDepth, fog: false,
+        stencilWrite: true, stencilRef: DOOR_STENCIL, stencilFunc: THREE.EqualStencilFunc });
+      return { m, order };
+    };
+    const hole = { m: new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, depthFunc: THREE.AlwaysDepth,
+      stencilWrite: true, stencilRef: DOOR_STENCIL, stencilFunc: THREE.AlwaysStencilFunc, stencilZPass: THREE.ReplaceStencilOp }), order: -13 };
+    const tex = doorGlowTexture(beyond);
+    const add = (geo: THREE.BufferGeometry, mat: { m: THREE.Material; order: number }, along: number, y: number, out: number, rx = 0, ry = 0) => {
+      const mesh = new THREE.Mesh(geo, mat.m);
+      this.placeOnWall(mesh, wall, along, y, out);
+      mesh.rotateX(rx); mesh.rotateY(ry);
+      mesh.renderOrder = mat.order;
+      mesh.userData.noPick = true;
+      mesh.userData.beyond = true;
+      g.add(mesh);
+    };
+    // Back first, then the floor and the two sides over it; each faces into the passage, so
+    // the side nearest the camera is culled and the far one shows.
+    add(new THREE.PlaneGeometry(1, h), hole, u + 0.5, h / 2, 0.001);
+    add(new THREE.PlaneGeometry(1, h), inner(tex.back, -12), u + 0.5, h / 2, back);
+    add(new THREE.PlaneGeometry(1, D), inner(tex.floor, -11), u + 0.5, 0.001, -WALL_T - D / 2, -Math.PI / 2);
+    add(new THREE.PlaneGeometry(D, h), inner(tex.side, -11), u, h / 2, -WALL_T - D / 2, 0, Math.PI / 2);
+    add(new THREE.PlaneGeometry(D, h), inner(tex.side, -11), u + 1, h / 2, -WALL_T - D / 2, 0, -Math.PI / 2);
+    // The glow round the frame and the spill on the floor, in front of the wall.
+    const glowMat = (map: THREE.Texture) => new THREE.MeshBasicMaterial({ map, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, visible: false });
+    const halo = glowMat(tex.halo), spill = glowMat(tex.spill);
+    const haloMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.9, h + 0.9), halo);
+    this.placeOnWall(haloMesh, wall, u + 0.5, h / 2 + 0.1, 0.04);
+    const spillMesh = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 1.8), spill);
+    this.placeOnWall(spillMesh, wall, u + 0.5, 0.012, 0.9);
+    spillMesh.rotateX(-Math.PI / 2);
+    for (const m of [haloMesh, spillMesh]) { m.userData.noPick = true; m.renderOrder = 4; g.add(m); }
+    haloMesh.userData.beyond = true;
+    return [{ mat: halo, max: warm ? 0.55 : 0.5 }, { mat: spill, max: warm ? 0.7 : 0.55 }];
   }
 
   private buildGrid(shape: RoomShape) {
@@ -634,9 +1040,12 @@ export class World {
     // Materials
     const ft = materialTexture(layout.floor);
     if (this.floorMat.map !== ft) { this.floorMat.map = ft; this.floorMat.needsUpdate = true; }
-    // Outdoors the walls are the building's brick facade, whatever the layout says.
-    const wt = this.shape?.outdoor ? facadeTexture() : materialTexture(layout.wall);
+    // Outdoors the walls are the building's brick facade, whatever the layout says. With a
+    // backdrop they match the rest of the building: its brick or render, in its colour.
+    const look = this.view ? Backdrop.facadeLook(this.view.def, this.view.address) : null;
+    const wt = look?.kind === 'render' ? renderTexture() : this.shape?.outdoor ? facadeTexture() : materialTexture(layout.wall);
     if (this.wallFaceMat.map !== wt) { this.wallFaceMat.map = wt; this.wallFaceMat.needsUpdate = true; }
+    this.wallFaceMat.color.set(look?.tint ?? '#ffffff');
     if (this.partitionFaceMat.map !== wt) { this.partitionFaceMat.map = wt; this.partitionFaceMat.needsUpdate = true; }
     if (lowPoly()) {
       const wallColour = MATERIALS[layout.wall]?.colors[0] ?? '#f6e9cf';
@@ -677,18 +1086,27 @@ export class World {
 
     // Wall items
     const seenW = new Set<string>();
-    for (const it of layout.wallItems) {
+    // The windows built into the walls draw as wall items too, so they hide with their wall
+    // and let the daylight in, but nobody can pick them up (shared/types.ts: RoomShape.windows).
+    const shape = this.shape;
+    // (Those in the south and east edge walls are built with the wall: buildBackWalls.)
+    const built: (PlacedWallItem & { fixed?: boolean })[] = (shape?.windows ?? []).filter((w) => shape!.walls.some((x) => x.id === w.wall)).map((w) =>
+      ({ uid: `window:${shape!.id}:${w.wall}:${w.u}:${w.v}`, def: windowDef(shape!, w), wall: w.wall, u: w.u, v: w.v, fixed: true }));
+    for (const it of [...layout.wallItems, ...built]) {
       seenW.add(it.uid);
-      const key = `${it.def}|${it.wall}|${it.u}|${it.v}|${it.finish ?? ''}|${styleKey()}`;
+      // A built-in window shows what its side of the home looks onto.
+      const view = 'fixed' in it ? this.outlook[it.wall as Side] : undefined;
+      const key = `${it.def}|${it.wall}|${it.u}|${it.v}|${it.finish ?? ''}|${view ?? ''}|${styleKey()}`;
       let obj = this.wallItems.get(it.uid);
       if (obj && obj.userData.key === key) continue;
       const def = FURNITURE[it.def];
       const wall = this.shape?.walls.find((w) => w.id === it.wall);
       if (!def || !wall) continue;
       if (obj) this.itemGroup.remove(obj);
-      obj = buildFurniture(def, { shadows: true, finish: it.finish });
+      obj = buildFurniture(def, { shadows: true, finish: it.finish, view });
       // Merge, so what buildFurniture set (a window's light, animations) survives.
-      Object.assign(obj.userData, { key, uid: it.uid, wallItem: true, wall: it.wall, pop: 1 });
+      Object.assign(obj.userData, { key, uid: it.uid, wallItem: true, wall: it.wall, pop: 'fixed' in it ? 0 : 1 });
+      if ('fixed' in it) obj.traverse((o) => { o.userData.noPick = true; });
       this.placeWallObject(obj, def, wall, it.u, it.v);
       this.itemGroup.add(obj);
       this.wallItems.set(it.uid, obj);
@@ -786,9 +1204,9 @@ export class World {
   // ------------------------------------------------------------ avatars
   addAvatar(o: Occupant, serverOffset: number) {
     this.removeAvatar(o.userId);
-    const model = new AvatarModel(o.avatar);
+    const model = new AvatarModel(o.avatar, o.avatarShape);
     model.root.userData.avatar = o.userId;
-    const av: AvatarView = { model, x: o.x, z: o.z, from: [o.x, o.z], path: [], start: 0, facing: o.facing, targetFacing: o.facing, sitAfter: null, soak: 0, splashIn: 0, puffIn: -1 };
+    const av: AvatarView = { model, x: o.x, z: o.z, from: [o.x, o.z], path: [], start: 0, facing: o.facing, targetFacing: o.facing, sitAfter: null, soak: 0, splashIn: 0, puffIn: -1, stride: 0, lastX: o.x, lastZ: o.z, foot: 1, breathIn: Math.random() * 2 };
     if (o.path.length) {
       av.path = o.path;
       av.start = performance.now() - (Date.now() + serverOffset - o.pathStart);
@@ -811,6 +1229,7 @@ export class World {
   moveAvatar(id: string, from: [number, number], path: [number, number][], startedAgo: number, sit?: { y: number; facing: number }) {
     const av = this.avatars.get(id);
     if (!av) return;
+    av.through = undefined;
     // Walk from wherever we are drawn now, through the server's start tile.
     av.from = [av.x, av.z];
     av.path = [from, ...path];
@@ -844,10 +1263,69 @@ export class World {
       const a = Math.random() * Math.PI * 2, r = 0.1 + Math.random() * 0.2;
       this.weather.splashAt(av.x + 0.5 + Math.cos(a) * r, av.z + 0.5 + Math.sin(a) * r);
     }
+    // Footprints: a print every stride in settled snow or a thick frost, left foot then right.
+    const moved = Math.hypot(av.x - av.lastX, av.z - av.lastZ);
+    av.lastX = av.x; av.lastZ = av.z;
+    if (av.model.walking && moved < 1) {
+      av.stride += moved;
+      if (av.stride >= STRIDE) {
+        av.stride -= STRIDE;
+        this.weather.footstep(av.x + 0.5, av.z + 0.5, av.facing, av.foot);
+        av.foot = av.foot === 1 ? -1 : 1;
+      }
+    }
+    // Breath clouds when it's cold out. Robots don't breathe.
+    if (this.weather.isOutdoor && this.weather.cold > BREATH_COLD && av.model.breathes && (av.breathIn -= dt) < 0) {
+      av.breathIn = 1.8 + Math.random() * 1.4;
+      this.weather.breathe(av.model.mouth(this.puffTmp));
+    }
   }
   private puffTmp = new THREE.Vector3();
 
   setLook(id: string, look: AvatarLook) { this.avatars.get(id)?.model.setLook(look); }
+  setAvatarShape(id: string, shape: AvatarShape | null) { this.avatars.get(id)?.model.setShape(shape); }
+
+  // ------------------------------------------------------------ snowman
+  /** The room's snowman (shared/snowman.ts): three snowballs growing while it's built, then
+   *  a snowman on the avatar's own skeleton wearing what people have lent it, slumping and
+   *  sinking as it melts. */
+  setSnowman(s: SnowmanState | null) {
+    this.snowmanState = s;
+    if (!s) { this.avatarGroup.remove(this.snowman.group); this.snowmanModel = null; this.snowman.balls.length = 0; this.snowman.group.clear(); return; }
+    if (!this.snowman.group.parent) this.avatarGroup.add(this.snowman.group);
+    const g = this.snowman.group;
+    g.position.set(s.x + 0.5, 0, s.z + 0.5);
+    g.rotation.y = s.facing;
+    if (!snowmanDone(s)) {
+      // Part-built: base, body and head as they're rolled, stacked on the avatar's proportions.
+      if (this.snowmanModel) { g.clear(); this.snowmanModel = null; }
+      if (!this.snowman.balls.length) {
+        const m = new THREE.MeshStandardMaterial({ color: SNOW_WHITE, roughness: 0.95 });
+        for (let i = 0; i < 3; i++) { const b = new THREE.Mesh(new THREE.SphereGeometry(1, 18, 12), m); b.castShadow = true; g.add(b); this.snowman.balls.push(b); }
+      }
+      const sizes = snowballs(s.rolls);
+      const [base, body, head] = [0.2 * sizes[0], 0.16 * sizes[1], 0.25 * sizes[2]];
+      this.snowman.balls.forEach((b, i) => { b.visible = sizes[i] > 0; });
+      this.snowman.balls[0].scale.setScalar(Math.max(0.01, base));
+      this.snowman.balls[0].position.y = base;
+      this.snowman.balls[1].scale.setScalar(Math.max(0.01, body));
+      this.snowman.balls[1].position.y = base * 2 + body * 0.8;
+      this.snowman.balls[2].scale.setScalar(Math.max(0.01, head));
+      this.snowman.balls[2].position.y = base * 2 + body * 1.6 + head * 0.9;
+    } else {
+      const look = snowmanLook(s.outfit);
+      if (!this.snowmanModel) {
+        g.clear(); this.snowman.balls.length = 0;
+        this.snowmanModel = new AvatarModel(look);
+        g.add(this.snowmanModel.root);
+      } else if (JSON.stringify(look) !== JSON.stringify(this.snowmanModel.look)) this.snowmanModel.setLook(look);
+    }
+    // Melting: it slumps, spreads and sinks a little.
+    g.scale.set(1 + 0.25 * s.melt, Math.max(0.05, 1 - 0.7 * s.melt), 1 + 0.25 * s.melt);
+  }
+  private snowman = { group: new THREE.Group(), balls: [] as THREE.Mesh[] };
+  private snowmanModel: AvatarModel | null = null;
+  private snowmanState: SnowmanState | null = null;
 
   avatarScreen(id: string): { x: number; y: number } | null {
     const av = this.avatars.get(id);
@@ -878,7 +1356,7 @@ export class World {
 
   private syncAvatar(av: AvatarView) {
     av.model.root.position.set(av.x + 0.5, 0, av.z + 0.5);
-    av.model.root.rotation.y = av.facing;
+    av.model.root.rotation.set(0, av.facing, 0, 'YXZ');
   }
 
   // ------------------------------------------------------------ picking
@@ -929,6 +1407,10 @@ export class World {
   }
 
   private wallCoords(id: string, p: THREE.Vector3) {
+    // The south and east edge walls run along x and z from the room's corner.
+    if (id === 's' || id === 'e') return { id, along: id === 's' ? p.x : p.z, y: p.y };
+    // The stairs are one doorway, up or down (Doorway.wall 'stairs').
+    if (id === 'stairs') return { id, along: 0, y: 0 };
     const wall = this.shape!.walls.find((w) => w.id === id)!;
     const along = wall.axis === 'x' ? p.x - wall.x : p.z - wall.z;
     return { id, along, y: p.y };
@@ -950,6 +1432,8 @@ export class World {
         const H = this.shape.wallRows * WALL_ROW_HEIGHT;
         g.scale.y = Math.max(0.12 / H, next);
         for (const child of g.children) if (child.userData.frieze) child.visible = next > 0.6;
+        // What shows through an open door stands behind the wall, so it goes when the wall does.
+        g.traverse((o) => { if (o.userData.beyond) o.visible = next > 0.6; });
       }
       const up = next > 0.6;
       for (const obj of this.wallItems.values()) {
@@ -958,6 +1442,21 @@ export class World {
         obj.visible = obj.userData.uid !== this.hiddenUid && (up || !!obj.userData.floorLight);
         if (obj.userData.floorLight) for (const child of obj.children) child.visible = up || !!child.userData.floorLight;
       }
+    }
+    for (const s of this.seenWindows) s.obj.visible = (this.wallCut.get(s.wall) ?? 1) > 0.6;
+    // Stairs up a wall drop with it.
+    if (this.stairs) this.stairs.g.scale.y = Math.max(0.12 / (this.shape.wallRows * WALL_ROW_HEIGHT), this.wallCut.get(this.stairs.wall) ?? 1);
+    // The walls round the open edges follow the same rule, facing the other way.
+    const H = this.shape.wallRows * WALL_ROW_HEIGHT;
+    for (const b of this.backWalls) {
+      const want = b.nx * dx + b.nz * dz > 0.05 ? 1 : 0;
+      b.cut = instant || b.cut < 0 ? want : b.cut + (want - b.cut) * 0.18;
+      b.g.scale.y = Math.max(0.12 / H, b.cut);
+      for (const child of b.g.children) if (child.userData.frieze) child.visible = b.cut > 0.6;
+      // Windows hide with their wall, but their sunlit patch is on the floor and stays.
+      for (const obj of b.items) for (const child of obj.children) child.visible = b.cut > 0.6 || !!child.userData.floorLight;
+      b.g.traverse((o) => { if (o.userData.beyond) o.visible = b.cut > 0.6; });
+      if (b.side) this.wallCut.set(b.side, b.cut);
     }
   }
 
@@ -1059,7 +1558,24 @@ export class World {
     // Ease rotation and zoom.
     this.az += (this.azTarget - this.az) * Math.min(1, dt * 9);
     if (Math.abs(this.azTarget - this.az) < 0.0005) this.az = this.azTarget;
-    this.zoom += (this.zoomTarget - this.zoom) * Math.min(1, dt * 10);
+    if (this.intro) {
+      // Draw back from the door we came through, slowly at first.
+      this.intro.t = Math.min(1, this.intro.t + dt / INTRO_SECONDS);
+      const k = THREE.MathUtils.smootherstep(this.intro.t, 0, 1);
+      this.zoom = THREE.MathUtils.lerp(this.intro.zoom, this.zoomTarget, k);
+      this.pan.copy(this.intro.pan).multiplyScalar(1 - k);
+      if (this.intro.t >= 1) this.intro = null;
+    } else this.zoom += (this.zoomTarget - this.zoom) * Math.min(1, dt * 10);
+    for (const d of this.doorLeaves.values()) {
+      d.open += (d.want - d.open) * Math.min(1, dt * 7);
+      // A lift's doors slide apart; every other door swings on its hinge.
+      if (d.slide) {
+        const k = THREE.MathUtils.smoothstep(d.open, 0, 1) * 0.42;
+        d.slide[0].position.x = 0.215 - k; d.slide[1].position.x = 0.645 + k;
+      } else d.leaf.rotation.y = -1.5 * THREE.MathUtils.smoothstep(d.open, 0, 1);
+      const k = THREE.MathUtils.smoothstep(d.open, 0, 0.6);
+      for (const gl of d.glow) { gl.mat.opacity = gl.max * k; gl.mat.visible = k > 0.002; }
+    }
     if (this.shape?.followPlayer) {
       const av = this.avatars.get(this.localAvatar);
       if (av) {
@@ -1076,6 +1592,7 @@ export class World {
     const day = dayLook(Date.now() + this.serverOffset);
     this.sun.position.copy(this.sun.target.position).add(sunOffset(day.minute, this.sunTmp));
     this.lamps.update(this.focus, dt, t, day.day);
+    this.seenGlass.emissiveIntensity = 0.15 + 0.95 * (1 - day.day);
 
     // Pop-in for newly placed items.
     for (const obj of [...this.items.values(), ...this.wallItems.values()]) {
@@ -1088,7 +1605,14 @@ export class World {
     }
 
     for (const av of this.avatars.values()) {
-      if (av.path.length) {
+      if (av.through) {
+        // Into the doorway, facing out through it.
+        const th = av.through;
+        th.t = Math.min(1, th.t + dt * 2.6);
+        av.x = THREE.MathUtils.lerp(th.x0, th.x1, th.t); av.z = THREE.MathUtils.lerp(th.z0, th.z1, th.t);
+        av.targetFacing = Math.atan2(th.x1 - th.x0, th.z1 - th.z0);
+        av.model.walking = th.t < 1;
+      } else if (av.path.length) {
         const p = positionAlong(av.from, av.path, WALK_SPEED, now - av.start);
         av.x = p.x; av.z = p.z;
         if (p.heading !== null && !p.done) av.targetFacing = p.heading;
@@ -1104,15 +1628,197 @@ export class World {
       this.weatherOn(av, dt);
       av.model.update(dt, t);
       this.syncAvatar(av);
+      if (av.model.state === 'sit' && this.layout) {
+        const seat = seatAt(this.layout, Math.floor(av.x), Math.floor(av.z));
+        const chair = seat && this.items.get(seat.item.uid);
+        if (chair && chair.userData.rock) chair.userData.rider = av.model.root;
+      }
       if (av.model.walking) this.grass?.disturb(av.x + 0.5, av.z + 0.5);
+    }
+    for (const obj of this.items.values()) {
+      if (!obj.userData.rock) continue;
+      const rider: THREE.Object3D | undefined = obj.userData.rider;
+      const strength = THREE.MathUtils.lerp(obj.userData.rockStrength ?? 0, rider ? 1 : 0, Math.min(1, dt * 4));
+      const angle = strength * .055 * Math.sin(t * 2.25);
+      obj.userData.rockStrength = strength;
+      obj.userData.rock(angle);
+      if (rider) rider.rotation.x = angle;
+      obj.userData.rider = undefined;
+    }
+    if (this.snowmanModel && this.snowmanState) {
+      // Snowmen stand still, but an umbrella someone lent it goes up in rain and snow.
+      this.snowmanModel.umbrellaWanted = this.weather.isOutdoor && umbrellaWeather(this.weather.fx);
+      this.snowmanModel.update(dt, t);
     }
     this.pets.frame(Date.now() + this.serverOffset);
     this.weather.update(dt, Date.now() + this.serverOffset, now, t);
-    this.pond?.update(dt, this.weather.fx);
+    this.pond?.update(dt, this.weather.fx, this.weather.ground.ice, this.weather.ground.snow);
     this.grass?.update(dt, this.weather.ground.snow);
     this.insects?.update(dt, day.day, this.weather.fx, this.weather.ground.snow, this.weather.seasonWeights);
     // Draw order: nearer avatars on top for overlapping bubbles is handled by DOM; nothing to sort here.
     for (const fn of this.onFrame) fn(dt);
-    this.renderer.render(this.scene, this.camera);
+    if (this.backdrop.active) this.backdrop.update(dt, t, this.az, { hemi: this.hemi, sun: this.sun, haze: this.weather.haze, day: day.day, minute: day.minute }, this.weather.fx);
+    this.draw();
   }
+
+  /** Put the frame on the screen. */
+  private draw() {
+    if (this.backdrop.active) {
+      // The blurred backdrop goes down first, then the room over it, sharp.
+      this.backdrop.render(this.renderer, this.camera);
+      this.renderer.setRenderTarget(null);
+      this.renderer.autoClear = false;
+      this.renderer.clear();
+      this.backdrop.composite(this.renderer);
+      this.backdrop.occlude(this.renderer, this.camera);
+      this.renderer.render(this.scene, this.camera);
+      this.renderer.autoClear = true;
+    } else this.renderer.render(this.scene, this.camera);
+  }
+
+  // ------------------------------------------------------------ going through a door
+  // The pieces of walking through a door to another room (ui/doorway.ts runs the show).
+
+  /** Where a door's middle is on screen. */
+  doorScreen(door: Doorway): { x: number; y: number } | null {
+    if (!this.shape) return null;
+    const f = doorFrame(this.shape, door);
+    return this.toScreen(new THREE.Vector3(f.x, DOOR_ROWS * WALL_ROW_HEIGHT * 0.5, f.z));
+  }
+
+  /** Swing a door open (or shut again). */
+  openDoor(door: Doorway, open = true) {
+    const d = this.doorLeaves.get(`${door.wall}:${door.u}`);
+    if (d) d.want = open ? 1 : 0;
+  }
+
+  /** Walk someone from the tile in front of a door into the doorway itself. */
+  stepThrough(id: string, door: Doorway) {
+    const av = this.avatars.get(id);
+    if (!av || !this.shape) return;
+    av.path = [];
+    const f = doorFrame(this.shape, door);
+    const x1 = door.x - f.nx * 0.75, z1 = door.z - f.nz * 0.75;
+    av.through = { x0: av.x, z0: av.z, x1, z1, t: 0 };
+  }
+
+  /** Is this avatar standing still on this tile? */
+  avatarAt(id: string, tile: [number, number]): boolean {
+    const av = this.avatars.get(id);
+    return !!av && !av.path.length && !av.through && Math.round(av.x) === tile[0] && Math.round(av.z) === tile[1];
+  }
+
+  /** Draw a frame now and copy it, for the transition to lay over the next room. */
+  snapshot(): HTMLCanvasElement {
+    this.draw();
+    const src = this.renderer.domElement;
+    const c = document.createElement('canvas');
+    c.width = src.width; c.height = src.height;
+    c.getContext('2d')!.drawImage(src, 0, 0);
+    return c;
+  }
+
+  /** Just arrived through `door`: start the camera close on it, then draw back to the room. */
+  arriveThrough(door: Doorway) {
+    if (!this.shape) return;
+    const f = doorFrame(this.shape, door);
+    const at = new THREE.Vector3(f.x + f.nx * 0.5, 0, f.z + f.nz * 0.5);
+    const delta = at.sub(this.target);
+    const right = new THREE.Vector3(Math.cos(this.az), 0, -Math.sin(this.az));
+    const fwd = new THREE.Vector3(-Math.sin(this.az), 0, -Math.cos(this.az));
+    this.intro = { pan: new THREE.Vector2(delta.dot(right), delta.dot(fwd)), zoom: Math.min(MAX_ZOOM, this.zoomTarget * 1.9), t: 0 };
+    this.pan.copy(this.intro.pan);
+    this.zoom = this.intro.zoom;
+    this.updateCamera();
+  }
+}
+
+/** Where the windows go on an outside back wall from i0 to i1: slots for windows w wide,
+ *  spread evenly through each stretch between the corners and the interior walls that meet
+ *  the wall, at least a tile clear of both. */
+function backWindowSlots(shape: RoomShape, axis: 'x' | 'z', line: number, i0: number, i1: number, w: number, doors: number[] = []): number[] {
+  const cuts = [i0, i1];
+  // A door is a stretch of its own: windows keep a tile clear of it, as of a corner.
+  for (const u of doors) cuts.push(u, u + 1);
+  for (const p of shape.partitions ?? []) {
+    if (p.axis === axis) continue;
+    const at = axis === 'x' ? p.x : p.z, from = axis === 'x' ? p.z : p.x;
+    if (line >= from && line <= from + p.length && at > i0 && at < i1) cuts.push(at);
+  }
+  cuts.sort((a, b) => a - b);
+  const slots: number[] = [];
+  for (let k = 0; k + 1 < cuts.length; k++) {
+    const a = cuts[k] + 1, b = cuts[k + 1] - 1, room = b - a;
+    if (room < w) continue;
+    const n = Math.max(1, Math.floor((room + 2) / (w + 3)));
+    for (let i = 0; i < n; i++) slots.push(Math.min(b - w, Math.max(a, Math.round(a + (room * (i + 0.5)) / n - w / 2))));
+  }
+  return slots;
+}
+
+/** The stencil value that marks an open doorway, for what shows through it. */
+const DOOR_STENCIL = 1;
+
+/** The gradients for what shows through an open glazed door (World.buildBeyond), one set
+ *  each for lamplight and daylight, made once. */
+const doorGlowCache = new Map<string, Record<'back' | 'floor' | 'side' | 'halo' | 'spill', THREE.Texture>>();
+function doorGlowTexture(beyond: 'warm' | 'day') {
+  let set = doorGlowCache.get(beyond);
+  if (set) return set;
+  const warm = beyond === 'warm';
+  const paint = (w: number, h: number, draw: (c: CanvasRenderingContext2D) => void) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    draw(canvas.getContext('2d')!);
+    const t = new THREE.CanvasTexture(canvas);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  };
+  const [hot, mid, deep] = warm ? ['#fff1cf', '#ffc879', '#c07a3e'] : ['#ffffff', '#e4f3fb', '#a9cde2'];
+  const radial = (c: CanvasRenderingContext2D, w: number, h: number, cx: number, cy: number, r: number, stops: [number, string][]) => {
+    const g = c.createRadialGradient(cx, cy, 0, cx, cy, r);
+    for (const [at, col] of stops) g.addColorStop(at, col);
+    c.fillStyle = g; c.fillRect(0, 0, w, h);
+  };
+  set = {
+    // A bright pool of light in the room beyond, falling away to the edges.
+    back: paint(64, 128, (c) => radial(c, 64, 128, 32, 52, 90, [[0, hot], [0.45, mid], [1, deep]])),
+    floor: paint(64, 64, (c) => { const g = c.createLinearGradient(0, 0, 0, 64); g.addColorStop(0, mid); g.addColorStop(1, deep); c.fillStyle = g; c.fillRect(0, 0, 64, 64); }),
+    side: paint(64, 128, (c) => { const g = c.createLinearGradient(0, 0, 64, 0); g.addColorStop(0, deep); g.addColorStop(1, mid); c.fillStyle = g; c.fillRect(0, 0, 64, 128); }),
+    halo: paint(64, 128, (c) => radial(c, 64, 128, 32, 64, 64, [[0, mid], [0.5, warm ? 'rgba(255,190,110,0.35)' : 'rgba(225,240,250,0.35)'], [1, 'rgba(0,0,0,0)']])),
+    spill: paint(64, 64, (c) => radial(c, 64, 64, 32, 0, 64, [[0, mid], [0.6, warm ? 'rgba(255,170,90,0.25)' : 'rgba(210,235,250,0.25)'], [1, 'rgba(0,0,0,0)']])),
+  };
+  doorGlowCache.set(beyond, set);
+  return set;
+}
+
+/** How a door looks, from where it leads (shared/types.ts: DoorTo). Doors out to a balcony or
+ *  garden, and back in from one, are glazed french doors. `beyond` is what shows through it
+ *  open (World.buildBeyond): lamplight going indoors, daylight going out. */
+interface DoorStyle { glazed: boolean; beyond?: 'warm' | 'day'; lift?: boolean }
+function doorStyle(shape: RoomShape, d: Doorway): DoorStyle {
+  if (d.to === 'lift') return { glazed: false, lift: true, beyond: 'warm' };
+  const glazed = d.to === 'balcony' || d.to === 'garden' || (!!shape.outdoor && d.to === 'home');
+  if (glazed) return { glazed, beyond: shape.outdoor ? 'warm' : 'day' };
+  if (d.to === 'out') return { glazed, beyond: 'day' };
+  if (d.to) return { glazed, beyond: 'warm' };
+  return { glazed };
+}
+
+/** A brass plate with a home's name on it, for its door in the corridor. */
+function namePlate(text: string): THREE.Texture {
+  const c = document.createElement('canvas');
+  c.width = 384; c.height = 96;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#d8b36a'; g.fillRect(0, 0, 384, 96);
+  g.strokeStyle = '#a8803f'; g.lineWidth = 8; g.strokeRect(4, 4, 376, 88);
+  g.fillStyle = '#4a3420';
+  let size = 44;
+  g.font = `600 ${size}px Nunito, system-ui, sans-serif`;
+  while (g.measureText(text).width > 340 && size > 18) { size -= 2; g.font = `600 ${size}px Nunito, system-ui, sans-serif`; }
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(text, 192, 50);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
 }

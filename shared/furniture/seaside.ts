@@ -78,7 +78,7 @@ export const seasideFurniture: FurnitureDef[] = [
     parts: [T([0.82, 0.2, 0.82], [0, 0.4, 0.12], PAL.coral, { role: 'fabric', rot: [90, 0, 0], t: 'stripe', c2: PAL.white, seg: 28 })],
   },
   {
-    id: 'porthole', name: 'Porthole Window', theme: 'seaside', kind: 'wall', size: [2, 3], height: 1.5, light: true, price: 120,
+    id: 'porthole', name: 'Porthole Window', theme: 'fixtures', kind: 'wall', size: [2, 3], height: 1.5, light: true, price: null, boughtBack: 120,
     window: { view: 'sea', panes: [1, 1] },
     desc: 'A brass-rimmed round window. The view is always a calm sea.',
     parts: [

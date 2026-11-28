@@ -1,12 +1,14 @@
 // Room shapes and default layouts. Shapes are data, so a lobby, a café or an
 // L-shaped flat is a new entry here (plus a RoomRecord with kind 'public').
 
-import type { RoomLayout, RoomShape, Rot, WallSegment } from './types';
+import type { Doorway, DoorTo, RoomLayout, RoomShape, Rot, Side, WallSegment } from './types';
 import { villageLayout, villageShape } from './village';
 import { lanternHouseLayout, lanternHouseShape } from './lanternHouse';
-import { HOUSES } from './houses';
+import { HOME_SHAPES, HOUSES } from './houses';
 import { rooftopLayout, rooftopShape } from './rooftop';
 import { balconyShape } from './balcony';
+import { corridorShape } from './corridor';
+import { commonRoomShape } from './commonRoom';
 import { groundMask } from './ground';
 
 export const WALL_ROW_HEIGHT = 0.5;
@@ -38,8 +40,10 @@ export const SHAPES: Record<string, RoomShape> = {
   [lanternHouseShape.id]: lanternHouseShape,
   [rooftopShape.id]: rooftopShape,
   [balconyShape.id]: balconyShape,
+  [corridorShape.id]: corridorShape,
+  [commonRoomShape.id]: commonRoomShape,
   // Player homes, one design per kind of settlement (shared/houses.ts).
-  ...Object.fromEntries(Object.values(HOUSES).map((h) => [h.shape.id, h.shape])),
+  ...Object.fromEntries(HOME_SHAPES.map((s) => [s.id, s])),
   apartment: {
     id: 'apartment',
     name: 'Studio apartment',
@@ -52,6 +56,8 @@ export const SHAPES: Record<string, RoomShape> = {
     wallRows: 6,
     door: { wall: 'n', u: 2, x: 2, z: 0 },
     capacity: 12,
+    // One outside wall, the back: the front is the corridor, and neighbours either side.
+    outside: ['s'],
   },
   // The Court: a garden courtyard in the middle of the block, open to the sky.
   // The north and west walls are the building's facade; the other edges are open.
@@ -99,14 +105,40 @@ export const SHAPES: Record<string, RoomShape> = {
     wallRows: 7,
     door: { wall: 'w', u: 5, x: 0, z: 5 },
     capacity: 30,
+    outside: ['n', 'w', 's', 'e'],
   },
 };
 
 export function isFloorTile(shape: RoomShape, x: number, z: number): boolean {
   if (x < 0 || z < 0 || x >= shape.width || z >= shape.depth) return false;
+  // Upstairs, the stairwell is open to the floor below.
+  if (shape.stairs?.down && stairTiles(shape).some(([sx, sz]) => sx === x && sz === z)) return false;
   if (!shape.mask) return true;
   return shape.mask[z]?.[x] === '#';
 }
+
+/** A flight of stairs climbs a storey over this many tiles. */
+export const STAIR_STEPS = 3;
+const STEP: Record<Side, [number, number]> = { n: [0, -1], s: [0, 1], w: [-1, 0], e: [1, 0] };
+
+/** The tiles a house's stairs stand on, bottom step first; upstairs, the stairwell over them. */
+export function stairTiles(shape: RoomShape): [number, number][] {
+  const s = shape.stairs;
+  if (!s) return [];
+  const [dx, dz] = STEP[s.dir];
+  return Array.from({ length: STAIR_STEPS }, (_, i): [number, number] => [s.x + dx * (i + 1), s.z + dz * (i + 1)]);
+}
+
+/** Upstairs: the landing just beyond the top step, where you go down from. */
+export function stairLanding(shape: RoomShape): [number, number] | null {
+  const s = shape.stairs;
+  if (!s) return null;
+  const [dx, dz] = STEP[s.dir];
+  return [s.x + dx * (STAIR_STEPS + 1), s.z + dz * (STAIR_STEPS + 1)];
+}
+
+/** The way the stairs climb, as a step on the grid. */
+export const stairStep = (dir: Side) => STEP[dir];
 
 // Interior walls block the tile edges they run along, except at their doorways.
 const edgeCache = new WeakMap<RoomShape, Set<string>>();
@@ -142,6 +174,48 @@ export function wallById(shape: RoomShape, id: string): WallSegment | undefined 
   return shape.walls.find((w) => w.id === id);
 }
 
+/** Every door in a room: its front door first, then the rest. */
+export function doorways(shape: RoomShape): Doorway[] {
+  return [shape.door, ...(shape.doors ?? [])];
+}
+
+/** The room's door that leads to `to`, if it has one. */
+export function doorFor(shape: RoomShape, to: DoorTo): Doorway | undefined {
+  return doorways(shape).find((d) => d.to === to);
+}
+
+/** Is this door in the scenery wall along the south or east edge, not a real wall? */
+export const inEdgeWall = (door: Doorway) => door.wall === 's' || door.wall === 'e';
+
+/** Where a door is: the middle of its opening on the edge of the floor (x, z), and the way
+ *  into the room from it (nx, nz). Works for doors in real walls and in the edge walls. */
+export function doorFrame(shape: RoomShape, door: Doorway): { x: number; z: number; nx: number; nz: number } {
+  // Stairs: the edge between the tile you stand on and the steps (or, upstairs, the well),
+  // facing away from them.
+  if (door.wall === 'stairs' && shape.stairs) {
+    const [dx, dz] = STEP[shape.stairs.dir];
+    const [nx, nz] = shape.stairs.down ? [dx, dz] : [-dx, -dz];
+    return { x: door.x + 0.5 - nx * 0.5, z: door.z + 0.5 - nz * 0.5, nx, nz };
+  }
+  const along = door.u + 0.5;
+  if (door.wall === 's') return { x: along, z: shape.depth, nx: 0, nz: -1 };
+  if (door.wall === 'e') return { x: shape.width, z: along, nx: -1, nz: 0 };
+  const wall = wallById(shape, door.wall);
+  if (wall?.axis === 'z') return { x: wall.x, z: wall.z + along, nx: 1, nz: 0 };
+  return { x: (wall?.x ?? 0) + along, z: wall?.z ?? 0, nx: 0, nz: 1 };
+}
+
+/** The floor tile just in front of a door: the one at its slot, inside its side. */
+export function doorTile(shape: RoomShape, wall: string, u: number): [number, number] {
+  if (wall === 'stairs' && shape.stairs) return shape.stairs.down ? stairLanding(shape)! : [shape.stairs.x, shape.stairs.z];
+  if (wall === 's') return [u, shape.depth - 1];
+  if (wall === 'e') return [shape.width - 1, u];
+  const w = wallById(shape, wall);
+  return w?.axis === 'z' ? [w.x, w.z + u] : [(w?.x ?? 0) + u, w?.z ?? 0];
+}
+
+/** How a new player's first home, a city flat in Pebble Court's block, is set out: their
+ *  starter things (STARTER_INVENTORY), the rest in their inventory. */
 export function defaultApartmentLayout(): RoomLayout {
   return {
     floor: 'oak-planks',
@@ -153,7 +227,7 @@ export function defaultApartmentLayout(): RoomLayout {
       { uid: 'lamp1', def: 'shell-lamp', x: 6, z: 2, rot: 0, parent: 'tbl1' },
       { uid: 'stool1', def: 'log-stool', x: 4, z: 5, rot: 2 },
       { uid: 'stool2', def: 'log-stool', x: 5, z: 5, rot: 2 },
-      { uid: 'fern1', def: 'potted-fern', x: 9, z: 0, rot: 0 },
+      { uid: 'fern1', def: 'potted-fern', x: 7, z: 0, rot: 0 },
     ],
     wallItems: [{ uid: 'print1', def: 'botanical-print', wall: 'w', u: 4, v: 3 }],
   };
@@ -177,6 +251,8 @@ export function courtLayout(): RoomLayout {
       it('planter1', 'planter-box', 13, 3), it('planter2', 'planter-box', 5, 12),
       it('birdbath', 'bird-bath', 13, 5),
       it('lemon', 'lemon-tree', 14, 6),
+      // A pine by the pond and clipped box either side of the lobby door.
+      it('pine', 'scots-pine', 15, 9), it('box1', 'box-bush', 1, 2), it('box2', 'box-bush', 1, 4),
     ],
     wallItems: [1, 5, 9, 13].map((u) => ({ uid: `win-n${u}`, def: 'facade-window', wall: 'n', u, v: 4 }))
       .concat([6, 10].map((u) => ({ uid: `win-w${u}`, def: 'facade-window', wall: 'w', u, v: 4 }))),
@@ -190,6 +266,26 @@ export const PUBLIC_LAYOUTS: Record<string, () => RoomLayout> = {
   [villageShape.id]: villageLayout,
   [lanternHouseShape.id]: lanternHouseLayout,
   [rooftopShape.id]: rooftopLayout,
+};
+
+/** Which settlement on the region map each shared space is in (shared/settlements.ts ids).
+ *  The map is how players get about, so every shared space needs a place on it; the rooms
+ *  test checks that. */
+export const PUBLIC_PLACE: Record<string, string> = {
+  // Pebble Court is the city block: its courtyard and its roof.
+  [COURT_ID]: 'marrowgate',
+  [rooftopShape.id]: 'marrowgate',
+  // Willow Lane, with Hearth Bakery, is the market town's high street.
+  [villageShape.id]: 'fernhollow',
+  [lanternHouseShape.id]: 'saltmere',
+};
+
+/** A line about each shared space, for the map's list of places to go. */
+export const PUBLIC_BLURB: Record<string, string> = {
+  [COURT_ID]: 'The shared garden · everyone welcome',
+  [rooftopShape.id]: 'Deckchairs, a telescope and the whole sky',
+  [villageShape.id]: 'Shops, market square and pond walk',
+  [lanternHouseShape.id]: 'Hall, café, library and music room',
 };
 
 /** Items used by defaultApartmentLayout (removed from a new player's inventory). */

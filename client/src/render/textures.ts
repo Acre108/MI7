@@ -79,11 +79,18 @@ function brushStrokes(ctx: CanvasRenderingContext2D, size: number, r: () => numb
 // ---------------------------------------------------------------- furniture part textures
 
 const partCache = new Map<string, THREE.Texture>();
+const twoToneParts = new Set<PartTexture>([
+  'stripe', 'band', 'plaid', 'terrazzo', 'paper', 'squiggle', 'dip-dye',
+  'enamel-bands', 'brushed-rings', 'paint-strokes', 'chalk-border', 'slat-grain', 'blueprint-grid', 'contour-lines', 'marbled',
+  'gingham',
+  'shell-inlay', 'rain-drops', 'fleece', 'crackle', 'ripples', 'feather', 'ember-gloss',
+  'brushed-lines', 'sunburst', 'oak-grain', 'stallboard', 'street-map', 'stars',
+]);
 
 /** Greyscale textures get multiplied by the part colour; two-tone ones carry their own colour. */
 export function partTexture(kind: PartTexture, c: string, c2?: string): { map: THREE.Texture; tinted: boolean } | null {
   if (kind === 'plain' || kind === 'glow') return null;
-  const twoTone = ['stripe', 'band', 'plaid', 'terrazzo', 'paper', 'squiggle', 'dip-dye'].includes(kind);
+  const twoTone = twoToneParts.has(kind);
   const key = `${twoTone ? `${kind}|${c}|${c2}` : kind}|${styleKey()}`;
   let tex = partCache.get(key);
   if (!tex) {
@@ -98,10 +105,271 @@ function drawPart(kind: PartTexture, c: string, c2: string): HTMLCanvasElement {
   const [cv, x] = canvas(S);
   const r = rng(kind.length * 977 + c.charCodeAt(2));
   switch (kind) {
+    case 'shell-inlay': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      brushStrokes(x, S, r, 'grain', .2, [shade(c, -.14)]);
+      chips(x, S, r, [c2, '#d9c8dd', '#d2e1d8', '#fff3df'], 29, 2.5, 8);
+      break;
+    }
+    case 'rain-drops': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      for (let i = 0; i < 34; i++) {
+        const px = 4 + r() * 120, py = 4 + r() * 120, size = 1.5 + r() * 5;
+        x.fillStyle = shade(c, -.11); x.beginPath(); x.ellipse(px, py, size * .72, size, .28, 0, Math.PI * 2); x.fill();
+        x.fillStyle = c2; x.beginPath(); x.ellipse(px - size * .2, py - size * .25, size * .45, size * .52, .28, 0, Math.PI * 2); x.fill();
+      }
+      break;
+    }
+    case 'fleece': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      brushStrokes(x, S, r, 'dab', .34, [c2]);
+      for (let i = 0; i < 230; i++) {
+        x.fillStyle = r() < .8 ? c2 : shade(c, -.07);
+        x.globalAlpha = .2 + r() * .35;
+        x.beginPath(); x.arc(r() * S, r() * S, 1 + r() * 3, 0, Math.PI * 2); x.fill();
+      }
+      x.globalAlpha = 1;
+      break;
+    }
+    case 'crackle': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      brushStrokes(x, S, r, 'wash', .31, [c2, shade(c, .18)]);
+      const points = Array.from({ length: 8 }, (_, row) =>
+        Array.from({ length: 8 }, (_, col): [number, number] => [col * 20 - 5 + (r() - .5) * 15, row * 20 - 5 + (r() - .5) * 15]));
+      x.strokeStyle = c2; x.lineWidth = .85;
+      for (let row = 0; row < points.length - 1; row++) {
+        for (let col = 0; col < points[row].length - 1; col++) {
+          const a = points[row][col], b = points[row][col + 1], down = points[row + 1][col];
+          x.beginPath(); x.moveTo(...a); x.lineTo(...b);
+          x.moveTo(...a); x.lineTo(...down);
+          if (r() < .39) x.lineTo(...b);
+          x.stroke();
+        }
+      }
+      break;
+    }
+    case 'ripples': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      for (let i = -1; i < 9; i++) {
+        for (const [offset, tint, width] of [[0, shade(c, -.09), 4], [3, c2, 2.7]] as const) {
+          x.strokeStyle = tint; x.lineWidth = width;
+          x.beginPath();
+          for (let px = 0; px <= S; px += 2) x.lineTo(px, i * 16 + offset + Math.sin(px * Math.PI / 32 + i * .7) * 5);
+          x.stroke();
+        }
+      }
+      break;
+    }
+    case 'feather': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      x.strokeStyle = c2; x.globalAlpha = .6;
+      for (const [px, py, angle] of [[34, 41, .43], [92, 88, -.6]]) {
+        x.save(); x.translate(px, py); x.rotate(angle);
+        x.lineWidth = 1.8; x.beginPath(); x.moveTo(0, 28); x.quadraticCurveTo(-2, 0, 4, -28); x.stroke();
+        for (let i = 0; i < 10; i++) {
+          const y = 17 - i * 4.1, breadth = 5 + Math.sin((i + 1) / 11 * Math.PI) * 9;
+          x.lineWidth = 1.15; x.beginPath(); x.moveTo(-breadth, y - 7); x.quadraticCurveTo(-6, y - 2, 0, y);
+          x.quadraticCurveTo(breadth * .6, y - 4, breadth, y - 12); x.stroke();
+        }
+        x.restore();
+      }
+      x.globalAlpha = 1;
+      break;
+    }
+    case 'ember-gloss': {
+      const gradient = x.createLinearGradient(0, 0, S, S);
+      gradient.addColorStop(0, c); gradient.addColorStop(.36, c2); gradient.addColorStop(.63, c); gradient.addColorStop(1, shade(c, -.09));
+      x.fillStyle = gradient; x.fillRect(0, 0, S, S);
+      brushStrokes(x, S, r, 'grain', .14, [c2]);
+      break;
+    }
+    case 'brushed-lines': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      for (let i = 0; i < 180; i++) {
+        x.fillStyle = i % 3 ? c2 : shade(c, .19); x.globalAlpha = r() * .36;
+        x.fillRect(r() * S, r() * S, 9 + r() * S, .5 + r());
+      }
+      x.globalAlpha = 1;
+      break;
+    }
+    case 'sunburst': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      x.fillStyle = c2;
+      for (let i = 0; i < 12; i++) {
+        const a = i * Math.PI / 6;
+        x.beginPath();
+        x.moveTo(64 + 23 * Math.cos(a), 64 + 23 * Math.sin(a));
+        x.lineTo(64 + 97 * Math.cos(a - .12), 64 + 97 * Math.sin(a - .12));
+        x.lineTo(64 + 97 * Math.cos(a + .12), 64 + 97 * Math.sin(a + .12)); x.fill();
+      }
+      x.beginPath(); x.arc(64, 64, 17, 0, Math.PI * 2); x.fill();
+      break;
+    }
+    case 'oak-grain':
+    case 'stallboard': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      if (kind === 'stallboard') {
+        for (let row = 0; row < 4; row++) {
+          const y = row * 32, seam = row * 31 % 86 + 14;
+          x.fillStyle = shade(c, (r() - .5) * .12); x.fillRect(0, y + 1, seam, 31);
+          x.fillStyle = c2; x.fillRect(0, y, S, 1.4); x.fillRect(seam, y, 1.6, 32);
+          x.fillRect(seam - 7, y + 9, 14, 5); x.fillRect(seam - 7, y + 21, 14, 5);
+        }
+      }
+      x.strokeStyle = c2;
+      for (let i = 0; i < 36; i++) {
+        const y = r() * S, bend = kind === 'oak-grain' ? 3.4 : 1.25;
+        x.globalAlpha = .15 + r() * .28;
+        x.lineWidth = .5 + r() * 1.8;
+        x.beginPath();
+        for (let px = 0; px <= S; px += 4) x.lineTo(px, y + Math.sin(px * Math.PI / 64 + i) * bend);
+        x.stroke();
+      }
+      x.globalAlpha = 1;
+      break;
+    }
+    case 'street-map': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      x.lineJoin = 'round'; x.lineCap = 'round';
+      const roads = [
+        [[0, 32], [45, 32], [78, 57], [128, 57]], [[15, 0], [15, 62], [35, 81], [35, 128]],
+        [[0, 100], [79, 100], [112, 85], [128, 85]], [[86, 0], [86, 43], [109, 68], [109, 128]],
+      ];
+      for (const [width, tint] of [[7, c2], [3, '#f6f2e7']] as const) {
+        x.strokeStyle = tint; x.lineWidth = width;
+        for (const road of roads) { x.beginPath(); for (const [px, py] of road) x.lineTo(px, py); x.stroke(); }
+      }
+      x.strokeStyle = '#ce756b'; x.lineWidth = 3.2;
+      x.beginPath(); x.moveTo(15, 32); x.lineTo(45, 32); x.lineTo(78, 57); x.lineTo(108, 57); x.stroke();
+      x.fillStyle = '#ce756b';
+      for (const [px, py] of [[15, 32], [108, 57], [35, 100]]) { x.beginPath(); x.arc(px, py, 3.8, 0, Math.PI * 2); x.fill(); }
+      break;
+    }
+    case 'stars': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      x.fillStyle = c2;
+      for (const [px, py, radius] of [[28, 29, 10], [87, 19, 7], [64, 68, 11], [107, 93, 8], [22, 105, 6]]) {
+        x.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const angle = i * Math.PI / 4, edge = i % 2 ? radius * .38 : radius;
+          x.lineTo(px + edge * Math.cos(angle), py + edge * Math.sin(angle));
+        }
+        x.fill();
+      }
+      break;
+    }
     case 'dip-dye': {
       const dye = x.createLinearGradient(0, 0, 0, S);
       dye.addColorStop(0.38, c); dye.addColorStop(0.62, c2);
       x.fillStyle = dye; x.fillRect(0, 0, S, S);
+      break;
+    }
+    case 'enamel-bands': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      x.strokeStyle = c2; x.lineWidth = 5;
+      x.strokeRect(8, 8, S - 16, S - 16);
+      x.strokeStyle = shade(c, -.12); x.lineWidth = 2;
+      x.strokeRect(14, 14, S - 28, S - 28);
+      break;
+    }
+    case 'brushed-rings': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      for (let radius = 3; radius < S * .75; radius += 2) {
+        const groove = radius % 12 === 3;
+        x.strokeStyle = groove ? c2 : shade(c, (r() - .5) * .12);
+        x.globalAlpha = groove ? .51 : .48;
+        x.lineWidth = groove ? 2 : .7;
+        x.beginPath(); x.arc(S / 2, S / 2, radius, 0, Math.PI * 2); x.stroke();
+      }
+      x.globalAlpha = 1;
+      break;
+    }
+    case 'paint-strokes': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      for (const [i, pigment] of [c2, '#7fb8ce', '#cb984c', c2, '#7fb8ce'].entries()) {
+        x.fillStyle = pigment;
+        const px = [12, 52, 9, 63, 41][i], py = [23, 48, 76, 87, 108][i], width = [86, 65, 65, 56, 58][i];
+        paintStroke(x, px, py, width, 17, i % 2 ? 8 : -15);
+        x.fillStyle = shade(pigment, .08);
+        paintStroke(x, px + 4, py + 3, width - 14, 6, i % 2 ? 8 : -15);
+      }
+      noise(x, S, S, 540, r, .08);
+      break;
+    }
+    case 'chalk-border': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      brushStrokes(x, S, r, 'wash', .09, [c2]);
+      x.strokeStyle = c2; x.lineWidth = 1.6; x.lineCap = 'round';
+      for (let side = 0; side < 4; side++) {
+        x.save(); x.translate(S / 2, S / 2); x.rotate(side * Math.PI / 2); x.translate(-S / 2, -S / 2);
+        x.globalAlpha = .71;
+        x.beginPath(); x.moveTo(15, 13); x.quadraticCurveTo(40, 9, 60, 14);
+        x.quadraticCurveTo(88, 18, 114, 11); x.stroke();
+        for (const px of [27, 62, 97]) {
+          x.beginPath();
+          x.moveTo(px - 4, 22); x.lineTo(px + 4, 28); x.moveTo(px + 3, 21); x.lineTo(px - 3, 29);
+          x.stroke();
+        }
+        x.restore();
+      }
+      noise(x, S, S, 400, r, .06);
+      break;
+    }
+    case 'slat-grain': {
+      for (let y = 0; y < S; y += 16) {
+        const slat = x.createLinearGradient(0, y, 0, y + 16);
+        slat.addColorStop(0, c2); slat.addColorStop(.2, shade(c, .07));
+        slat.addColorStop(.52, c); slat.addColorStop(1, c2);
+        x.fillStyle = slat; x.fillRect(0, y, S, 16);
+        x.strokeStyle = shade(c, -.09); x.lineWidth = .6;
+        for (const offset of [5, 8, 11]) {
+          const phase = r() * Math.PI * 2;
+          x.beginPath();
+          for (let px = 0; px <= S; px += 4) x.lineTo(px, y + offset + Math.sin(px * Math.PI / 32 + phase));
+          x.stroke();
+        }
+      }
+      break;
+    }
+    case 'blueprint-grid': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      x.fillStyle = c2;
+      for (let i = 0; i < S; i += 16) {
+        x.globalAlpha = i % 64 ? .48 : .84;
+        const width = i % 64 ? 1 : 2;
+        x.fillRect(i, 0, width, S); x.fillRect(0, i, S, width);
+      }
+      x.globalAlpha = 1;
+      break;
+    }
+    case 'contour-lines': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      x.strokeStyle = c2; x.lineWidth = 1.5;
+      for (const [cx, cy] of [[56, 60], [120, 132]]) {
+        for (let radius = 10; radius <= 65; radius += 9) {
+          x.beginPath();
+          for (let i = 0; i < 48; i++) {
+            const angle = i / 48 * Math.PI * 2;
+            const edge = radius * (1 + .16 * Math.cos(3 * angle) + .09 * Math.sin(5 * angle));
+            x.lineTo(cx + edge * Math.cos(angle), cy + edge * Math.sin(angle) * .77);
+          }
+          x.closePath(); x.stroke();
+        }
+      }
+      noise(x, S, S, 270, r, .06);
+      break;
+    }
+    case 'marbled': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      for (let i = -4; i < 8; i++) {
+        x.strokeStyle = i % 2 ? c2 : shade(c, .15);
+        x.globalAlpha = .25 + r() * .35;
+        x.lineWidth = 2 + r() * 11;
+        x.beginPath();
+        x.moveTo(-8, i * 21); x.bezierCurveTo(38, i * 21 - 22, 54, i * 21 + 60, S + 8, i * 21 + 46);
+        x.stroke();
+      }
+      x.globalAlpha = 1;
       break;
     }
     case 'wood': {
@@ -174,6 +442,14 @@ function drawPart(kind: PartTexture, c: string, c2: string): HTMLCanvasElement {
       x.fillStyle = shade(c, -0.25);
       for (let i = 0; i < S; i += 32) { x.fillRect(i + 22, 0, 3, S); x.fillRect(0, i + 22, S, 3); }
       x.globalAlpha = 1;
+      break;
+    }
+    case 'gingham': {
+      x.fillStyle = c; x.fillRect(0, 0, S, S);
+      x.fillStyle = c2; x.globalAlpha = .6;
+      for (let i = 0; i < S; i += 32) { x.fillRect(i, 0, 16, S); x.fillRect(0, i, S, 16); }
+      x.globalAlpha = 1;
+      noise(x, S, S, 310, r, .04);
       break;
     }
     case 'terrazzo': {

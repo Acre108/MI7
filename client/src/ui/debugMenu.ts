@@ -1,4 +1,5 @@
-// Debug menu for the team: previews of every house, the region map and the showroom.
+// Debug menu for the team: previews of every house, the region map and the showroom, plus
+// this browser's time of day, season, weather and temperature.
 // It shows on the Vite dev server, or anywhere with ?debug in the URL (remembered in this
 // browser until ?debug=off). Open it with the Debug button or the ` key, in the game or on
 // a house preview; ?debug=menu opens it straight away.
@@ -9,6 +10,10 @@ import { SETTLEMENTS } from '../../../shared/settlements';
 import { h } from './dom';
 import { formatClock, minuteOfDay } from '../../../shared/daytime';
 import { setTimeOverride, timeOverride } from '../render/daylight';
+import { live, weatherDebug } from '../render/weatherDebug';
+import { backdropDebug } from '../render/backdrop';
+import { SEASON_LABEL, SEASONS } from '../../../shared/seasons';
+import { FREEZE, seasonAt, WEATHER_KINDS, WEATHER_LABEL, type GroundState, type Season } from '../../../shared/weather';
 
 const KEY = 'pc.debug';
 
@@ -52,12 +57,16 @@ function menuBody() {
   return h('div', { class: 'stack debug-menu' },
     h('p', { class: 'muted-text' }, 'Previews open in a new tab and don’t need the server. Q/E turns them; add &turn=1 to 3 to the address to start turned.'),
     timeOfDay(),
+    seasonSection(),
+    weatherSection(),
+    temperatureSection(),
+    backdropSection(),
     h('h3', null, 'Houses'),
     ...houses,
     h('h3', null, 'Other previews'),
     h('div', { class: 'row tight wrap' },
       link('Region map', '/?settle'),
-      link('Starter studio flat', '/?showroom&house=apartment'),
+      link('Starter flat', '/?showroom&house=starter'),
       link('Furniture showroom', '/?showroom'),
       link('Low-poly region map', '/?settle&style=lowpoly')));
 }
@@ -83,6 +92,90 @@ function timeOfDay() {
     h('div', { class: 'row tight wrap' }, jump('Dawn', 330), jump('Noon', 720), jump('Sunset', 1230), jump('Midnight', 0)));
 }
 
+// ---------------------------------------------------------------- season, weather, temperature
+// Like the time of day, these change only this browser's view; the server's calendar and
+// forecast carry on underneath. Each section shows what's on screen now, refreshed twice
+// a second while the menu is open.
+
+const chip = (label: string, on: boolean, onclick: () => void) =>
+  h('button', { class: `debug-chip${on ? ' on' : ''}`, type: 'button', onclick }, label);
+
+/** Refresh `fn` twice a second until `el` leaves the page. */
+function keepFresh(el: HTMLElement, fn: () => void) {
+  fn();
+  const timer = setInterval(() => { if (!el.isConnected) clearInterval(timer); else fn(); }, 500);
+}
+
+const MID_SEASON: Record<Season, [number, number]> = { spring: [3, 15], summer: [6, 15], autumn: [9, 15], winter: [0, 15] };
+
+/** Pin the season to any day (its look, and how cold it runs), or follow the calendar. */
+function seasonSection() {
+  const readout = h('b', null);
+  const chips = h('div', { class: 'row tight wrap' });
+  const date = h('input', { type: 'date', 'aria-label': 'Preview a date' }) as HTMLInputElement;
+  const pin = (ms: number | null) => { weatherDebug.seasonDate = ms; draw(); };
+  date.addEventListener('change', () => { if (date.value) pin(Date.parse(`${date.value}T12:00:00Z`)); });
+  const draw = () => {
+    const year = new Date().getUTCFullYear();
+    const pinned = weatherDebug.seasonDate;
+    chips.replaceChildren(
+      chip('Follow the calendar', pinned === null, () => pin(null)),
+      ...SEASONS.map((s) => chip(SEASON_LABEL[s], pinned !== null && seasonAt(pinned) === s, () => pin(Date.UTC(year, MID_SEASON[s][0], MID_SEASON[s][1], 12)))));
+    if (pinned !== null) date.value = new Date(pinned).toISOString().slice(0, 10);
+  };
+  draw();
+  const section = h('section', { class: 'stack' }, h('h3', null, 'Season'), h('div', { class: 'row between' }, readout, date), chips);
+  keepFresh(section, () => {
+    const parts = (Object.entries(live.season) as [Season, number][]).sort((a, b) => b[1] - a[1])
+      .map(([s, w]) => (w > 0.995 ? SEASON_LABEL[s] : `${SEASON_LABEL[s]} ${Math.round(w * 100)}%`));
+    readout.textContent = `${parts.join(' · ') || '…'}${weatherDebug.seasonDate === null ? '' : ' (pinned)'}`;
+  });
+  return section;
+}
+
+/** Show any weather on this screen, or follow the forecast. */
+function weatherSection() {
+  const readout = h('b', null);
+  const chips = h('div', { class: 'row tight wrap' });
+  const draw = () => chips.replaceChildren(
+    chip('Follow the forecast', weatherDebug.kind === null, () => { weatherDebug.kind = null; draw(); }),
+    ...WEATHER_KINDS.map((k) => chip(WEATHER_LABEL[k], weatherDebug.kind === k, () => { weatherDebug.kind = k; draw(); })));
+  draw();
+  const section = h('section', { class: 'stack' }, h('h3', null, 'Weather'), readout, chips);
+  keepFresh(section, () => { readout.textContent = `${WEATHER_LABEL[live.kind]}${weatherDebug.kind ? ' (pinned)' : ''}`; });
+  return section;
+}
+
+/** How cold it is (0 mild – 1 bitter), with a slider to pin it, and buttons that push the
+ *  ground straight to frost, ice or snow rather than waiting for it to build. */
+function temperatureSection() {
+  const readout = h('b', null);
+  const ground = h('small', { class: 'muted-text' });
+  const slider = h('input', { type: 'range', min: 0, max: 1, step: 0.01, 'aria-label': 'How cold' }) as HTMLInputElement;
+  slider.addEventListener('input', () => { weatherDebug.cold = Number(slider.value); });
+  const word = (c: number) => c >= FREEZE.ice.forms ? 'Freezing: ponds ice over' : c >= FREEZE.frost.forms ? 'Frosty' : c > 0.42 ? 'Chilly' : c > 0 ? 'Cool' : 'Mild';
+  // Presses add up until the next frame applies them, so two quick presses both count.
+  const set = (g: Partial<GroundState>) => { weatherDebug.ground = { ...weatherDebug.ground, ...g }; };
+  const section = h('section', { class: 'stack' },
+    h('h3', null, 'Temperature'),
+    h('div', { class: 'row between' }, readout,
+      h('button', { class: 'debug-chip', type: 'button', onclick: () => { weatherDebug.cold = null; } }, 'Work it out')),
+    slider, ground,
+    h('div', { class: 'row tight wrap' },
+      chip('Frost now', false, () => set({ frost: 1 })),
+      chip('Freeze ponds', false, () => set({ ice: 1 })),
+      chip('Settle snow', false, () => set({ snow: 1 })),
+      chip('Soak', false, () => set({ wet: 1 })),
+      chip('Clear ground', false, () => set({ wet: 0, snow: 0, frost: 0, ice: 0 }))));
+  keepFresh(section, () => {
+    readout.textContent = `${live.cold.toFixed(2)} · ${word(live.cold)}${weatherDebug.cold === null ? '' : ' (pinned)'}`;
+    if (weatherDebug.cold === null && document.activeElement !== slider) slider.value = String(live.cold);
+    const g = live.ground, pct = (v: number) => `${Math.round(v * 100)}%`;
+    ground.textContent = `Ground: wet ${pct(g.wet)} · snow ${pct(g.snow)} · frost ${pct(g.frost)} · ice ${pct(g.ice)}. Ground changes build up over minutes; the buttons skip ahead.`;
+  });
+  return section;
+}
+
 /** Adds the Debug button and the ` shortcut. Does nothing unless debugging is on. */
 export function installDebugMenu(root: HTMLElement) {
   if (!debugEnabled()) return;
@@ -94,4 +187,18 @@ export function installDebugMenu(root: HTMLElement) {
     if (e.key === '`') { e.preventDefault(); toggleDebugMenu(root); }
     else if (e.key === 'Escape' && panel) toggleDebugMenu(root);
   });
+}
+
+/** The scenery round a balcony: blurred as players see it, sharp to check its geometry, or
+ *  off. Links open balconies in each place, at two addresses each. */
+function backdropSection() {
+  const chips = h('div', { class: 'row tight wrap' });
+  const modes: [typeof backdropDebug.mode, string][] = [['blurred', 'Blurred'], ['sharp', 'Sharp'], ['off', 'Off']];
+  const draw = () => chips.replaceChildren(...modes.map(([m, label]) => chip(label, backdropDebug.mode === m, () => { backdropDebug.mode = m; draw(); })));
+  draw();
+  const links = h('div', { class: 'row tight wrap' }, ...SETTLEMENTS.flatMap((s) => [
+    link(`${s.name}`, `/?showroom&house=balcony&place=${s.id}`),
+    link(`${s.name}, another address`, `/?showroom&house=balcony&place=${s.id}&building=3&bay=0`),
+  ]));
+  return h('section', { class: 'stack' }, h('h3', null, 'Backdrop'), chips, links);
 }

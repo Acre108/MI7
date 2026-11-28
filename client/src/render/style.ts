@@ -4,23 +4,33 @@
 // Geometry, material and texture caches include `styleKey()` in their keys, so the
 // styles can sit side by side and switching only needs a scene rebuild.
 
-import { combinationOutcome, QUIZ_COMBINATIONS } from '../../../shared/quizCombinations';
+import { avatarShapeForTraits, type AvatarShape } from '../../../shared/quizCombinations';
 import { PAL } from '../../../shared/furniture/parts';
 
 export type RenderMode = 'classic' | 'lowpoly' | 'illustrative';
 const params = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
 export const illustrativeEdge = params?.get('edge') === 'graphic' ? 'graphic' : 'soft';
-export const illustrative = () => style.mode === 'illustrative';
+export const illustrative = () => renderMode() === 'illustrative';
 export const gouache = () => illustrative() && params?.get('paint') !== 'off';
-const kikiBouba = QUIZ_COMBINATIONS.find(combo => combo.id === 'kiki-bouba')!;
-let shapeResult: string | null = null;
-export const kikiEdges = () => lowPoly() && shapeResult === 'Kiki';
-export const boubaCurves = () => !lowPoly() && shapeResult === 'Bouba';
+let shapeResult: AvatarShape | null = null;
+let avatarStyle: { shape: AvatarShape | null; mode: RenderMode } | undefined;
+const renderMode = () => avatarStyle?.mode ?? style.mode;
+const renderShape = () => avatarStyle ? avatarStyle.shape : shapeResult;
+export const kikiEdges = () => lowPoly() && renderShape() === 'kiki';
+export const boubaCurves = () => !lowPoly() && renderShape() === 'bouba';
+
+/** Apply the avatar's style while building its meshes. Model caches use the same scope. */
+export function withAvatarStyle<T>(shape: AvatarShape | null, build: () => T): T {
+  const previous = avatarStyle;
+  const mode = shape === 'kiki' ? 'lowpoly' : shape === 'bouba' && style.mode === 'lowpoly' ? 'classic' : style.mode;
+  avatarStyle = { shape, mode };
+  try { return build(); } finally { avatarStyle = previous; }
+}
 
 /** A profile update needs a rebuild only when it changes the active silhouette. */
 export function setShapeTraits(traits: Record<string, string> = {}) {
   const before = styleKey();
-  shapeResult = combinationOutcome(kikiBouba, traits);
+  shapeResult = avatarShapeForTraits(traits);
   return before !== styleKey();
 }
 
@@ -48,7 +58,7 @@ const STORE_KEY = 'pc.renderStyle';
   if (requested === 'classic' || requested === 'lowpoly' || requested === 'illustrative') style.mode = requested;
 }
 
-export const lowPoly = () => style.mode === 'lowpoly';
+export const lowPoly = () => renderMode() === 'lowpoly';
 
 /** Switch the look and remember it in this browser. The caller rebuilds the scene. */
 export function setRenderMode(mode: RenderMode) {
@@ -67,7 +77,7 @@ export function styleKey() {
  *  so the knitted rug and the sofa can share a catalogue colour but part ways here. */
 export function tone(hex: string, texture?: string) {
   if (illustrative()) return illustrativePalette[hex.toLowerCase()] ?? hex;
-  if (style.mode !== 'lowpoly') return hex;
+  if (!lowPoly()) return hex;
   const h = hex.toLowerCase();
   return style.recolor[`${h}|${texture ?? 'plain'}`] ?? style.recolor[h] ?? hex;
 }

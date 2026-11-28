@@ -1,5 +1,7 @@
 import { B, S } from './furniture/parts';
 import { fourLettersGarments } from './fourLettersClothing';
+import { starSignGarments } from './starSignClothing';
+import { personaGarments } from './personaClothing';
 import type { Part } from './types';
 import { umbrellaGarments } from './umbrellas';
 import type { Season } from './weather';
@@ -18,6 +20,8 @@ export type Garment = { id: string; name: string; availability: Availability } &
   | { slot: 'top'; recipe: 'tee' | 'hoodie' | 'stripe' | 'pinafore' }
   | { slot: 'bottom'; recipe: 'trousers' | 'shorts' | 'skirt' }
   | { slot: 'neck' | 'hat'; parts: readonly Part[] }
+  | { slot: 'feet'; parts: readonly Part[] }
+  | { slot: 'outfit'; color: string; accent: string; topParts: readonly Part[]; hatParts: readonly Part[] }
   /** Canopy parts sit on the top of the shaft so the canopy can fold. `tintDome` recolours
    *  the dome (the first canopy part) to the wearer's top. */
   | { slot: 'umbrella'; desc: string; canopy: readonly Part[]; tintDome?: boolean }
@@ -55,6 +59,8 @@ export const GARMENTS = [
     ],
   },
   ...fourLettersGarments,
+  ...starSignGarments,
+  ...personaGarments,
   ...umbrellaGarments,
 ] as const satisfies readonly Garment[];
 
@@ -64,7 +70,10 @@ export const TOPS = GARMENTS.filter(g => g.slot === 'top');
 export const BOTTOMS = GARMENTS.filter(g => g.slot === 'bottom');
 export const NECKWEAR = GARMENTS.filter(g => g.slot === 'neck');
 export const HATS = GARMENTS.filter(g => g.slot === 'hat');
+export const FOOTWEAR = GARMENTS.filter(g => g.slot === 'feet');
+export const OUTFITS = GARMENTS.filter(g => g.slot === 'outfit');
 export const UMBRELLAS = GARMENTS.filter(g => g.slot === 'umbrella');
+export const GARMENT_FINISH_SLOTS = ['top', 'bottom', 'neck', 'feet', 'outfit'] as const;
 
 /** The umbrella a look carries: the chosen one, the free Everyday Brolly when none is
  *  chosen, or null for "None". */

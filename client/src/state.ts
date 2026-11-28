@@ -3,6 +3,9 @@
 
 import { SHAPES } from '../../shared/rooms';
 import type { WeatherState } from '../../shared/weather';
+import type { SnowmanState } from '../../shared/snowman';
+import type { SeenWindow } from '../../shared/balcony';
+import type { Link } from '../../shared/links';
 import type { ChatMessage, GuestbookPost, Occupant, Reward, RoomLayout, RoomRecord, RoomShape, UserProfile, AvatarLook } from '../../shared/types';
 
 type Events = {
@@ -23,6 +26,8 @@ type Events = {
   friends: null;
   reward: Reward;
   weather: WeatherState;
+  snowman: SnowmanState | null;
+  windows: SeenWindow[];
 };
 
 class Emitter<E extends Record<string, any>> {
@@ -55,6 +60,14 @@ export class GameState extends Emitter<Events> {
   weather: WeatherState | null = null;
 
   setWeather(w: WeatherState) { this.weather = w; this.emit('weather', w); }
+  /** The current room's snowman, if one is standing. */
+  snowman: SnowmanState | null = null;
+  setSnowman(s: SnowmanState | null) { this.snowman = s; this.emit('snowman', s); }
+  /** On a balcony, the home's windows in the wall behind it. */
+  windows: SeenWindow[] = [];
+  /** Where this room's doors lead (shared/links.ts), set on entry. */
+  links: Link[] = [];
+  setWindows(w: SeenWindow[]) { this.windows = w; this.emit('windows', w); }
 
   get isOwner() { return !!this.room && this.room.ownerId === this.you; }
 

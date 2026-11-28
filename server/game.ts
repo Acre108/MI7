@@ -6,22 +6,28 @@ import { FURNITURE, MATERIALS } from '../shared/catalogue';
 import { filterText } from '../shared/filter';
 import { findPath, positionAlong } from '../shared/pathfinding';
 import {
-  blockedTiles, checkFloor, checkWall, childrenOf, newUid, relocateChildren, seatAt,
+  blockedTiles, cells, checkFloor, checkWall, childrenOf, coveredTiles, newUid, onFixture, relocateChildren, seatAt, wallFixtures,
 } from '../shared/placement';
 import { CHAT_MAX, GUESTBOOK_MAX, WALK_SPEED, type Op, type Requests, type RoomSnapshot, type ServerEvent } from '../shared/protocol';
 import { PETS, PET_LIMIT } from '../shared/pets';
 import { petObstacles, RoomPets } from './pets';
-import { isFloorTile, layoutItemCounts, PUBLIC_LAYOUTS, SHAPES } from '../shared/rooms';
-import { seasonAt, weatherAt, weatherMix, weatherSlotAt, type WeatherOptions } from '../shared/weather';
+import { DOOR_ROWS, doorFor, doorFrame, doorways, isFloorTile, layoutItemCounts, PUBLIC_LAYOUTS, PUBLIC_PLACE, SHAPES } from '../shared/rooms';
+import { groundAt, NO_GROUND, seasonAt, weatherAt, weatherMix, weatherSlotAt, type GroundState, type WeatherOptions } from '../shared/weather';
+import { dress, dressError, SNOWMAN, snowmanDone, snowmanInTheWay, type SnowmanSlot, type SnowmanState } from '../shared/snowman';
 import { FINISHES, fitsFurniture, validGarmentFinishes } from '../shared/finishes';
 import { ownsLook, validLook } from '../shared/avatar';
-import { SETTLEMENT, settleError, type SettlementDef } from '../shared/settlements';
-import { HOUSES } from '../shared/houses';
-import { BALCONY_SHAPE_ID, balconyHome, balconyIdFor, balconyLayout } from '../shared/balcony';
-import type { Access, ChatMessage, DirectoryEntry, Occupant, PlacedItem, RoomRecord, RoomShape, Rot } from '../shared/types';
+import { avatarShapeForTraits } from '../shared/quizCombinations';
+import { SETTLEMENT, SETTLEMENTS, settleError, type SettlementDef } from '../shared/settlements';
+import { homeDesign, houseOfShape, HOUSES, shapeForSide } from '../shared/houses';
+import { arrivalDoor, LINK_LABEL, PANEL, type Link } from '../shared/links';
+import { CORRIDOR_SHAPE_ID, corridorAddress, corridorIdFor, corridorLayout } from '../shared/corridor';
+import { COMMON_ROOM_SHAPE_ID, commonRoomIdFor, commonRoomLayout, commonRoomPlace } from '../shared/commonRoom';
+import { ANNEX_KINDS, annexIdFor, annexOf, balconyHome, balconyIdFor, balconyLayout, balconyShape, windowsSeenFrom, type AnnexKind, type SeenWindow } from '../shared/balcony';
+import { floorOf, floorsIn, freeAddress, hasFlats, sameAddress, STARTER_PLACE, type Address } from '../shared/backdrops';
+import type { Access, ChatMessage, DirectoryEntry, Occupant, PlacedItem, RoomLayout, RoomRecord, RoomShape, Rot } from '../shared/types';
 import { answerQuiz, markPlaySeen, playerQuizResults, quizList, seedPlaySeen, settleRewards, startQuiz, stripKeepsakes, submitPersona, type LostKeepsakes } from './activities';
 import { GAME_HANDLERS, GAME_OPS, releasePlayer, sweepSessions, type GameOp, type Player } from './minigames';
-import { buy, takeItem, addItem, toProfile } from './economy';
+import { buy, takeItem, addItem, toProfile, giveBack, buyBack } from './economy';
 import { limits } from './ratelimit';
 import type { Store, UserRow } from './store';
 
@@ -67,11 +73,24 @@ export class Game {
   private ticker: ReturnType<typeof setInterval>;
   private weatherSince = 0;
   private nextStrike = 0;
+  /** One snowman per outdoor room while the snow lasts (shared/snowman.ts). Not saved. */
+  private snowmen = new Map<string, SnowmanState>();
+  private lastRoll = new Map<string, number>();
+  private groundCache = { at: 0, ground: NO_GROUND as GroundState };
+  /** The settled snow and so on right now (replayed from the forecast, cached for 15 s).
+   *  Tests replace it to make it snow. */
+  groundNow = (now: number): GroundState => {
+    if (now - this.groundCache.at > 15_000) this.groundCache = { at: now, ground: groundAt(now, this.weather) };
+    return this.groundCache.ground;
+  };
 
   constructor(private store: Store, private weather: WeatherOptions = { seed: 'pebble-court' }) {
     for (const [id, layout] of Object.entries(PUBLIC_LAYOUTS)) this.ensurePublicRoom(id, layout);
+    for (const s of SETTLEMENTS) this.ensureCommonRoom(s);
+    this.assignAddresses();
     this.onTick.push((now) => this.weatherTick(now));
     this.onTick.push((now) => sweepSessions(now)); // release minigames whose player went quiet
+    this.onTick.push((now) => this.snowmanTick(now));
     this.onTick.push((now, rooms) => {
       for (const r of rooms.values()) if (r.occupants.size) r.pets.update(r.shape, r.record.layout, now, false, motion =>
         this.broadcast(r, { t: motion.path.length ? 'pet.move' : 'pet.idle', roomId: r.record.id, motion }));
@@ -86,6 +105,17 @@ export class Game {
   }
 
   stop() { clearInterval(this.ticker); }
+
+  /** Every place's Common Room, the social space its residents share (shared/commonRoom.ts). */
+  private ensureCommonRoom(place: SettlementDef) {
+    const id = commonRoomIdFor(place.id);
+    if (this.store.room(id)) return;
+    this.store.saveRoom({
+      id, kind: 'public', ownerId: null, ownerName: 'Everyone', name: `${place.name} Common Room`,
+      shape: COMMON_ROOM_SHAPE_ID, access: 'open', layout: commonRoomLayout(), createdAt: Date.now(),
+      address: { place: place.id, building: 0, bay: 0 },
+    });
+  }
 
   private ensurePublicRoom(id: string, layout: () => RoomRecord['layout']) {
     if (this.store.room(id)) return;
@@ -134,8 +164,11 @@ export class Game {
     const lostAny = lost.items.length + lost.garments.length + lost.finishes.length > 0;
     if (lostAny) this.clearKeepsakes(c, lost);
     const earnedAny = [reward.items, reward.garments, reward.finishes, reward.bonusItems].some(list => list?.length);
-    if (seedPlaySeen(user.data) || earnedAny || lostAny) this.store.saveUserData(user.id, user.data);
+    // Windows the player bought when they were furniture are bought back.
+    const boughtBack = buyBack(user.data);
+    if (seedPlaySeen(user.data) || earnedAny || lostAny || boughtBack) this.store.saveUserData(user.id, user.data);
     this.send(c, { t: 'welcome', profile: toProfile(user), blocked: [...c.blocked], serverTime: Date.now() });
+    if (boughtBack) this.send(c, { t: 'notice', text: `Windows are part of the building now. The ones you had were bought back for ${boughtBack} pebbles.`, tone: 'good' });
 
     ws.on('message', async (raw) => {
       let id = 0;
@@ -197,27 +230,195 @@ export class Game {
   private loadRoom(id: string): LiveRoom | null {
     let room = this.rooms.get(id);
     if (room) return room;
-    const record = this.store.room(id) ?? this.newBalcony(id);
+    const record = this.store.room(id) ?? this.newAnnex(id) ?? this.newCorridor(id);
     if (!record) return null;
+    this.settleAddress(record);
     const shape = SHAPES[record.shape];
     if (!shape) return null;
+    this.fitLayout(record, shape);
+    this.retireBalcony(record);
     room = { record, shape, occupants: new Map(), pets: new RoomPets() };
     room.pets.update(shape, record.layout, Date.now(), true, () => {});
     this.rooms.set(id, room);
     return room;
   }
 
-  /** Every home has a balcony, made the first time anyone steps out onto it. */
-  private newBalcony(id: string): RoomRecord | null {
-    const homeId = balconyHome(id);
-    const home = homeId ? this.store.room(homeId) : null;
-    if (!home || home.kind !== 'apartment' || !home.ownerId) return null;
+  // ------------------------------------------------------------ addresses
+  // Every home has a place on its street (shared/backdrops.ts), which its balcony looks out
+  // from. No two homes in a place share one; moving house gives a new one.
+
+  /** Give homes saved before addresses existed theirs, oldest first, so long-standing
+   *  residents get the low numbers. */
+  private assignAddresses() {
+    const homes = this.store.allRooms().filter((r) => r.kind === 'apartment' && !r.address)
+      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+    if (!homes.length) return;
+    const places = this.store.settlementsOf(homes.flatMap((h) => (h.ownerId ? [h.ownerId] : [])));
+    const taken = new Map<string, Address[]>();
+    for (const home of homes) {
+      const place = (home.ownerId && places[home.ownerId]) || STARTER_PLACE;
+      let list = taken.get(place);
+      if (!list) taken.set(place, list = this.store.addressesIn(place).map((t) => t.address));
+      home.address = freeAddress(place, list);
+      home.shape = shapeForSide(home.shape, home.address.side);
+      list.push(home.address);
+      this.store.saveRoom(home);
+    }
+  }
+
+  /** The lowest free address in a place, ignoring the home `except` (which is leaving it). */
+  private nextAddress(place: string, except?: string): Address {
+    return freeAddress(place, this.store.addressesIn(place).filter((t) => t.id !== except).map((t) => t.address));
+  }
+
+  /** Make sure a home has its address, and a balcony its home's. Live records are updated
+   *  in place, so a later save of the room keeps it. */
+  private settleAddress(record: RoomRecord) {
+    if (record.kind === 'apartment' && !record.address) {
+      const place = (record.ownerId && this.store.settlementsOf([record.ownerId])[record.ownerId]) || STARTER_PLACE;
+      record.address = this.nextAddress(place, record.id);
+      record.shape = shapeForSide(record.shape, record.address.side);
+      this.store.saveRoom(record);
+    } else if (record.kind === 'apartment' && record.shape !== shapeForSide(record.shape, record.address?.side)) {
+      // A flat faces the side of the block its address is on.
+      record.shape = shapeForSide(record.shape, record.address?.side);
+      this.store.saveRoom(record);
+    } else if (annexOf(record.id)) {
+      const homeId = annexOf(record.id)!.home;
+      const home = homeId ? this.rooms.get(homeId)?.record ?? this.store.room(homeId) : null;
+      if (!home) return;
+      this.settleAddress(home);
+      if (!sameAddress(home.address, record.address)) {
+        record.address = home.address;
+        this.store.saveRoom(record);
+      }
+    }
+  }
+
+  /** Make a saved room fit its shape as it is now. Rooms change: doors and windows get built,
+   *  houses are redesigned, partitions move. Every piece is placed again in order, parents
+   *  before what stands on them, with the same rules as placing it by hand. Whatever no
+   *  longer fits goes back to the owner's inventory, with anything standing on it. Pieces no
+   *  longer sold, such as windows placed when they were furniture, are bought back
+   *  (economy.ts: giveBack). A shared room has no owner, so its pieces just go. */
+  private fitLayout(record: RoomRecord, shape: RoomShape) {
+    const extra = this.balconyWindows(record.id);
+    const { items, wallItems } = record.layout;
+    const placed: RoomLayout = { ...record.layout, items: [], wallItems: [] };
+    const moved: { def: string }[] = [];
+    // Floor pieces: a piece goes in once what it stands on has, or goes if that went.
+    let pending = [...items];
+    while (pending.length) {
+      const next: PlacedItem[] = [];
+      for (const it of pending) {
+        if (it.parent && !placed.items.some((p) => p.uid === it.parent)) {
+          if (pending.some((p) => p.uid === it.parent)) next.push(it);
+          else moved.push(it);
+          continue;
+        }
+        if (checkFloor(shape, placed, it).ok) placed.items.push(it);
+        else moved.push(it);
+      }
+      if (next.length === pending.length) { moved.push(...next); break; }
+      pending = next;
+    }
+    for (const it of wallItems) {
+      if (checkWall(shape, placed, it, undefined, extra).ok) placed.wallItems.push(it);
+      else moved.push(it);
+    }
+    if (!moved.length) return;
+    record.layout = placed;
+    const owner = record.ownerId ? this.clients.get(record.ownerId) : undefined;
+    const row = owner || !record.ownerId ? null : this.store.userById(record.ownerId);
+    const data = structuredClone(owner?.user.data ?? row?.data);
+    if (!data || !record.ownerId) { this.store.saveRoom(record); return; }
+    const pebbles = moved.reduce((sum, it) => sum + giveBack(data, it.def), 0);
+    this.store.saveUserWithRoom(record.ownerId, data, record);
+    if (!owner) return;
+    owner.user.data = data;
+    this.send(owner, { t: 'profile', profile: toProfile(owner.user) });
+    const back = moved.length - moved.filter((it) => FURNITURE[it.def]?.boughtBack !== undefined).length;
+    if (back) this.send(owner, { t: 'notice', text: `Your home has changed: ${back === 1 ? 'a piece that no longer fits is' : `${back} pieces that no longer fit are`} back in your inventory.`, tone: 'info' });
+    if (pebbles) this.send(owner, { t: 'notice', text: `Windows are part of the building now. Yours were bought back for ${pebbles} pebbles.`, tone: 'good' });
+  }
+
+  /** A city building's corridor, made the first time anyone needs it. Only places whose homes
+   *  are flats have them. Nobody owns it. */
+  private newCorridor(id: string): RoomRecord | null {
+    const at = corridorAddress(id);
+    if (!at || !hasFlats(at.place) || !floorsIn(at.place).includes(at.floor)) return null;
+    const street = Object.hasOwn(SETTLEMENT, at.place) ? SETTLEMENT[at.place].name : 'Pebble Court';
     const record: RoomRecord = {
-      id, kind: 'balcony', ownerId: home.ownerId, ownerName: home.ownerName, name: `${home.ownerName}'s balcony`,
-      shape: BALCONY_SHAPE_ID, access: home.access, layout: balconyLayout(), createdAt: Date.now(),
+      id, kind: 'corridor', ownerId: null, ownerName: 'Residents', name: `${street}, No. ${at.building + 1} · Floor ${at.floor}`,
+      shape: CORRIDOR_SHAPE_ID, access: 'open', layout: corridorLayout(), createdAt: Date.now(),
+      address: { place: at.place, building: at.building, bay: 0, floor: at.floor },
     };
     this.store.saveRoom(record);
     return record;
+  }
+
+  /** The home at an address, if anyone lives there. */
+  private homeAt(a: Address): RoomRecord | null {
+    const hit = this.store.addressesIn(a.place).find((t) => sameAddress(t.address, a));
+    return hit ? this.rooms.get(hit.id)?.record ?? this.store.room(hit.id) : null;
+  }
+
+  /** May this player go into a home? The same rules as accessError, short of loading it. */
+  private homeOpenTo(c: Client, r: RoomRecord): boolean {
+    if (r.ownerId === c.user.id) return true;
+    if (r.ownerId && this.store.blocked(r.ownerId).includes(c.user.id)) return false;
+    if ((this.bans.get(`${r.id}:${c.user.id}`) ?? 0) > Date.now()) return false;
+    if (r.access === 'locked') return false;
+    if (r.access === 'friends') return !!r.ownerId && this.store.areFriends(r.ownerId, c.user.id);
+    return true;
+  }
+
+  /** Every home has a balcony, made the first time anyone steps out onto it. */
+  private newAnnex(id: string): RoomRecord | null {
+    const annex = annexOf(id);
+    const home = annex ? this.rooms.get(annex.home)?.record ?? this.store.room(annex.home) : null;
+    if (!annex || !home || home.kind !== 'apartment' || !home.ownerId) return null;
+    const shape = this.annexShape(home, annex.kind);
+    if (!shape) return null;
+    const name = annex.kind === 'balcony' ? 'balcony' : annex.kind === 'upstairs' ? 'upstairs' : shape.name.toLowerCase();
+    const record: RoomRecord = {
+      id, kind: annex.kind, ownerId: home.ownerId, ownerName: home.ownerName, name: `${home.ownerName}'s ${name}`,
+      shape: shape.id, access: home.access, createdAt: Date.now(), ...(home.address ? { address: home.address } : {}),
+      // What's indoors upstairs takes the home's floor and walls; outdoors starts bare.
+      layout: annex.kind === 'upstairs' ? { floor: home.layout.floor, wall: home.layout.wall, items: [], wallItems: [] } : balconyLayout(),
+    };
+    this.store.saveRoom(record);
+    return record;
+  }
+
+  /** The shape of a home's balcony, garden or upstairs, or null if it has none: a house has a
+   *  garden and an upstairs, a flat a balcony, a terraced house a balcony off its upstairs. */
+  private annexShape(home: RoomRecord, kind: AnnexKind): RoomShape | null {
+    const house = houseOfShape(home.shape);
+    if (kind === 'garden') return house?.garden ?? null;
+    if (kind === 'upstairs') return house?.upstairs?.shape ?? null;
+    // Every home has a balcony but the houses that gave theirs up for a garden (and the starter studio has one without a door).
+    if (!house) return balconyShape;
+    return [house.shape, house.back?.shape, house.upstairs?.shape].some((s) => s && doorFor(s, 'balcony')) ? balconyShape : null;
+  }
+
+  /** Cottages and farmhouses gave up their balconies for a garden: anything left on one goes
+   *  back to the owner's inventory, once. */
+  private retireBalcony(home: RoomRecord) {
+    if (home.kind !== 'apartment' || !home.ownerId || this.annexShape(home, 'balcony')) return;
+    const id = balconyIdFor(home.id);
+    const balcony = this.rooms.get(id)?.record ?? this.store.room(id);
+    if (!balcony || !(balcony.layout.items.length + balcony.layout.wallItems.length)) return;
+    const owner = this.clients.get(home.ownerId);
+    const data = structuredClone(owner?.user.data ?? this.store.userById(home.ownerId)?.data);
+    if (!data) return;
+    for (const it of [...balcony.layout.items, ...balcony.layout.wallItems]) giveBack(data, it.def);
+    balcony.layout = balconyLayout();
+    this.store.saveUserWithRoom(home.ownerId, data, balcony);
+    if (!owner) return;
+    owner.user.data = data;
+    this.send(owner, { t: 'profile', profile: toProfile(owner.user) });
+    this.send(owner, { t: 'notice', text: 'Your home has a garden now. What was on your balcony is back in your inventory.', tone: 'info' });
   }
 
   private currentRoom(c: Client): LiveRoom {
@@ -251,6 +452,7 @@ export class Game {
     const pos = positionAlong(o.from, o.path, WALK_SPEED, now - o.start);
     return {
       userId: o.userId, name: u?.username ?? '?', avatar: u!.data.avatar,
+      avatarShape: avatarShapeForTraits(u?.data.traits),
       x: pos.done ? pos.tile[0] : o.from[0], z: pos.done ? pos.tile[1] : o.from[1],
       path: pos.done ? [] : o.path, pathStart: o.start, facing: o.facing, state: o.state, sitY: o.sit?.y,
       traits: u && (u.data.traitsPublic ?? true) ? u.data.traits ?? {} : {},
@@ -260,6 +462,52 @@ export class Game {
   private tileNow(o: LiveOccupant): [number, number] {
     const pos = positionAlong(o.from, o.path, WALK_SPEED, Date.now() - o.start);
     return pos.done ? pos.tile : pos.next!;
+  }
+
+  /** Tiles nobody can walk onto: furniture, plus the room's snowman. */
+  private blocked(room: LiveRoom): Set<string> {
+    const tiles = blockedTiles(room.shape, room.record.layout);
+    const s = this.snowmen.get(room.record.id);
+    if (s) tiles.add(`${s.x},${s.z}`);
+    return tiles;
+  }
+
+  // ------------------------------------------------------------ snowmen
+  /** Once the settled snow thaws, snowmen melt away over SNOWMAN.meltSeconds. Rooms see
+   *  each step of the melt, and the snowman's end. */
+  private snowmanTick(now: number) {
+    if (!this.snowmen.size) return;
+    const thawing = this.groundNow(now).snow < SNOWMAN.meltBelow;
+    for (const [roomId, s] of this.snowmen) {
+      const before = s.melt;
+      s.melt = thawing ? Math.min(1, s.melt + 1 / SNOWMAN.meltSeconds) : Math.max(0, s.melt - 0.5 / SNOWMAN.meltSeconds);
+      const live = this.rooms.get(roomId);
+      if (s.melt >= 1) {
+        this.snowmen.delete(roomId);
+        if (live) {
+          this.broadcast(live, { t: 'snowman', roomId, snowman: null });
+          this.systemChat(live, 'The snowman has melted away.');
+        }
+      } else if (live && Math.floor(before * 20) !== Math.floor(s.melt * 20)) {
+        this.broadcast(live, { t: 'snowman', roomId, snowman: s });
+      }
+    }
+  }
+
+  /** Where a new snowman goes: the open tile beside the builder that best faces the way
+   *  they're looking, out in the open (not under cover) and not the doorway. */
+  private snowmanSpot(room: LiveRoom, o: LiveOccupant): [number, number] | null {
+    const [x, z] = this.tileNow(o);
+    const blocked = this.blocked(room);
+    const covered = coveredTiles(room.shape, room.record.layout);
+    const door = room.shape.door;
+    const ahead: [number, number] = [Math.sin(o.facing), Math.cos(o.facing)];
+    const spots = ([[1, 0], [-1, 0], [0, 1], [0, -1]] as [number, number][])
+      .sort((a, b) => (b[0] * ahead[0] + b[1] * ahead[1]) - (a[0] * ahead[0] + a[1] * ahead[1]))
+      .map(([dx, dz]): [number, number] => [x + dx, z + dz])
+      .filter(([tx, tz]) => isFloorTile(room.shape, tx, tz) && !blocked.has(`${tx},${tz}`) && !covered.has(`${tx},${tz}`) && !(tx === door.x && tz === door.z)
+        && ![...room.occupants.values()].some((other) => { const t = this.tileNow(other); return t[0] === tx && t[1] === tz; }));
+    return spots[0] ?? null;
   }
 
   private leaveRoom(c: Client) {
@@ -277,19 +525,67 @@ export class Game {
     if (!room) err('That room does not exist');
     const blockedReason = this.accessError(c, room!);
     if (blockedReason) err(blockedReason);
+    const cameFrom = c.roomId;
     if (c.roomId !== roomId) this.leaveRoom(c);
     const r = room!;
-    const door = r.shape.door;
+    // You come in through the door that leads back where you came from, or the front door.
+    const links = this.linksFor(c, r);
+    const door = arrivalDoor(links, cameFrom, r.shape.door);
     const occ: LiveOccupant = { userId: c.user.id, from: [door.x, door.z], path: [], start: Date.now(), facing: 0, state: 'stand' };
     // Step one tile in from the door so arrivals don't stack in the doorway.
-    const inward: [number, number] = door.wall === 'n' ? [door.x, door.z + 1] : [door.x + 1, door.z];
-    const step = findPath(r.shape, blockedTiles(r.shape, r.record.layout), [door.x, door.z], inward);
+    const f = doorFrame(r.shape, door);
+    const inward: [number, number] = [door.x + f.nx, door.z + f.nz];
+    const step = findPath(r.shape, this.blocked(r), [door.x, door.z], inward);
     if (step) occ.path = step;
     r.occupants.set(c.user.id, occ);
     c.roomId = r.record.id;
     this.broadcast(r, { t: 'presence.join', occupant: this.occupantView(r, occ) }, (o) => o !== c);
     const visible = [...r.occupants.values()].map((o) => this.occupantView(r, o));
-    return { room: r.record, pets: [...r.pets.motions.values()], occupants: visible, you: c.user.id, serverTime: Date.now(), weather: weatherAt(Date.now(), this.weather) };
+    return { room: r.record, pets: [...r.pets.motions.values()], occupants: visible, you: c.user.id, serverTime: Date.now(), weather: weatherAt(Date.now(), this.weather), snowman: this.snowmen.get(r.record.id) ?? null, windows: this.balconyWindows(r.record.id), links };
+  }
+
+  /** Where this room's doors lead, for this player (shared/links.ts). */
+  private linksFor(c: Client, r: LiveRoom): Link[] {
+    const out: Link[] = [];
+    const home = r.record.kind === 'apartment' ? r.record.id : annexOf(r.record.id)?.home ?? null;
+    for (const door of doorways(r.shape)) {
+      const kind = door.to ?? (r.record.kind === 'apartment' ? 'out' : null);
+      if (!kind) continue;
+      const link = (to: string, label = LINK_LABEL[kind], locked = false) => out.push({ door, to, kind, label, ...(locked ? { locked } : {}) });
+      if (kind === 'out' || kind === 'lift') link(PANEL);
+      else if (kind === 'balcony' && home) link(balconyIdFor(home));
+      else if ((kind === 'garden' || kind === 'upstairs') && home) link(annexIdFor(home, kind));
+      else if (kind === 'downstairs' && home) link(home);
+      else if (kind === 'home' && home) link(this.balconyDoorRoom(r.record, home));
+      else if (kind === 'corridor' && r.record.address) link(corridorIdFor(r.record.address));
+      else if (kind === 'flat' && door.flat && r.record.address) {
+        // A corridor's door opens into whoever lives in that bay, on their terms. An empty
+        // flat's door stays shut.
+        const at = r.record.address;
+        const flat = this.homeAt({ place: at.place, building: at.building, bay: door.flat.bay, floor: floorOf(at), ...(door.flat.side === 'back' ? { side: 'back' } : {}) });
+        if (flat) link(flat.id, flat.name, !this.homeOpenTo(c, flat));
+      }
+    }
+    return out;
+  }
+
+  /** Back in from a balcony or garden: into the room whose door it is (a terraced house's
+   *  balcony is off its upstairs). */
+  private balconyDoorRoom(record: RoomRecord, home: string): string {
+    if (annexOf(record.id)?.kind !== 'balcony') return home;
+    const homeRec = this.rooms.get(home)?.record ?? this.store.room(home);
+    const up = homeRec && houseOfShape(homeRec.shape)?.upstairs?.shape;
+    return up && doorFor(up, 'balcony') && !doorFor(SHAPES[homeRec.shape], 'balcony') ? annexIdFor(home, 'upstairs') : home;
+  }
+
+  /** A balcony's view of its home's windows, in the wall behind it: those of the floor its
+   *  door is on. Empty for other rooms. */
+  private balconyWindows(roomId: string): SeenWindow[] {
+    const homeId = balconyHome(roomId);
+    const home = homeId ? this.rooms.get(homeId)?.record ?? this.store.room(homeId) : null;
+    if (!home || !SHAPES[home.shape]) return [];
+    const up = houseOfShape(home.shape)?.upstairs?.shape;
+    return windowsSeenFrom(up && !doorFor(SHAPES[home.shape], 'balcony') ? up : SHAPES[home.shape]);
   }
 
   private saveLayout(room: LiveRoom, persisted = false) {
@@ -322,7 +618,7 @@ export class Game {
    *  on a removed piece goes back to their inventory; the caller saves the player. */
   private clearKeepsakes(c: Client, lost: LostKeepsakes) {
     // The home and its balcony (lost finishes come off balcony pieces too).
-    for (const id of [c.user.data.apartmentId, balconyIdFor(c.user.data.apartmentId)]) {
+    for (const id of [c.user.data.apartmentId, ...ANNEX_KINDS.map((k) => annexIdFor(c.user.data.apartmentId, k))]) {
       const live = this.rooms.get(id);
       const record = live?.record ?? this.store.room(id);
       if (!record) continue;
@@ -335,7 +631,7 @@ export class Game {
 
   /** The record whose rules decide who may come in: a balcony follows its home's. */
   private gateRecord(record: RoomRecord): RoomRecord {
-    const home = balconyHome(record.id);
+    const home = annexOf(record.id)?.home;
     if (!home) return record;
     return this.rooms.get(home)?.record ?? this.store.room(home) ?? record;
   }
@@ -367,12 +663,17 @@ export class Game {
 
     'room.directory': (c) => {
       const friends = new Set(this.store.friendIds(c.user.id));
-      // Balconies aren't listed: visitors reach them from inside the home.
-      const out: DirectoryEntry[] = this.store.allRooms().filter((r) => r.kind !== 'balcony').map((r) => ({
+      // Only homes and shared spaces are listed: a home's other rooms and corridors are
+      // reached through a door.
+      const rooms = this.store.allRooms().filter((r) => r.kind === 'apartment' || r.kind === 'public');
+      // Each room's place on the region map: a home is where its owner lives.
+      const lives = this.store.settlementsOf(rooms.flatMap((r) => (r.ownerId ? [r.ownerId] : [])));
+      const out: DirectoryEntry[] = rooms.map((r) => ({
         roomId: r.id, name: r.name, ownerId: r.ownerId, ownerName: r.ownerName, access: r.access,
         occupants: this.rooms.get(r.id)?.occupants.size ?? 0,
         isFriend: !!r.ownerId && friends.has(r.ownerId),
         ownerOnline: !!r.ownerId && this.clients.has(r.ownerId),
+        settlement: r.ownerId ? lives[r.ownerId] ?? null : PUBLIC_PLACE[r.id] ?? commonRoomPlace(r.id),
         outdoor: !!SHAPES[r.shape]?.outdoor,
       }));
       // Shared spaces (no owner) are pinned to the top.
@@ -381,7 +682,7 @@ export class Game {
 
     'room.settings': (c, { name, access }) => {
       const room = this.ownRoom(c);
-      if (room.record.kind === 'balcony') err('Your balcony follows your home: change its settings from inside');
+      if (annexOf(room.record.id)) err('This room follows your home: change its settings from inside');
       if (name !== undefined) {
         const n = String(name).trim().slice(0, 32);
         if (n.length < 2) err('Give your room a name of at least two letters');
@@ -409,7 +710,7 @@ export class Game {
         seat = seatAt(layout, target[0], target[1]);
         if (!seat) err('Nowhere to sit there');
       }
-      const path = findPath(room.shape, blockedTiles(room.shape, layout), from, target, !!seat);
+      const path = findPath(room.shape, this.blocked(room), from, target, !!seat);
       if (!path) err("Can't get there");
       o.from = from;
       o.path = path!;
@@ -429,6 +730,43 @@ export class Game {
       const message: ChatMessage = { id: `m${++this.msgSeq}`, userId: c.user.id, name: c.user.username, text: clean, ts: Date.now() };
       this.broadcast(room, { t: 'chat', message }, (o) => !o.blocked.has(c.user.id) && !c.blocked.has(o.user.id));
       return { ok: true as const };
+    },
+
+    'snowman.roll': (c) => {
+      const room = this.currentRoom(c);
+      if (!room.shape.outdoor) err('Snowmen are built outside');
+      const now = Date.now();
+      if (now - (this.lastRoll.get(c.user.id) ?? 0) < 1500) err('Catch your breath first');
+      if (this.groundNow(now).snow < SNOWMAN.snowToBuild) err("There isn't enough snow settled yet");
+      const o = room.occupants.get(c.user.id)!;
+      let s = this.snowmen.get(room.record.id);
+      if (s && snowmanDone(s)) err('This snowman is finished. Dress it instead!');
+      if (!s) {
+        const spot = this.snowmanSpot(room, o);
+        if (!spot) err('Find an open patch of snow first');
+        const [x, z] = spot!, [px, pz] = this.tileNow(o);
+        // It faces whoever started it.
+        s = { x, z, facing: Math.atan2(px - x, pz - z), rolls: 0, builders: [], outfit: {}, melt: 0 };
+        this.snowmen.set(room.record.id, s);
+      }
+      this.lastRoll.set(c.user.id, now);
+      s.rolls += 1;
+      if (!s.builders.includes(c.user.username)) s.builders.push(c.user.username);
+      this.broadcast(room, { t: 'snowman', roomId: room.record.id, snowman: s });
+      if (snowmanDone(s)) this.systemChat(room, `A snowman stands in ${room.record.name}, built by ${s.builders.join(', ')}.`);
+      return s;
+    },
+
+    'snowman.dress': (c, { slot, garment }) => {
+      const room = this.currentRoom(c);
+      const s = this.snowmen.get(room.record.id);
+      if (!s) err('There is no snowman here');
+      if (!snowmanDone(s!)) err('Finish building it first');
+      const problem = dressError(slot as SnowmanSlot, garment ?? null, c.user.data.wardrobe ?? []);
+      if (problem) err(problem);
+      s!.outfit = dress(s!.outfit, slot as SnowmanSlot, garment ?? null, c.user.data.avatar);
+      this.broadcast(room, { t: 'snowman', roomId: room.record.id, snowman: s! });
+      return s!;
     },
 
     'emote': (c, { kind }) => {
@@ -474,6 +812,7 @@ export class Game {
       if (!def || !c.user.data.inventory[p.def]) err("You don't have one of those to place");
       const cand = { def: p.def, x: p.x, z: p.z, rot: p.rot, parent: p.parent || undefined };
       const check = checkFloor(room.shape, room.record.layout, cand);
+      if (check.ok && snowmanInTheWay(this.snowmen.get(room.record.id), def!, p.x, p.z, p.rot as Rot, cand.parent)) err('The snowman is standing there');
       if (!check.ok) err(check.reason);
       if (p.finish !== undefined) this.checkFinish(c, p.def, p.finish);
       takeItem(c.user.data, p.def);
@@ -493,6 +832,7 @@ export class Game {
       const it = this.findItem(room, p.uid);
       const cand = { def: it.def, x: p.x, z: p.z, rot: p.rot, parent: p.parent || undefined };
       const check = checkFloor(room.shape, layout, cand, it.uid);
+      if (check.ok && snowmanInTheWay(this.snowmen.get(room.record.id), FURNITURE[it.def], p.x, p.z, p.rot as Rot, cand.parent)) err('The snowman is standing there');
       if (!check.ok) err(check.reason);
       const moved = relocateChildren(layout, it, { x: p.x, z: p.z, rot: p.rot as Rot });
       for (const ch of moved) Object.assign(layout.items.find((i) => i.uid === ch.uid)!, ch);
@@ -518,7 +858,7 @@ export class Game {
       if (!limits.edit.take(`edit:${c.user.id}`)) err('Slow down');
       const room = this.ownRoom(c);
       if (!FURNITURE[p.def] || !c.user.data.inventory[p.def]) err("You don't have one of those to place");
-      const check = checkWall(room.shape, room.record.layout, p);
+      const check = checkWall(room.shape, room.record.layout, p, undefined, this.balconyWindows(room.record.id));
       if (!check.ok) err(check.reason);
       if (p.finish !== undefined) this.checkFinish(c, p.def, p.finish);
       takeItem(c.user.data, p.def);
@@ -534,7 +874,7 @@ export class Game {
       const room = this.ownRoom(c);
       const it = room.record.layout.wallItems.find((w) => w.uid === p.uid);
       if (!it) err('That item has gone');
-      const check = checkWall(room.shape, room.record.layout, { def: it!.def, wall: p.wall, u: p.u, v: p.v }, it!.uid);
+      const check = checkWall(room.shape, room.record.layout, { def: it!.def, wall: p.wall, u: p.u, v: p.v }, it!.uid, this.balconyWindows(room.record.id));
       if (!check.ok) err(check.reason);
       Object.assign(it!, { wall: p.wall, u: p.u, v: p.v });
       this.saveLayout(room);
@@ -793,43 +1133,78 @@ export class Game {
   /** Move a player to a settlement and into its kind of house. Everything in the old home
    *  goes back to their inventory, and the new house is laid out with its default furniture.
    *  That furniture is a gift only the first time they live in that kind of house; after
-   *  that it's laid out from what they own. Player and home are saved together. */
+   *  that it's laid out from what they own. The new home gets an address on its new street,
+   *  and so a fresh balcony there: what stood on the old one goes back to the inventory too.
+   *  Player, home and balcony are saved together. */
   private rehouse(c: Client, place: SettlementDef) {
-    const house = HOUSES[place.house];
     const data = structuredClone(c.user.data);
     data.settlement = place.id;
     const old = this.store.room(data.apartmentId);
     if (!old) { c.user.data = data; this.saveUser(c); return; }
-    for (const it of [...old.layout.items, ...old.layout.wallItems, ...(old.layout.pets ?? [])]) addItem(data, it.def);
+    const address = this.nextAddress(place.id, old.id);
+    // A flat on the back of the block is laid out the other way round.
+    const kind = HOUSES[place.house];
+    const house = { ...kind, ...homeDesign(kind, address.side) };
+    // Everything in the old home and its other rooms (balcony, garden, upstairs) is packed up.
+    const annexIds = ANNEX_KINDS.map((k) => annexIdFor(old.id, k));
+    const oldAnnexes = annexIds.map((id) => this.rooms.get(id)?.record ?? this.store.room(id));
+    for (const room of [old, ...oldAnnexes]) {
+      if (!room) continue;
+      for (const it of [...room.layout.items, ...room.layout.wallItems, ...(room.layout.pets ?? [])]) giveBack(data, it.def);
+    }
     const fresh = house.layout();
+    const freshUp = kind.upstairs?.layout();
     data.furnished ??= [];
     if (!data.furnished.includes(house.id)) {
       data.furnished.push(house.id);
-      for (const [def, n] of Object.entries(layoutItemCounts({ ...fresh, floor: '', wall: '' }))) addItem(data, def, n);
+      for (const l of [fresh, freshUp]) if (l) for (const [def, n] of Object.entries(layoutItemCounts({ ...l, floor: '', wall: '' }))) addItem(data, def, n);
     }
     // Lay out what they own, in order, so a piece is placed only if what it stands on was.
-    const placed = new Set<string>();
-    const items = fresh.items.filter((it) => (!it.parent || placed.has(it.parent)) && takeItem(data, it.def) && placed.add(it.uid));
-    const wallItems = fresh.wallItems.filter((it) => takeItem(data, it.def));
+    const layOut = (l: Pick<RoomLayout, 'items' | 'wallItems'>) => {
+      const placed = new Set<string>();
+      return {
+        items: l.items.filter((it) => (!it.parent || placed.has(it.parent)) && takeItem(data, it.def) && placed.add(it.uid)),
+        wallItems: l.wallItems.filter((it) => takeItem(data, it.def)),
+      };
+    };
+    const { items, wallItems } = layOut(fresh);
     for (const m of [place.floor, place.wall]) if (!data.materials.includes(m)) data.materials.push(m);
     const defaultName = new RegExp(`^${c.user.username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}'s (flat|house|cottage|farmhouse)$`);
     const record: RoomRecord = {
       ...old, shape: house.shape.id,
       name: defaultName.test(old.name) ? `${c.user.username}'s ${house.word}` : old.name,
       layout: { floor: place.floor, wall: place.wall, items, wallItems, pets: [] },
+      address,
     };
-    this.store.saveUserWithRoom(c.user.id, data, record);
+    // The other rooms start again: a bare balcony and garden at the new address, and the new
+    // house's upstairs laid out like its ground floor. Ones the new home doesn't have are
+    // left bare, and made again if they're ever needed.
+    const annexes: RoomRecord[] = [];
+    ANNEX_KINDS.forEach((k, i) => {
+      const was = oldAnnexes[i];
+      const shape = this.annexShape(record, k);
+      const layout = k === 'upstairs' && freshUp && shape
+        ? { floor: place.floor, wall: place.wall, ...layOut(freshUp), pets: [] }
+        : { ...balconyLayout(), ...(k === 'upstairs' ? { floor: place.floor, wall: place.wall } : {}) };
+      if (was) annexes.push({ ...was, shape: shape?.id ?? was.shape, layout, address });
+      else if (k === 'upstairs' && shape) {
+        annexes.push({ id: annexIdFor(old.id, k), kind: k, ownerId: old.ownerId, ownerName: old.ownerName, name: `${old.ownerName}'s upstairs`, shape: shape.id, access: old.access, createdAt: Date.now(), layout, address });
+      }
+    });
+    this.store.saveUserWithRoom(c.user.id, data, record, ...annexes);
     c.user.data = data;
-    // Anyone inside the old home, owner included, is sent off: the room they knew is gone.
-    const live = this.rooms.get(record.id);
-    if (live) {
+    // Anyone inside the old home or any of its rooms, owner included, is sent off: the rooms
+    // they knew are gone.
+    for (const id of [record.id, ...annexIds]) {
+      const live = this.rooms.get(id);
+      if (!live) continue;
       for (const uid of [...live.occupants.keys()]) {
         const o = this.clients.get(uid);
         if (!o) continue;
         this.leaveRoom(o);
-        this.send(o, { t: 'room.closed', roomId: record.id, text: o === c ? `Welcome to your new ${house.word}!` : `${c.user.username} has moved house.` });
+        this.send(o, { t: 'room.closed', roomId: id, text: o === c ? `Welcome to your new ${house.word}!` : `${c.user.username} has moved house.` });
       }
-      this.rooms.delete(record.id);
+      this.rooms.delete(id);
     }
     this.send(c, { t: 'profile', profile: toProfile(c.user) });
   }
@@ -838,7 +1213,7 @@ export class Game {
     const room = c.roomId ? this.rooms.get(c.roomId) : null;
     if (!room) return;
     const traits = (c.user.data.traitsPublic ?? true) ? c.user.data.traits ?? {} : {};
-    this.broadcast(room, { t: 'avatar.traits', userId: c.user.id, traits });
+    this.broadcast(room, { t: 'avatar.traits', userId: c.user.id, traits, avatarShape: avatarShapeForTraits(c.user.data.traits) });
   }
 
   private eject(room: LiveRoom, target: Client, by: string) {

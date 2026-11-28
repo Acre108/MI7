@@ -68,7 +68,7 @@ export const cabinFurniture: FurnitureDef[] = [
     ],
   },
   {
-    id: 'cabin-window', name: 'Cabin Window', theme: 'cabin', kind: 'wall', size: [2, 3], height: 1.5, light: true, price: 110,
+    id: 'cabin-window', name: 'Cabin Window', theme: 'fixtures', kind: 'wall', size: [2, 3], height: 1.5, light: true, price: null, boughtBack: 110,
     window: { view: 'woods', panes: [2, 2] },
     desc: 'Four panes onto the pine woods, in a chunky pine frame. Lets the daylight in.',
     parts: [

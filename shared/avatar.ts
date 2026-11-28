@@ -1,5 +1,5 @@
 import type { AvatarLook, BodyKind, BottomStyle, HairStyle, TopStyle } from './types';
-import { BOTTOMS, canWear, GARMENTS, HATS, NECKWEAR, TOPS, UMBRELLAS } from './clothing';
+import { BOTTOMS, canWear, FOOTWEAR, GARMENTS, HATS, NECKWEAR, OUTFITS, TOPS, UMBRELLAS } from './clothing';
 
 export const SKIN_TONES = ['#ffe0c7', '#f6c9a5', '#e8b08a', '#cf9168', '#a96e4c', '#7f5038'];
 export const BODY_KINDS: BodyKind[] = ['human', 'alien', 'robot'];
@@ -8,9 +8,11 @@ export const BODY_SKINS: Record<BodyKind, string[]> = {
   human: SKIN_TONES,
   alien: ['#b8e6a6', '#9fd9c8', '#c6b5ec', '#a9c8f0', '#f2b8d2', '#e6e08f'],
   robot: ['#c9ced6', '#e8e4dc', '#d8b46a', '#c98a63', '#8fb3c9', '#6f747c'],
+  // Snowmen only (shared/snowman.ts); not in BODY_KINDS, so no player look can use it.
+  snowman: ['#f3f6fa'],
 };
-/** Robots wear no hair: the hair row is hidden and the renderer skips it. */
-export const hasHair = (body: BodyKind = 'human') => body !== 'robot';
+/** Robots and snowmen have no hair: the hair row is hidden and the renderer skips it. */
+export const hasHair = (body: BodyKind = 'human') => body !== 'robot' && body !== 'snowman';
 export const bodyOf = (look: Pick<AvatarLook, 'body'>): BodyKind => look.body ?? 'human';
 export const HAIR_COLOURS = ['#3b2f2f', '#6b4a35', '#a8693d', '#e0b46c', '#f1dcae', '#c45f4a', '#8f7fb8', '#7fb8a6', '#e9a3b6', '#d9d4cc'];
 export const CLOTH_COLOURS = ['#ec9a86', '#f6d88a', '#a8c79e', '#a9d0ea', '#c8b5e6', '#f2bcc4', '#fbf7f1', '#6884a3', '#d98b67', '#86bccb', '#9db67c', '#625a5e'];
@@ -44,6 +46,9 @@ export function validLook(l: unknown): l is AvatarLook {
     && BOTTOMS.some(g => g.id === a.bottom) && CLOTH_COLOURS.includes(a.bottomColor)
     && (a.neck === undefined || NECKWEAR.some(g => g.id === a.neck))
     && (a.hat === undefined || HATS.some(g => g.id === a.hat))
+    && (a.feet === undefined || FOOTWEAR.some(g => g.id === a.feet))
+    && (a.outfit === undefined || OUTFITS.some(g => g.id === a.outfit))
+    && (a.topReversed === undefined || (typeof a.topReversed === 'boolean' && TOPS.some(g => g.id === a.top && 'reverseColor' in g)))
     && (a.umbrella === undefined || a.umbrella === 'none' || UMBRELLAS.some(g => g.id === a.umbrella));
 }
 

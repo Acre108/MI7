@@ -2,11 +2,19 @@
 // its glass and lets daylight in. This file holds the data and the pane geometry, so the
 // renderer and the tests agree on where the glass is.
 
-import type { FurnitureDef } from './types';
+import type { FurnitureDef, RoomShape } from './types';
 
-/** What lies outside. Each view is painted in layers at different depths. */
-export type WindowView = 'woods' | 'sea';
-export const WINDOW_VIEWS: readonly WindowView[] = ['woods', 'sea'];
+/** The window piece a built-in window shows: its own, or the room's, or the Cabin Window. */
+export const windowDef = (shape: RoomShape, w?: { def?: string }) => w?.def ?? shape.outsideWindow ?? 'cabin-window';
+
+/** What lies outside. Each view is painted in layers at different depths. A built-in
+ *  window shows what its side of the home looks onto (shared/backdrops.ts: outlook):
+ *  - `street`: the row across the street, its windows lit after dark
+ *  - `gardens`: back gardens over a fence, and the next row's roofs beyond
+ *  - `woods`: a meadow, pines and far hills
+ *  - `sea`: the sea, an island and a passing boat */
+export type WindowView = 'woods' | 'sea' | 'street' | 'gardens';
+export const WINDOW_VIEWS: readonly WindowView[] = ['woods', 'sea', 'street', 'gardens'];
 
 export interface WindowDef {
   view: WindowView;

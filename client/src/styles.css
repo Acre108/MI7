@@ -469,6 +469,9 @@ select { font: inherit; border: 2px solid var(--line); border-radius: 14px; back
   radial-gradient(60% 50% at 20% 20%, rgba(169, 208, 234, .45), transparent 70%),
   radial-gradient(50% 50% at 70% 85%, rgba(168, 199, 158, .4), transparent 70%),
   radial-gradient(120% 90% at 50% 10%, #fff3e1 0%, var(--bg-top) 45%, var(--bg-bottom) 100%); }
+/* Opened from the dock over the game: above the HUD, below dialogs (20) and toasts (30). */
+.settle-overlay { z-index: 15; }
+.settle-modes { margin: 4px 0 2px; }
 .settle-map { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 .settle-stage { position: absolute; inset: 0; }
 .settle-stage canvas { display: block; touch-action: none; cursor: grab; }
@@ -568,3 +571,15 @@ select { font: inherit; border: 2px solid var(--line); border-radius: 14px; back
 .debug-chip:hover { border-color: var(--coral); }
 .debug-chip.on { border-color: var(--coral); background: #fff2e4; }
 .debug-switcher { position: fixed; left: 14px; right: 14px; bottom: 14px; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 8px 10px; }
+
+/* Walking through a door (ui/doorway.ts): the room being left, frozen over the stage while
+   a doorway-shaped opening grows through it. */
+.door-cover { position: fixed; pointer-events: none; }
+.door-cover canvas { display: block; }
+
+/* "Where to?": the lift's and the front door's list of places (ui/whereTo.ts). */
+.where-to { min-width: min(360px, 80vw); }
+.where-to h3 { margin: 6px 0 0; font-size: 0.75rem; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.where-to-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 10px 14px; background: #fff; border: 2px solid var(--line); border-radius: 16px; font: inherit; color: var(--ink); text-align: left; cursor: pointer; transition: border-color 0.15s, transform 0.15s; }
+.where-to-row:hover, .where-to-row:focus-visible { border-color: var(--coral); transform: translateY(-1px); }
+.room-links { gap: 6px; }

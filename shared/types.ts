@@ -2,16 +2,43 @@
 // Everything here is plain data: rooms are stored as layouts (item id, grid
 // position, rotation, stacking parent), never as scene graphs.
 
+import type { Address, BackdropId } from './backdrops';
+
 export type Rot = 0 | 1 | 2 | 3;
+/** Where a door leads, by kind. The server turns it into a room for each home and sends the
+ *  room's links on entry (server/game.ts: linksFor, shared/links.ts).
+ *  - `out`: the "where to?" panel (a house's front door, the starter studio's)
+ *  - `lift`: the same panel, from a corridor's lift
+ *  - `corridor`: a flat's front door, onto its building's shared corridor
+ *  - `flat`: one of a corridor's doors, into the flat at that bay
+ *  - `balcony`, `garden`: a home's way out to its own outdoor room
+ *  - `home`: back in, from a balcony or garden
+ *  - `upstairs`, `downstairs`: a house's stairs (RoomShape.stairs); the doorway is the tile you
+ *    stand on to climb, with `wall: 'stairs'` */
+export type DoorTo = 'out' | 'lift' | 'corridor' | 'flat' | 'balcony' | 'garden' | 'home' | 'upstairs' | 'downstairs';
+/** A door at slot `u` along a side of the room; (x, z) is the floor tile in front of it.
+ *  `wall` is a real wall's id, or `'s'` or `'e'` for a door in the scenery wall along the
+ *  room's south or east edge (render/world.ts: buildBackWalls). A corridor's flat doors name
+ *  the flat they open into with `flat`. */
+export interface Doorway { wall: string; u: number; x: number; z: number; to?: DoorTo; flat?: { side: AddressSide; bay: number } }
+/** Which side of its block a flat faces: the street, or the back (shared/backdrops.ts). */
+export type AddressSide = 'street' | 'back';
+/** A side of a room's floor: north is z 0, west is x 0. */
+export type Side = 'n' | 'e' | 's' | 'w';
+/** A window built into a wall at slot `u`, row `v`, like a wall item there. `def` is the
+ *  window piece it shows (default the room's `outsideWindow`). */
+export interface FixedWindow { wall: string; u: number; v: number; def?: string }
 export type Access = 'open' | 'friends' | 'locked';
 export type ThemeId = 'cabin' | 'seaside' | 'garden' | 'studio';
-/** 'fixtures' are the fixed pieces of shared spaces (the Court's benches and lamp
+/** 'fixtures' are fixed pieces: windows, and the shared spaces' own (the Court's benches and lamp
  *  posts). They are never sold, listed or owned. 'weather' pieces are sold only in
  *  their `seasons`. */
 export type FurnitureSectionId = ThemeId | 'keepsakes' | 'weather' | 'fixtures';
 /** A balcony is a home's private outdoor room: owned with the home, and visited on the
  *  home's terms (see `balconyHome` in shared/rooms.ts). */
-export type RoomKind = 'apartment' | 'public' | 'balcony';
+/** A corridor is the shared landing outside a city building's flats (shared/corridor.ts).
+ *  A garden and an upstairs belong to a house, as a balcony does (shared/balcony.ts: annexOf). */
+export type RoomKind = 'apartment' | 'public' | 'balcony' | 'corridor' | 'garden' | 'upstairs';
 
 // ---------------------------------------------------------------- avatars
 
@@ -19,7 +46,8 @@ export type HairStyle = 'crop' | 'bob' | 'bun' | 'curly' | 'tuft' | 'none';
 export type TopStyle = import('./clothing').GarmentId<'top'>;
 export type BottomStyle = import('./clothing').GarmentId<'bottom'>;
 /** Every body shares one skeleton and head envelope, so clothes, seats and animations fit all. */
-export type BodyKind = 'human' | 'alien' | 'robot';
+/** 'snowman' is for snowmen only (shared/snowman.ts): players can't pick it (BODY_KINDS). */
+export type BodyKind = 'human' | 'alien' | 'robot' | 'snowman';
 
 export interface AvatarLook {
   /** Missing on older saves, which are human. */
@@ -27,15 +55,21 @@ export interface AvatarLook {
   topFinish?: string;
   bottomFinish?: string;
   neckFinish?: string;
+  feetFinish?: string;
+  outfitFinish?: string;
   skin: string;
   hair: HairStyle;
   hairColor: string;
   top: TopStyle;
   topColor: string;
+  topReversed?: boolean;
   bottom: BottomStyle;
   bottomColor: string;
   neck?: import('./clothing').GarmentId<'neck'>;
   hat?: import('./clothing').GarmentId<'hat'>;
+  feet?: import('./clothing').GarmentId<'feet'>;
+  /** Worn over the saved top, bottom and hat choices. */
+  outfit?: import('./clothing').GarmentId<'outfit'>;
   /** The umbrella carried in the rain: unset is the free Everyday Brolly, 'none' is none. */
   umbrella?: import('./clothing').GarmentId<'umbrella'> | 'none';
 }
@@ -65,8 +99,33 @@ export interface RoomShape {
   walls: WallSegment[];
   /** Wall grid rows. Each row is WALL_ROW_HEIGHT tall. */
   wallRows: number;
-  /** The door sits on a wall at slot `u`; (x, z) is the floor tile in front of it. */
-  door: { wall: string; u: number; x: number; z: number };
+  /** The front door: where people arrive unless they came through another door. */
+  door: Doorway;
+  /** The room's other doors, each with where it leads (`to`): a home's glazed door out to
+   *  its balcony or garden, a corridor's flat doors and its lift. All kept clear like the
+   *  front door, and listed with it by `doorways` (shared/rooms.ts). */
+  doors?: Doorway[];
+  /** Indoors: which sides of the room face the outdoors. The other sides back onto
+   *  neighbours, a stairwell or the rest of the building. A balcony door must be on one of
+   *  these sides. The walls on an outside south or east edge get windows of their own
+   *  (render/world.ts: buildBackWalls). */
+  outside?: Side[];
+  /** Windows are part of the building, not furniture: players can't place or move them.
+   *  These are the ones in the real walls, each on an outside side, kept clear like a door.
+   *  Those on the side a balcony hangs off show from the balcony too (shared/balcony.ts:
+   *  windowsSeenFrom). */
+  windows?: FixedWindow[];
+  /** The window the room is glazed with, in its real walls and its back walls (default
+   *  the Cabin Window). Any wall item with `window` set. */
+  outsideWindow?: string;
+  /** What each outside side looks onto: the street, or the back (gardens, a yard, the inside
+   *  of the block). Its windows paint that view (shared/backdrops.ts: outlook). */
+  faces?: Partial<Record<Side, AddressSide>>;
+  /** A house's stairs: a flight of steps climbing `dir` from the tile in front of them (x, z)
+   *  over the next STAIR_STEPS tiles. Upstairs, `down` marks the stairwell: the same tiles are
+   *  open to the floor below, with a railing round them, and you go down from the landing
+   *  tile beyond the top step. Kept clear like a door (shared/rooms.ts: stairTiles). */
+  stairs?: { x: number; z: number; dir: Side; down?: boolean };
   /** Max avatars allowed at once. */
   capacity: number;
   /** Open to the sky: weather falls here, and the sky and outdoor sound are on. */
@@ -78,6 +137,9 @@ export interface RoomShape {
   wind?: number;
   /** Only furniture from these shelves can be placed here (a balcony takes garden pieces). */
   decorThemes?: FurnitureSectionId[];
+  /** Out-of-focus scenery around the room (shared/backdrops.ts). 'home' takes it from the
+   *  home's address, as a balcony does; 'garden' too, at ground level behind the house. */
+  backdrop?: BackdropId | 'home' | 'garden';
   /** Outdoor surfaces, one string per z row, one letter per tile. The letters and their
    *  rules live in shared/ground.ts; build `mask` from them with `groundMask`. */
   ground?: string[];
@@ -152,13 +214,20 @@ export interface RoomRecord {
   access: Access;
   layout: RoomLayout;
   createdAt: number;
+  /** A home's place on its street (shared/backdrops.ts), copied to its balcony. Homes saved
+   *  before addresses existed get one when the server starts. */
+  address?: Address;
 }
 
 // ---------------------------------------------------------------- catalogue
 
 export type PartShape = 'box' | 'cyl' | 'sphere' | 'cone' | 'torus' | 'capsule' | 'gable';
 export type PartTexture =
-  | 'plain' | 'wood' | 'fabric' | 'weave' | 'knit' | 'stripe' | 'band' | 'plaid' | 'terrazzo' | 'glow' | 'leaf' | 'paper' | 'squiggle' | 'dip-dye';
+  | 'plain' | 'wood' | 'fabric' | 'weave' | 'knit' | 'stripe' | 'band' | 'plaid' | 'terrazzo' | 'glow' | 'leaf' | 'paper' | 'squiggle' | 'dip-dye'
+  | 'enamel-bands' | 'brushed-rings' | 'paint-strokes' | 'chalk-border' | 'slat-grain'
+  | 'blueprint-grid' | 'contour-lines' | 'marbled' | 'gingham'
+  | 'shell-inlay' | 'rain-drops' | 'fleece' | 'crackle' | 'ripples' | 'feather' | 'ember-gloss'
+  | 'brushed-lines' | 'sunburst' | 'oak-grain' | 'stallboard' | 'street-map' | 'stars';
 
 /** One chunk of a code-built model. Units are tiles (1 tile = 1 world unit).
  *  `at` is [x, bottom-y, z] relative to the footprint centre at floor level;
@@ -214,19 +283,25 @@ export interface FurnitureDef {
   small?: boolean;
   /** Seat height if avatars can sit here. */
   seat?: number;
+  /** A seat that rocks gently when occupied. */
+  rocking?: true;
   /** Rugs lie flat: other furniture can stand on them and avatars can walk on them. */
   rug?: boolean;
   /** Emits a warm glow (cosmetic). */
   light?: boolean;
   /** Wall items only: a window onto the outside. Its glass part (`t: 'glow'`) shows a
    *  little painted view under the live sky, and daylight falls through it onto the floor
-   *  (see shared/windows.ts and client/src/render/windows.ts). */
+   *  (see shared/windows.ts and client/src/render/windows.ts). Windows are part of the
+   *  building (RoomShape.windows), so they're fixtures: never sold, owned or placed. */
   window?: import('./windows').WindowDef;
   /** Outdoors: the [width, depth] area (centred on the item, unrotated) that it keeps
    *  rain and snow off. Can be bigger than the footprint, like a parasol. */
   canopy?: [number, number];
   /** null = not sold in the catalogue (earned from a quiz, minigame or set). */
   price: number | null;
+  /** Once sold, no longer: any copies players still own, placed or not, are bought back
+   *  for this many pebbles each (server/economy.ts: buyBack). */
+  boughtBack?: number;
   /** Outdoors, its leaves turn with the seasons (orange in autumn, bare and dull in winter).
    *  Other foliage is evergreen and only shifts a little. Indoors nothing changes. */
   deciduous?: boolean;
@@ -292,6 +367,7 @@ export interface Occupant {
   userId: string;
   name: string;
   avatar: AvatarLook;
+  avatarShape?: import('./quizCombinations').AvatarShape | null;
   x: number;
   z: number;
   /** Remaining path (tiles) if walking, with the server time it started. */
@@ -332,6 +408,9 @@ export interface DirectoryEntry {
   occupants: number;
   isFriend: boolean;
   ownerOnline: boolean;
+  /** The settlement it's in on the region map: the owner's for a home, PUBLIC_PLACE's for a
+   *  shared space. Null for a home whose owner hasn't settled yet. */
+  settlement: string | null;
   /** Shared spaces: open to the sky (the Court, Willow Lane) or indoors (the Lantern House). */
   outdoor?: boolean;
 }

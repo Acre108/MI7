@@ -73,6 +73,8 @@ uniform float pondTime;
 uniform float pondTravel;
 uniform float pondWind;
 uniform float pondRain;
+uniform float pondIce;
+uniform float pondSnow;
 
 float pondHash(vec2 cell) {
   return fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
@@ -97,12 +99,14 @@ export class Pond {
   private readonly travel = { value: 0 };
   private readonly wind = { value: 0 };
   private readonly rain = { value: 0 };
+  private readonly ice = { value: 0 };
+  private readonly snow = { value: 0 };
   private readonly reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 
   constructor(shape: RoomShape, texture: THREE.Texture) {
     const material = new THREE.MeshStandardMaterial({ map: texture, roughness: 0.46 });
     material.onBeforeCompile = (shader) => {
-      Object.assign(shader.uniforms, { pondTime: this.time, pondTravel: this.travel, pondWind: this.wind, pondRain: this.rain });
+      Object.assign(shader.uniforms, { pondTime: this.time, pondTravel: this.travel, pondWind: this.wind, pondRain: this.rain, pondIce: this.ice, pondSnow: this.snow });
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\n' + ripples)
         .replace('#include <map_fragment>', /* glsl */ `
@@ -119,6 +123,14 @@ export class Pond {
             float drops = pondDrop(p * 1.7, pondTime, 0.0) + 0.7 * pondDrop(p * 2.1 + 0.43, pondTime, 19.0);
             diffuseColor.rgb += drops * 0.13 * vec3(0.60, 0.88, 0.92);
           }
+          if (pondIce > 0.0) {
+            // Ice: pale and milky with faint cracks, fixed in place; snow settles on it.
+            float iceN = sin(p.x * 13.0 + sin(p.y * 7.0) * 2.0) * sin(p.y * 11.0 + sin(p.x * 5.0) * 2.0);
+            float crack = 1.0 - smoothstep(0.0, 0.05, abs(iceN));
+            vec3 ice = mix(vec3(0.74, 0.86, 0.92), vec3(0.90, 0.95, 0.98), smoothstep(-1.0, 1.0, iceN)) - crack * 0.1;
+            diffuseColor.rgb = mix(diffuseColor.rgb, ice, pondIce * 0.92);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.95, 0.97, 1.0), pondSnow * smoothstep(0.4, 0.9, pondIce));
+          }
         `);
     };
     this.mesh = new THREE.Mesh(shoreGeometry(shape), material);
@@ -127,13 +139,19 @@ export class Pond {
     this.mesh.receiveShadow = true;
   }
 
-  update(dt: number, weather: WeatherFx) {
+  /** `ice` (0–1) freezes the surface: ripples and rain rings stop as it sets, and `snow`
+   *  (0–1) settles on it once it's solid. Both come from the shared ground state. */
+  update(dt: number, weather: WeatherFx, ice = 0, snow = 0) {
     const reduce = this.reducedMotion.matches;
-    this.wind.value = THREE.MathUtils.lerp(this.wind.value, reduce ? 0 : weather.wind, 1 - Math.exp(-dt * 2));
-    this.rain.value = reduce ? 0 : weather.rain;
+    const open = 1 - ice;
+    this.ice.value = ice;
+    this.snow.value = snow;
+    this.mesh.material.roughness = 0.46 - 0.24 * ice;
+    this.wind.value = THREE.MathUtils.lerp(this.wind.value, reduce ? 0 : weather.wind * open, 1 - Math.exp(-dt * 2));
+    this.rain.value = reduce ? 0 : weather.rain * open;
     if (!reduce) {
-      this.time.value += dt;
-      this.travel.value += dt * (0.013 + 0.047 * this.wind.value);
+      this.time.value += dt * open;
+      this.travel.value += dt * (0.013 + 0.047 * this.wind.value) * open;
     }
   }
 

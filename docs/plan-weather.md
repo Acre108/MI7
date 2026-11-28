@@ -135,6 +135,48 @@ All of this lives in a new `client/src/render/weather.ts` with a `WeatherView` c
 - **Snow cover** builds over about four minutes of snow. A white blend in the ground material is driven by a uniform, and flat tops of benches, planters and the hedge get the same blend for any normal pointing up (`onBeforeCompile` again). It melts over about ten minutes.
 - Wetness and snow cover live only on the client and derive from the weather timeline. A client that joins mid-storm calls `weatherAt` for the last few slots to work out how wet the Court should be, so arrivals see the same ground as everyone else.
 
+### 3c+. Freezing and footprints (built)
+
+**How cold it is.** `coldness` in `shared/weather.ts` gives a number from 0 to 1. Four things set it:
+- **The season's chill** (`SEASON_CHILL`), blended across each change. Winter is cold, autumn and spring are mild, and summer is 0, so it never freezes.
+- **Night**, which makes it colder, especially under a clear sky.
+- **Snow**, which keeps it cold.
+- **Rain and daytime sun**, which warm it up.
+
+`stepGround` uses it to drive two new values in `GroundState`, frost and ice. Each forms and melts at the points in `FREEZE`, and melts only once it's properly milder than it formed. Rain thaws both twice as fast. `groundAt` replays two hours of weather and daylight, so someone arriving at dawn sees the same frozen pond as everyone else.
+
+**What it looks like in practice:**
+- **Frost** rimes everything on a clear winter night within a few minutes, and the morning sun burns it off.
+- **Ponds** freeze over in about a game night of hard cold. A grey winter day holds the ice, and sun or rain thaws it.
+- **Late autumn.** In late November, clear nights frost but the ponds don't freeze.
+- **Frozen puddles** don't dry, and settled snow doesn't melt while it's freezing.
+
+**Effects:**
+- **Frost:** a speckled pale rime in the outdoor material (`uFrost`), mostly on upward faces and in the open, under any snow.
+- **Frozen ponds:** pale and milky with faint cracks (`pond.ts`). Ripples and raindrop rings stop as the ice sets, and snow settles on solid ice. The ice is cosmetic: frozen water still isn't walkable.
+- **Icy puddles:** they turn pale and glassy.
+- **Breath clouds:** soft puffs from each avatar's mouth outdoors once `coldness` passes 0.55. Robots don't breathe.
+- **Footprints:** left and right prints every 0.3 tiles walked in settled snow or a thick frost, out in the open. They start as a shadowed dent and fill back in over about 70 seconds, three times as fast while snow is falling, and vanish quickly in a thaw.
+
+**Previewing.** Use `/?showroom&house=court&weather=clear&date=2026-01-15&time=07:00&frost=1&ice=1` for a frosty dawn with a frozen pond. Use `&weather=snow` and walk an avatar to see footprints and breath. `frost=` and `ice=` set the starting ground, which then follows the preview date and time.
+
+The debug menu does the same live, in the game or a preview. Open it with the Debug button or the `` ` `` key. You can:
+- pin the season, with chips or a date
+- pin the weather
+- pin how cold it is
+- skip ahead with Frost now, Freeze ponds, Settle snow, Soak and Clear ground
+
+Its readouts show what's on screen, including the season blend and the ground's wet, snow, frost and ice. Only that browser sees any of it (`client/src/render/weatherDebug.ts`).
+
+*Checks:* tests in `tests/weather.test.ts` cover:
+- summer never freezing
+- clear nights being colder than cloudy ones, and nights colder than days
+- frost by night and gone by mid-morning, with the ice still there
+- a grey day holding the ice, and rain thawing it in half the time
+- frozen puddles and lingering snow
+- late-autumn frosts without ice
+- the replayed ground freezing on some winter dawn, and never in July
+
 ### 3d. Avatars
 
 - **Rain-soaked.** Avatars caught in the rain outdoors darken slightly and turn a little shinier in their hair and clothes. They soak through in about 40 seconds of full rain and dry in about a minute under cover, indoors or in snow. `stepSoak` in `shared/weather.ts` holds the rule. Each screen works it out from shared positions and weather, so nothing is sent over the network. An avatar only gets its own copies of its clothing materials the first time it gets wet.
@@ -246,5 +288,18 @@ Flats still hear the weather, muffled, which makes them cosier. The **indoor fil
     - Blossom petals drift in spring and leaves fall in autumn, even on still days. The weather chip's tooltip names the season.
   - **Previewing.** `?date=YYYY-MM-DD` previews a day's look on one screen (`/?showroom&house=court&date=2026-10-20`). The weather and the shop still follow the real date.
   - **Southern players** still get the server's seasons. The world is shared, so it has one sky and one season.
+  - **The region map follows too** (`client/src/render/regionMap.ts`). Its trees, fields and hedges turn with the season: the plane trees go gold and then bare, while pines, hedges and bushes stay evergreen. Snow, frost and wet ground show on everything facing up. The sun moves with the time of day and dims under cloud. Windows light up after dark, and the sky behind the map matches the Court's.
+    - **How it's tagged.** Each baked vertex carries a `fol` tag (deciduous, evergreen, grass or window), and the map's material has its own uniforms (`MAP_U`).
+    - **Where it gets the conditions.** In the game the map reads the live weather view, so the debug menu's overrides apply to it too. A new player's map uses the real season and time.
+    - **Previewing.** Use `/?settle&date=2026-01-15&time=11:00&snow=1&frost=0.4`. `wet=` and `ice=` also work, and the debug menu's pinned weather shows on the preview too.
 - **Day and night.** Not part of this plan, but the sky and light targets are written per condition so a time-of-day multiplier can be added later without redoing them.
-- **Should weather ever matter?** This plan keeps it cosmetic. A later option is weather-only activities, such as a snowman to build together in the Court that melts when the snow stops.
+- **Should weather ever matter?** The first weather-only activity is built: **snowmen** (`shared/snowman.ts`, and the `snowman.roll` and `snowman.dress` handlers in `server/game.ts`).
+  - **Building.** Once the snow has settled (`SNOWMAN.snowToBuild`) in any outdoor room, anyone can start one beside them. Everyone there helps: six rolls of snow, from any mix of players, grow the base, the body, then the head. The builders are credited in the chat.
+  - **Its body.** It stands on the avatar's own skeleton, as the body kind `snowman`, which players can't pick. So every garment fits it exactly as it fits an avatar. It has snow skin, coal eyes, a carrot nose, a coal smile and twig hands.
+  - **Dressing.** Anyone can lend it a top, bottoms, hat, neckwear or umbrella they've unlocked, and the server checks ownership. Free tops and bottoms go on in the dresser's own colours. An umbrella someone lends it goes up in rain and snow.
+  - **Its tile.** It blocks its tile for walking, and arrivals see it in the room snapshot. Nothing can be placed or moved onto it while it stands (`snowmanInTheWay`, checked by the server's `edit.place` and `edit.move`). The placement ghost turns red there too. Small pieces stacked on a surface aren't affected.
+  - **Melting.** Once the settled snow thaws (`SNOWMAN.meltBelow`), it slumps and sinks over `SNOWMAN.meltSeconds`, then it's gone, and the room is told.
+  - **Not saved.** A snowman is kept only by the running server, one per outdoor room.
+  - **In the HUD.** The room card's snowman button reads "Build a snowman", then "Roll snow (n/6)", then "Dress the snowman", which opens a wardrobe of the player's own unlocked clothes.
+  - **Tests.** `tests/snowman.test.ts` covers building only outdoors in settled snow, rolling together, credit, blocking, arrivals, dressing with ownership and colours, and melting away.
+  - **Still to decide.** Whether weather should go further than this, for example skating on frozen ponds.

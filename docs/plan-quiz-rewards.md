@@ -1,9 +1,9 @@
 # Plan: a reward for every personality result
 
-**Status:** Four Letters is implemented for all 16 results, with 16 furniture pieces and 48 individually wearable garments. Four Humours also awards the Sanguine neckerchief, and Conflict Style awards the Fair Splitter finish. Pebbles come with the first take and the rewards follow the latest result on a weekly retake.
+**Status:** All 16 personality quizzes have their full set of rewards. Pebbles come with the first take, and the latest result determines the keepsakes. The Keepsakes catalogue shows furniture, clothing and finish swatches with their unlock requirements.
 
-**Visual review pending:** inspect the Four Letters furniture in the Keepsakes showroom and the outfits in the wardrobe from all four sides at normal play zoom. Automated checks covered bundle awards, independent equip eligibility, retake cleanup, mesh bounds, placement and garment model construction.
-**Scope:** 16 personality quizzes, 91 possible results, 175 reward items. Four Letters and Star Sign each award a bundle for every result: one furniture piece, one chest piece (`top`), one hat and one leg piece (`bottom`). The 63 results from the other quizzes each award one item.
+**Visual review pending:** rotate the furniture and outfits from all four sides at normal play zoom. Use `/?showroom&sign=aries` for Star Sign or filter furniture with `/?showroom&quiz=nine-points`, `quiz=court-set`, `quiz=houseplant` or `quiz=guest`. The Court Set preview seats a model in the Rocking Chair. Automated checks cover furniture bounds in all three render styles, rewards for every saved outcome and the wardrobe slots.
+**Scope:** 16 personality quizzes, 91 possible results, 175 reward items plus the four seasonal umbrellas. Four Letters and Star Sign each award a bundle for every result: one furniture piece, one chest piece (`top`), one hat and one leg piece (`bottom`). The 63 results from the other quizzes each award one item, and each Which Season? result also earns an umbrella.
 
 | Category | Quizzes | Rewards |
 | --- | --- | --- |
@@ -87,7 +87,7 @@ Build notes are rough part sketches in the style of `shared/catalogue.ts`. Sizes
 | ENFJ · Rallying Bell | **Bell Post** | 1×1 | Turned oak post holding a brass hand-bell |
 | ENTJ · Captain of the Block | **Captain's Desk** | 2×1, surface 0.8 | Leather-topped walnut desk with a small globe |
 
-#### Nine Points (9): one floor lamp per type
+#### Nine Points (9, implemented)
 
 Each lamp fits a 1×1 floor tile. Give every type a distinct shade and base that read from all four sides.
 
@@ -151,7 +151,7 @@ Each row pairs with the furniture for that type. Reuse its colours and shapes so
 | ENFJ | Honey rally jacket with bell-shaped toggles | Brass-bell cloche | Walnut trousers with honey side stripes |
 | ENTJ | Walnut captain's coat with brass shoulders | Structured navy captain's cap | Deep navy tailored trousers with a gold seam |
 
-### Star Sign (12 furniture pieces and 36 garments)
+### Star Sign (12 furniture pieces and 36 garments, implemented)
 
 Use the sign's symbol in the furniture and clothing silhouettes. A constellation patch is a close-up detail.
 
@@ -174,7 +174,7 @@ Use the sign's symbol in the furniture and clothing silhouettes. A constellation
 
 #### Which Season? (4)
 
-**Built:** each result also gives an umbrella: the Blossom Umbrella, Sunshade, Russet Leaf and Snowfall (`shared/umbrellas.ts`). These sit in the umbrella slot and follow the same retake rules. The garments below are still planned.
+Each result also gives an umbrella: the Blossom Umbrella, Sunshade, Russet Leaf and Snowfall (`shared/umbrellas.ts`). These sit in the umbrella slot and follow the same retake rules.
 
 | Result | Reward | Slot |
 | --- | --- | --- |
@@ -209,7 +209,7 @@ Use the sign's symbol in the furniture and clothing silhouettes. A constellation
 
 Each finish lists the part roles it fits. *Fabric* finishes also work on clothes.
 
-#### Work Compass (6)
+#### Work Compass (6, implemented)
 | Result | Finish | Roles | Look |
 | --- | --- | --- | --- |
 | Realistic · Maker | **Tool-Chest Enamel** | hard, metal | Tomato-red gloss with cream edge bands |
@@ -265,11 +265,11 @@ Each finish lists the part roles it fits. *Fabric* finishes also work on clothes
 ## 4. Build order and verification
 
 1. **Done:** add the hat slot and implement all 16 Four Letters bundles. The reward popup lists the garments and the wardrobe equips them independently. The INFJ and ISTJ furniture IDs are preserved.
-2. Build the 12 Star Sign bundles. Use the Aries bundle to check scale, silhouette, how pieces mix and what happens on a retake before filling out the rest.
-3. Ship the nine Nine Points floor lamps and six Work Compass finishes.
-4. Fill out the remaining single-item rewards and any extra wardrobe slots they need. The Keepsakes catalogue can group the featured rewards by result and show each item in the bundle.
+2. **Built:** all 12 Star Sign bundles. The showroom supports all four views and wearing one piece at a time.
+3. **Built:** the nine Nine Points floor lamps and six Work Compass finishes. Every result grants its reward, including at sign-in for saved results. A changed Work Compass result removes the previous finish from furniture and clothes.
+4. **Built:** the remaining 13 furniture pieces, 13 garments and 20 finishes. Footwear and outfits are optional wardrobe slots. Outfits cover the top, bottom and hat while preserving those selections for when the outfit comes off.
 
-**Four Letters checks in place:** every result grants its furniture and all three garments together. Each garment validates independently, repeating a result avoids duplicate grants, and a changed result removes the previous garments and resets their slots. Extend those checks to Star Sign when its bundles arrive. Confirm every other result has one reward once its content ships. Keep the existing checks for weekly retakes, first-take pebbles, apartment clean-up and finish compatibility.
+Every result is checked for the planned number of rewards and idempotent settlement. The wardrobe checks cover independent equipping, slot fallback and the Reversible Jacket. The existing tests cover weekly retakes, first-take pebbles, sign-in with a legacy save, apartment clean-up and finish compatibility.
 
 ---
 

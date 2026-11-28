@@ -21,6 +21,8 @@ const NIGHT_FLYERS: AirKind[] = ['moth', 'firefly', 'firefly'];
 const PIGMENTS: Partial<Record<AirKind, string[]>> = {
   butterfly: ['#eea641', '#e8bb5d', '#d88786'],
   moth: ['#c9b89a', '#b8a88c'],
+  robin: ['#8a6a4c'],
+  flock: ['#4a4648'],
 };
 
 interface Flyer {
@@ -36,7 +38,7 @@ interface Flyer {
 
 /** Wing outlines: butterflies and moths share a broad shape, bees and fireflies a small
  *  round one, dragonflies a long double wing. */
-const SHAPE: Record<AirKind, 'broad' | 'round' | 'long'> = { butterfly: 'broad', moth: 'broad', bee: 'round', firefly: 'round', dragonfly: 'long' };
+const SHAPE: Record<AirKind, 'broad' | 'round' | 'long'> = { butterfly: 'broad', moth: 'broad', bee: 'round', firefly: 'round', dragonfly: 'long', robin: 'round', flock: 'long' };
 
 /** Paint one wing and mirror it at the hinge. Each silhouette reads from above
  * and from either side as the wing opens and closes. */
@@ -90,21 +92,24 @@ function wingTexture(kind: AirKind, pigment: string) {
 
 function bodyGeometry(kind: AirKind) {
   const geometry = new THREE.SphereGeometry(1, 10, 8);
-  const [w, h, d] = { bee: [0.041, 0.035, 0.065], dragonfly: [0.015, 0.014, 0.107], firefly: [0.018, 0.016, 0.05], moth: [0.02, 0.018, 0.06], butterfly: [0.015, 0.014, 0.065] }[kind];
+  const [w, h, d] = { bee: [0.041, 0.035, 0.065], dragonfly: [0.015, 0.014, 0.107], firefly: [0.018, 0.016, 0.05], moth: [0.02, 0.018, 0.06], butterfly: [0.015, 0.014, 0.065], robin: [0.055, 0.055, 0.075], flock: [0.035, 0.03, 0.08] }[kind];
   geometry.scale(w, h, d);
   const positions = geometry.getAttribute('position');
   const colors: number[] = [];
   const color = new THREE.Color();
   for (let i = 0; i < positions.count; i++) {
     const z = positions.getZ(i);
-    color.set(kind === 'bee' && Math.sin(z * 153) > 0.06 ? '#d6a33e' : kind === 'dragonfly' ? '#3d8990' : kind === 'moth' ? '#8f7d63' : '#443128');
+    // A robin is brown with a red breast (the front, lower half); flocking birds are dark.
+    const y = positions.getY(i);
+    color.set(kind === 'robin' ? (z > 0.012 && y < 0.03 ? '#d9643a' : '#7a5a40') : kind === 'flock' ? '#3f3b3d'
+      : kind === 'bee' && Math.sin(z * 153) > 0.06 ? '#d6a33e' : kind === 'dragonfly' ? '#3d8990' : kind === 'moth' ? '#8f7d63' : '#443128');
     color.toArray(colors, colors.length);
   }
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   return geometry;
 }
 
-const WING_SIZE: Record<AirKind, [number, number]> = { butterfly: [0.205, 0.23], moth: [0.17, 0.19], bee: [0.092, 0.11], firefly: [0.07, 0.085], dragonfly: [0.16, 0.16] };
+const WING_SIZE: Record<AirKind, [number, number]> = { butterfly: [0.205, 0.23], moth: [0.17, 0.19], bee: [0.092, 0.11], firefly: [0.07, 0.085], dragonfly: [0.16, 0.16], robin: [0.12, 0.12], flock: [0.22, 0.14] };
 
 export class AirDoodads {
   readonly group = new THREE.Group();
@@ -176,9 +181,56 @@ export class AirDoodads {
     for (const tiles of patches.grows.values()) {
       add(DAY_FLYERS[i % DAY_FLYERS.length], tiles);
       add(NIGHT_FLYERS[i % NIGHT_FLYERS.length], tiles);
+      // Robins on every other patch: the winter's company.
+      if (i % 2 === 0) add('robin', tiles);
       i++;
     }
     for (const tiles of patches.water.values()) add('dragonfly', tiles);
+    // One flock per outdoor room, crossing the sky now and then: five birds in a V.
+    const birds: [THREE.Mesh, THREE.Mesh][] = [];
+    const flockRoot = new THREE.Group();
+    flockRoot.name = 'flock';
+    for (let b = 0; b < 5; b++) {
+      add('flock', []);
+      const bird = this.flyers.pop()!;
+      const side = b === 0 ? 0 : (b % 2 ? 1 : -1) * Math.ceil(b / 2);
+      bird.root.position.set(side * 0.45, Math.abs(side) * 0.05, -Math.abs(side) * 0.55);
+      bird.root.visible = true;
+      this.group.remove(bird.root);
+      flockRoot.add(bird.root);
+      birds.push(bird.wings);
+    }
+    flockRoot.visible = false;
+    this.group.add(flockRoot);
+    this.flock = { root: flockRoot, birds, presence: 0 };
+  }
+
+  private flock!: { root: THREE.Group; birds: [THREE.Mesh, THREE.Mesh][]; presence: number };
+  /** Seconds between flocks passing over, and how long one takes to cross. */
+  private static readonly FLOCK_EVERY = 45;
+  private static readonly FLOCK_CROSSING = 12;
+
+  /** The flock flies right across the room, high up, corner to corner, coming from a
+   *  different side each time, flapping and gliding in a loose V. */
+  private updateFlock(about: number, reduce: boolean) {
+    const f = this.flock, t = this.time;
+    const pass = Math.floor(t / AirDoodads.FLOCK_EVERY);
+    const u = (t % AirDoodads.FLOCK_EVERY) / AirDoodads.FLOCK_CROSSING;
+    // Each pass is a fresh chance, so a quiet season only sometimes sends one over.
+    const lucky = ((Math.sin(pass * 12.9898) * 43758.5453) % 1 + 1) % 1 < about;
+    f.root.visible = !reduce && lucky && u < 1 && about > 0.05;
+    if (!f.root.visible) return;
+    const { width: w, depth: d } = this.shape;
+    const corners: [number, number][] = [[-4, -4], [w + 4, -4], [w + 4, d + 4], [-4, d + 4]];
+    const from = corners[pass % 4], to = corners[(pass + 2) % 4];
+    const x = from[0] + (to[0] - from[0]) * u, z = from[1] + (to[1] - from[1]) * u;
+    f.root.position.set(x, AIR_DOODADS.flock.height + Math.sin(u * Math.PI) * 0.6, z);
+    f.root.rotation.y = Math.atan2(to[0] - from[0], to[1] - from[1]);
+    // Flap a few beats, then glide.
+    f.birds.forEach(([l, r], b) => {
+      const flap = (t * 7 + b) % 6 < 3 ? 0.5 * Math.sin(t * 11 + b) : 0.08;
+      l.rotation.z = -flap; r.rotation.z = flap;
+    });
   }
 
   setLayout(layout: RoomLayout) {
@@ -200,7 +252,9 @@ export class AirDoodads {
   update(dt: number, day: number, weather: WeatherFx, snow: number, season: Partial<Record<Season, number>>) {
     const reduce = this.reducedMotion.matches;
     if (!reduce) this.time += dt;
-    const wet = Math.max(weather.rain, weather.snow, snow);
+    // Rain keeps everything in; snow (falling or settled) keeps all but the hardy in.
+    const wet = { rain: weather.rain, snow: Math.max(weather.snow, snow) };
+    this.updateFlock(airPresence('flock', season, day, wet), reduce);
     const presence = new Map<AirKind, number>();
     for (const flyer of this.flyers) {
       if (!flyer.anchor) continue;
@@ -217,12 +271,12 @@ export class AirDoodads {
       root.scale.setScalar(flyer.presence);
       const t = this.time, phase = flyer.phase;
       const broad = SHAPE[flyer.kind] === 'broad';
-      // Fireflies drift slowly; bees and dragonflies dart; butterflies and moths flutter.
-      const pace = flyer.kind === 'firefly' ? 0.45 : broad ? 1.15 : 1.8;
+      // Fireflies drift slowly; robins flit; bees and dragonflies dart; butterflies and moths flutter.
+      const pace = flyer.kind === 'firefly' ? 0.45 : flyer.kind === 'robin' ? 0.9 : broad ? 1.15 : 1.8;
       const drift = t * pace + phase;
       const [x, z] = flyer.anchor;
       const breeze = reduce ? 0 : Math.sin(t * 1.3 + phase) * weather.wind * 0.075;
-      const reach = flyer.kind === 'firefly' ? 0.4 : 0.29;
+      const reach = flyer.kind === 'firefly' || flyer.kind === 'robin' ? 0.4 : 0.29;
       root.position.set(x + 0.5 + Math.cos(drift) * reach + breeze,
         def.height + Math.sin(drift * 2.1 + phase) * 0.13,
         z + 0.5 + Math.sin(drift) * reach * 0.93);

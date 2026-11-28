@@ -25,3 +25,9 @@ export function illustrativeMaterial(material: THREE.MeshStandardMaterial) {
 const compileIllustrative: THREE.Material['onBeforeCompile'] = (shader) => {
   shader.fragmentShader = shader.fragmentShader.replace('#include <lights_physical_pars_fragment>', diffuse);
 };
+
+/** The same painted light for a material that has its own shader changes (the backdrop's
+ *  facades): call it from that material's onBeforeCompile. */
+export function illustrativeShader(shader: THREE.WebGLProgramParametersWithUniforms) {
+  if (illustrative()) compileIllustrative(shader, undefined as unknown as THREE.WebGLRenderer);
+}

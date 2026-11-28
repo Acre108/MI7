@@ -1,6 +1,7 @@
 import type { FurnitureDef, FurnitureSectionId, MaterialDef, ThemeDef, ThemeId } from './types';
 import type { Season } from './weather';
 import { keepsakeFurniture } from './furniture/keepsakes';
+import { windowFurniture } from './furniture/windows';
 import { cabinFurniture, cabinMaterials } from './furniture/cabin';
 import { seasideFurniture, seasideMaterials } from './furniture/seaside';
 import { gardenFurniture, gardenMaterials } from './furniture/garden';
@@ -9,9 +10,10 @@ import { courtFurniture } from './furniture/court';
 import { villageFurniture } from './furniture/village';
 import { weatherFurniture } from './furniture/weather';
 import { rooftopFurniture } from './furniture/rooftop';
+import { treeFurniture } from './furniture/trees';
 
 export { PAL } from './furniture/parts';
-export const FURNITURE_LIST: FurnitureDef[] = [...cabinFurniture, ...seasideFurniture, ...gardenFurniture, ...studioFurniture, ...courtFurniture, ...villageFurniture, ...rooftopFurniture, ...weatherFurniture, ...keepsakeFurniture];
+export const FURNITURE_LIST: FurnitureDef[] = [...cabinFurniture, ...seasideFurniture, ...gardenFurniture, ...studioFurniture, ...courtFurniture, ...villageFurniture, ...rooftopFurniture, ...treeFurniture, ...weatherFurniture, ...keepsakeFurniture, ...windowFurniture];
 export const FURNITURE: Record<string, FurnitureDef> = Object.fromEntries(FURNITURE_LIST.map((d) => [d.id, d]));
 
 // ---------------------------------------------------------------- materials
@@ -22,12 +24,12 @@ export const MATERIALS: Record<string, MaterialDef> = Object.fromEntries(MATERIA
 export const THEMES: ThemeDef[] = [
   {
     id: 'cabin', name: 'Cosy Cabin', colour: '#d9846b', blurb: 'Pine, plaid and the smell of woodsmoke.',
-    items: ['log-stool', 'plaid-armchair', 'quilted-bed', 'stump-table', 'log-bookcase', 'knit-rug', 'brass-lantern', 'cabin-window', 'wood-stove'],
+    items: ['log-stool', 'plaid-armchair', 'quilted-bed', 'stump-table', 'log-bookcase', 'knit-rug', 'brass-lantern', 'wood-stove'],
     bonus: 'long-clock',
   },
   {
     id: 'seaside', name: 'Seaside', colour: '#6fa9c4', blurb: 'Stripes, driftwood and a breeze off the water.',
-    items: ['deckchair', 'driftwood-bench', 'hut-dresser', 'shell-lamp', 'rope-rug', 'sandcastle', 'lifebuoy', 'porthole', 'sailboat'],
+    items: ['deckchair', 'driftwood-bench', 'hut-dresser', 'shell-lamp', 'rope-rug', 'sandcastle', 'lifebuoy', 'sailboat'],
     bonus: 'lighthouse-lamp',
   },
   {

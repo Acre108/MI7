@@ -37,6 +37,10 @@ export const lanternHouseShape: RoomShape = {
   wallRows: 6,
   door: { wall: 'w', u: 3, x: 0, z: 3 },
   capacity: 30,
+  // A seaside hall on its own: windows all round, portholes to suit.
+  outside: ['n', 'w', 's', 'e'],
+  outsideWindow: 'porthole',
+  windows: [{ wall: 'n', u: 2, v: 2 }, { wall: 'n', u: 12, v: 2 }],
 };
 
 export function lanternHouseLayout(): RoomLayout {
@@ -56,7 +60,6 @@ export function lanternHouseLayout(): RoomLayout {
   put('monstera', 7, 0);
   put('rope-rug', 3, 2);
   put('long-clock', 0, 6);
-  hang('cabin-window', 'n', 2, 2);
   hang('wall-sconce', 'n', 5, 3);
   hang('botanical-print', 'w', 1, 3);
 
@@ -72,7 +75,6 @@ export function lanternHouseLayout(): RoomLayout {
   put('spindle-chair', 13, 3); put('spindle-chair', 14, 3);
   put('spindle-chair', 13, 5, 2); put('spindle-chair', 14, 5, 2);
   put('potted-fern', 15, 6);
-  hang('cabin-window', 'n', 12, 2);
 
   // Library: shelves along the wall, armchairs round a rug, a reading lamp.
   put('log-bookcase', 0, 8, 1);

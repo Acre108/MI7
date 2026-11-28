@@ -1,0 +1,124 @@
+// Backdrops: the scenery round a balcony (shared/backdrops.ts) and the addresses that place
+// each home on its street. The server side of addresses (moving house, old saves) is in
+// settlements.test.ts and saves.test.ts.
+
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import {
+  addressAt, addressIndex, BACKDROP_GROUND_HALF, BACKDROP_LIST, BACKDROPS, backdropFor, backdropReach,
+  buildingTint, freeAddress, placeBackdrop, sameAddress, STARTER_PLACE, streetLife, sidesIn, floorsIn, floorOf, hasFlats, type Address } from '../shared/backdrops';
+import { balconyShape } from '../shared/balcony';
+import { BACKDROP_MIN_ZOOM, MIN_ZOOM } from '../shared/camera';
+import { GROUND, isGroundKind } from '../shared/ground';
+import { SETTLEMENTS } from '../shared/settlements';
+import { SHAPES } from '../shared/rooms';
+import { assertUniqueIds } from './helpers';
+
+test('every place looks out on a backdrop, and every backdrop is somewhere', () => {
+  assertUniqueIds('backdrop', BACKDROP_LIST);
+  for (const s of SETTLEMENTS) assert.ok(BACKDROPS[s.backdrop], `${s.name} has a backdrop`);
+  // A backdrop is used by a place, or as the back of one where flats have backs.
+  const used = new Set([...SETTLEMENTS.map((s) => s.backdrop), placeBackdrop(STARTER_PLACE).id]);
+  for (const id of [...used]) for (const extra of [BACKDROPS[id].back, BACKDROPS[id].garden]) if (extra) used.add(extra);
+  for (const def of BACKDROP_LIST) assert.ok(used.has(def.id), `${def.name} is used by some place`);
+  assert.equal(placeBackdrop('nowhere').id, placeBackdrop(STARTER_PLACE).id, 'an unknown place falls back to the starter block');
+});
+
+test('backdrop rows are well formed', () => {
+  const hex = /^#[0-9a-f]{6}$/i;
+  for (const def of BACKDROP_LIST) {
+    // A balcony is on the second floor; a garden is at the foot of a house of two or more.
+    if (def.level === 'ground') assert.ok(def.storeys >= 2, `${def.name}: the house behind has an upstairs`);
+    else assert.ok(def.storeys > 2, `${def.name}: there is a storey above the second floor's balcony`);
+    assert.ok(def.baysPerBuilding >= 1 && def.buildingsPerBlock >= 1);
+    for (const c of [...def.facade.tints, def.facade.trim, ...def.facade.doors, ...def.opposite.tints, ...def.opposite.awnings]) assert.match(c, hex, `${def.name}: colour ${c}`);
+    assert.ok(def.facade.tints.length && def.facade.doors.length, `${def.name}: facade colours to pick from`);
+    if (def.opposite.kind === 'shops' || def.opposite.kind === 'terrace' || def.opposite.kind === 'cottages') assert.ok(def.opposite.tints.length, `${def.name}: colours for across the way`);
+    if (def.opposite.kind === 'shops') assert.ok(def.opposite.awnings.length, `${def.name}: shops have awnings`);
+    assert.ok(def.bands.length, `${def.name}: something below`);
+    for (const b of def.bands) {
+      assert.ok(isGroundKind(b.ground), `${def.name}: ground ${b.ground} is in the ground table`);
+      assert.equal(b.use === 'sea', !!GROUND[b.ground].water, `${def.name}: only the sea is water`);
+      assert.ok(b.depth > 0);
+    }
+    if (def.tram) assert.ok(def.bands.some((b) => b.use === 'road'), `${def.name}: trams need a road`);
+    if (def.life.vehicle === 'boat') assert.ok(def.bands.some((b) => b.use === 'sea'), `${def.name}: boats need the sea`);
+  }
+});
+
+test('a balcony takes its backdrop from its home address; other rooms have none', () => {
+  assert.equal(balconyShape.backdrop, 'home');
+  for (const s of SETTLEMENTS) {
+    const view = backdropFor(balconyShape, { address: { place: s.id, building: 3, bay: 0 } });
+    assert.equal(view?.def.id, s.backdrop, `${s.name}'s balconies look out on ${s.backdrop}`);
+  }
+  assert.ok(backdropFor(balconyShape), 'a balcony with no address yet previews the starter block');
+  for (const shape of Object.values(SHAPES)) if (!shape.backdrop) assert.equal(backdropFor(shape), null, `${shape.name} has no backdrop`);
+});
+
+test('addresses count along the street, and every resident of a full place gets their own', () => {
+  for (const place of [STARTER_PLACE, ...SETTLEMENTS.map((s) => s.id)]) {
+    const bays = placeBackdrop(place).baysPerBuilding;
+    for (let i = 0; i < 3 * bays + 1; i++) {
+      const a = addressAt(place, i);
+      assert.ok(a.bay >= 0 && a.bay < bays, 'the bay is one of the building\'s');
+      assert.equal(addressIndex(a), i, 'an address counts back to where it was');
+    }
+  }
+  for (const s of SETTLEMENTS) {
+    const taken: Address[] = [];
+    for (let i = 0; i < s.max; i++) {
+      const next = freeAddress(s.id, taken);
+      assert.ok(!taken.some((t) => sameAddress(t, next)), `${s.name}: resident ${i + 1} gets an address nobody holds`);
+      taken.push(next);
+    }
+    const buildings = new Set(taken.map((t) => t.building));
+    // Flats with backs fill both sides of a building before the next.
+    // Flats fill every floor and both sides of a building before the next.
+    const perBuilding = placeBackdrop(s.id).baysPerBuilding * sidesIn(s.id) * floorsIn(s.id).length;
+    assert.equal(buildings.size, Math.ceil(s.max / perBuilding), `${s.name}: buildings fill up before the street grows`);
+    if (sidesIn(s.id) === 2) assert.ok(taken.some((t) => t.side === 'back') && taken.some((t) => !t.side), `${s.name}: flats on both sides of the block`);
+    if (hasFlats(s.id)) {
+      const floors = new Set(taken.map((t) => floorOf(t)));
+      assert.deepEqual([...floors].sort(), floorsIn(s.id), `${s.name}: flats on every floor but the ground`);
+      assert.ok(floorsIn(s.id).every((f) => f >= 1 && f < placeBackdrop(s.id).storeys), `${s.name}: every floor is in the building, under its roof`);
+    } else assert.ok(taken.every((t) => t.floor === undefined), `${s.name}: houses have no floors to their address`);
+  }
+});
+
+test('a freed address goes to the next newcomer, and other places\' addresses don\'t count', () => {
+  const place = SETTLEMENTS[0].id;
+  const taken = [0, 1, 2, 3, 4].map((i) => addressAt(place, i));
+  const gone = taken.splice(2, 1)[0];
+  assert.ok(sameAddress(freeAddress(place, taken), gone), 'the lowest free address is the one that was freed');
+  const elsewhere = [0, 1, 2].map((i) => addressAt(SETTLEMENTS[1].id, i));
+  assert.equal(addressIndex(freeAddress(place, elsewhere)), 0, 'homes in another place leave this street empty');
+});
+
+test('next-door buildings are never the same colour', () => {
+  for (const s of [STARTER_PLACE, ...SETTLEMENTS.map((x) => x.id)]) {
+    const def = placeBackdrop(s);
+    for (let b = -40; b < 40; b++) {
+      if (def.facade.tints.length < 2) continue;
+      assert.notEqual(buildingTint(def, s, b), buildingTint(def, s, b + 1), `${s}: buildings ${b} and ${b + 1}`);
+    }
+  }
+});
+
+test('the backdrop reaches past the edge of every view', () => {
+  const reach = backdropReach();
+  assert.ok(reach <= BACKDROP_GROUND_HALF, `the ground (${BACKDROP_GROUND_HALF}) covers the furthest view (${reach.toFixed(1)})`);
+  assert.ok(backdropReach(undefined, BACKDROP_MIN_ZOOM) > backdropReach(undefined, MIN_ZOOM), 'zooming out further needs more ground');
+  assert.ok(backdropReach([0.45, 3]) > backdropReach([1, 1]), 'a tall or wide screen needs more than a square one');
+});
+
+test('the street is busiest by day in fine weather', () => {
+  const clear = { rain: 0, snow: 0, storm: 0 };
+  const day = streetLife(1, clear), night = streetLife(0, clear);
+  const rain = streetLife(1, { ...clear, rain: 1 }), snow = streetLife(1, { ...clear, snow: 1 });
+  for (const l of [day, night, rain, snow]) for (const v of [l.walkers, l.traffic]) assert.ok(v >= 0 && v <= 1);
+  assert.ok(night.walkers < day.walkers / 2, 'night empties the pavements');
+  assert.ok(rain.walkers < day.walkers && snow.walkers < day.walkers, 'rain and snow thin the crowd');
+  assert.ok(night.walkers > 0, 'but someone is always about');
+  assert.ok(rain.traffic > rain.walkers, 'traffic keeps going in the rain');
+});

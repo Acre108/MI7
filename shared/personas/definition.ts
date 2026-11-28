@@ -8,7 +8,8 @@
 
 export interface PersonaOutcome { name: string; blurb: string }
 export interface PersonaOption { text: string; s: Record<string, number> }
-export interface PersonaQuestion { q: string; options: PersonaOption[] }
+/** Options are shown in a random order, so an outcome never sits in the same place. `ordered` keeps a scale in order. */
+export interface PersonaQuestion { q: string; options: PersonaOption[]; ordered?: boolean }
 
 export interface PersonaQuiz {
   id: string;
@@ -22,6 +23,8 @@ export interface PersonaQuiz {
   axes?: [string, string][];
   /** Show every outcome's score as bars on the result screen. */
   showBars?: boolean;
+  /** The line above the result's name. Defaults to "You are…"; trait quizzes say what the result is instead. */
+  resultIntro?: string;
   outcomes: Record<string, PersonaOutcome>;
   questions: PersonaQuestion[];
 }
@@ -36,6 +39,7 @@ export const pick = (q: string, ...opts: [string, string][]): PersonaQuestion =>
 /** "How much is this you?" with four answers; reversed statements count against the trait. */
 export const agree = (q: string, trait: string, reversed = false): PersonaQuestion => ({
   q,
+  ordered: true,
   options: (['That’s me', 'Sort of', 'Not really', 'Not me at all'] as const).map((text, i) => {
     const w = [2, 1, -1, -2][i];
     return { text, s: { [trait]: reversed ? -w : w } };

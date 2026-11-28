@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { AvatarLook, GuestbookPost, RoomRecord } from '../shared/types';
+import type { Address } from '../shared/backdrops';
 import type { QuizResult } from '../shared/protocol';
 
 type QuizComparison = Omit<Extract<QuizResult, { kind: 'personality' }>, 'title'>
@@ -139,6 +140,14 @@ export class Store {
     return Object.fromEntries(rows.map((r) => [r.place, Number(r.n)]));
   }
 
+  /** Where each of these players lives (their settlement id, or null). */
+  settlementsOf(ids: string[]): Record<string, string | null> {
+    const out: Record<string, string | null> = {};
+    const stmt = this.db.prepare("SELECT json_extract(data, '$.settlement') AS place FROM users WHERE id = ?");
+    for (const id of ids) out[id] = ((stmt.get(id) as { place: string | null } | undefined)?.place) ?? null;
+    return out;
+  }
+
   usernames(ids: string[]): Record<string, string> {
     const out: Record<string, string> = {};
     const stmt = this.db.prepare('SELECT username FROM users WHERE id = ?');
@@ -173,11 +182,11 @@ export class Store {
   }
 
   /** Save a player and their home together, so neither is saved without the other. */
-  saveUserWithRoom(id: string, data: UserData, room: RoomRecord) {
+  saveUserWithRoom(id: string, data: UserData, room: RoomRecord, ...more: RoomRecord[]) {
     this.db.exec('BEGIN');
     try {
       this.saveUserData(id, data);
-      this.saveRoom(room);
+      for (const r of [room, ...more]) this.saveRoom(r);
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -192,6 +201,12 @@ export class Store {
   room(id: string): RoomRecord | null {
     const r = this.db.prepare('SELECT data FROM rooms WHERE id = ?').get(id) as { data: string } | undefined;
     return r ? JSON.parse(r.data) : null;
+  }
+  /** The addresses homes hold in a place (shared/backdrops.ts), with each home's id. */
+  addressesIn(place: string): { id: string; address: Address }[] {
+    const rows = this.db.prepare(`SELECT id, json_extract(data, '$.address') AS address FROM rooms
+      WHERE kind = 'apartment' AND json_extract(data, '$.address.place') = ?`).all(place) as { id: string; address: string }[];
+    return rows.map((r) => ({ id: r.id, address: JSON.parse(r.address) }));
   }
   allRooms(): RoomRecord[] {
     return (this.db.prepare('SELECT data FROM rooms').all() as { data: string }[]).map((r) => JSON.parse(r.data));

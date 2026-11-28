@@ -4,49 +4,12 @@
 // itself (`seasonAt` in weather.ts). How the world *looks* (leaves, grass, what blows
 // about) blends across a fortnight around each change, so trees turn gradually.
 
-import { seasonAt, type Season } from './weather';
+import { seasonMix, type Season } from './weather';
+export { SEASON_BLEND_DAYS, seasonMix } from './weather';
 
 export type Hemisphere = 'north' | 'south';
 export const SEASONS: Season[] = ['spring', 'summer', 'autumn', 'winter'];
 export const SEASON_LABEL: Record<Season, string> = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter' };
-
-const DAY = 24 * 60 * 60 * 1000;
-/** The look blends over this many days either side of a season's first day. */
-export const SEASON_BLEND_DAYS = 7;
-
-/** The first day (UTC midnight) of the season after the one at t. */
-function nextSeasonStart(t: number, hemisphere: Hemisphere): number {
-  const now = seasonAt(t, hemisphere);
-  const d = new Date(t);
-  // Seasons change on the 1st of a month: walk forward month by month until it differs.
-  for (let i = 1; i <= 3; i++) {
-    const start = Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + i, 1);
-    if (seasonAt(start, hemisphere) !== now) return start;
-  }
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 3, 1);
-}
-
-/** How much each season shows at time t: one season mid-season, two near a change.
- *  The weights sum to 1 and move smoothly through each change. */
-export function seasonMix(t: number, hemisphere: Hemisphere = 'north'): Partial<Record<Season, number>> {
-  const span = SEASON_BLEND_DAYS * DAY;
-  const now = seasonAt(t, hemisphere);
-  const next = nextSeasonStart(t, hemisphere);
-  if (next - t < span) {
-    // Approaching the change: lean into the next season.
-    const after = seasonAt(next, hemisphere);
-    const k = 0.5 * (1 - (next - t) / span);
-    return { [now]: 1 - k, [after]: k };
-  }
-  const prev = seasonAt(t - span, hemisphere);
-  if (prev !== now) {
-    // Just after a change: the last season is still letting go.
-    const start = nextSeasonStart(t - span, hemisphere);
-    const k = 0.5 * (1 - (t - start) / span);
-    return { [prev]: k, [now]: 1 - k };
-  }
-  return { [now]: 1 };
-}
 
 /** A colour shift: blend `amount` of the way toward a tint that wanders between two
  *  colours across a plant or lawn (so autumn trees are orange *and* gold). */

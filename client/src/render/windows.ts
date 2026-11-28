@@ -208,6 +208,90 @@ vec3 view() {
 }
 #endif
 
+// A lit window after dark: warm, and left out of the night's blue.
+vec3 lamplit(vec3 day, float on) { return mix(dull(day), ${c('#ffc77d')}, on * (1.0 - uDay)); }
+
+#ifdef VIEW_STREET
+vec3 view() {
+  vec3 col = sky(at(3.0));
+  // The row across the street: brick and render fronts of varying height, each with a
+  // grid of windows, some lit after dark, and chimney stacks along the roofline.
+  vec2 p = at(1.4);
+  float bw = 0.95;
+  float b = floor(p.x / bw), bx = fract(p.x / bw);
+  float roof = 0.3 + 0.08 * h1(b + 4.0);
+  bool stack = bx > 0.66 && bx < 0.76 && p.y < roof + 0.07;
+  if (p.y < roof || stack) {
+    vec3 front = mix(${c('#c98a6a')}, ${c('#efdcc4')}, step(0.55, h1(b))) * (0.9 + 0.15 * h1(b + 2.0));
+    vec3 fac = dull(front);
+    if (stack) fac = dull(front * 0.8);
+    else if (p.y > roof - 0.035) fac = snowy(dull(${c('#efe6d6')}), 1.0); // the cornice
+    else {
+      vec2 g = vec2(p.x / 0.19, (p.y + 0.6) / 0.24);
+      vec2 cell = floor(g), f = fract(g);
+      if (f.x > 0.22 && f.x < 0.78 && f.y > 0.2 && f.y < 0.82) {
+        // Glass: the sky's colour by day, a warm lamp in some at night.
+        float on = step(0.55, h2(cell + b * 7.0));
+        vec3 glass = mix(${c('#5c6e7c')}, uSkyBottom, 0.35);
+        fac = lamplit(glass, on);
+      }
+      if (f.y < 0.2 && f.y > 0.12 && f.x > 0.15 && f.x < 0.85) fac = snowy(dull(${c('#f2ece2')}), 0.8); // sills
+    }
+    col = haze(fac, 1.4);
+  }
+  // The pavement opposite and the street in front.
+  p = at(0.6);
+  if (p.y < -0.3) col = haze(snowy(dull(${c('#b9b2a8')}), 0.9), 0.6);
+  if (p.y < -0.38) col = haze(snowy(dull(${c('#8c8a88')}), 0.7), 0.5);
+  // A street lamp, near, lit after dark.
+  p = at(0.35);
+  float lx = mod(p.x + 0.7, 2.4) - 1.2;
+  if (abs(lx) < 0.012 && p.y < 0.12) col = dull(${c('#4a4f52')});
+  if (length(vec2(lx, p.y - 0.14)) < 0.035) col = lamplit(${c('#e8e2d0')}, 1.0);
+  return col;
+}
+#endif
+
+#ifdef VIEW_GARDENS
+vec3 view() {
+  vec3 col = sky(at(3.0));
+  // The next row's backs beyond the gardens: gabled roofs, chimneys and a few windows.
+  vec2 p = at(2.0);
+  float bw = 1.15;
+  float b = floor(p.x / bw), bx = fract(p.x / bw);
+  float eaves = 0.06 + 0.04 * h1(b);
+  float ridge = eaves + 0.16 - abs(bx - 0.5) * 0.3;
+  if (p.y < ridge) col = haze(snowy(dull(${c('#7c6f6a')}), 1.0), 2.0);
+  if (bx > 0.2 && bx < 0.28 && p.y < ridge + 0.08 && p.y > eaves) col = haze(dull(${c('#a8664e')}), 2.0);
+  if (p.y < eaves) {
+    vec3 back = dull(mix(${c('#d7a98a')}, ${c('#e9dcc8')}, step(0.5, h1(b + 9.0))));
+    vec2 g = vec2(p.x / 0.28, (p.y + 0.6) / 0.22), f = fract(g);
+    if (f.x > 0.3 && f.x < 0.7 && f.y > 0.3 && f.y < 0.8) back = lamplit(mix(${c('#5c6e7c')}, uSkyBottom, 0.3), step(0.6, h2(floor(g) + b)));
+    col = haze(back, 2.0);
+  }
+  // Trees in the gardens between.
+  p = at(1.0);
+  float tc = floor(p.x / 0.7);
+  vec2 tp = vec2(p.x - (tc + 0.5 + (h1(tc) - 0.5) * 0.4) * 0.7, p.y + 0.05 - 0.1 * h1(tc + 3.0));
+  float crown = 0.16 + 0.07 * h1(tc + 6.0) + 0.03 * fbm(tp * 18.0);
+  if (h1(tc + 1.0) > 0.35) {
+    if (length(tp * vec2(1.0, 1.15)) < crown) col = haze(snowy(dull(${c('#6f9a5c')} * (0.85 + 0.25 * fbm(tp * 12.0))), 0.6), 1.0);
+    if (abs(tp.x) < 0.018 && tp.y < -crown * 0.6 && tp.y > -0.4) col = haze(dull(${c('#7a5b44')}), 1.0);
+  }
+  // The fence along the bottom of your own garden, and the lawn in front of it.
+  p = at(0.4);
+  float fence = -0.2;
+  if (p.y < fence) {
+    float board = fract(p.x / 0.09);
+    vec3 wood = ${c('#a8865f')} * (board < 0.1 ? 0.75 : 0.95 + 0.1 * h1(floor(p.x / 0.09)));
+    col = haze(snowy(dull(wood), p.y > fence - 0.02 ? 1.0 : 0.2), 0.4);
+  }
+  p = at(0.2);
+  if (p.y < -0.36) col = haze(snowy(dull(mix(${c('#7fae62')}, ${c('#93c06d')}, fbm(p * 8.0))), 1.0), 0.2);
+  return col;
+}
+#endif
+
 void main() {
   P = (vUv - 0.5) * uSize;
   float vz = max(vView.z, 0.3);
@@ -280,12 +364,13 @@ function viewMaterial(view: WindowView, pane: WindowPane) {
   return m;
 }
 
-/** The glass with its view, standing in for the window's glowing part. */
-export function buildWindowPane(def: FurnitureDef): THREE.Mesh | null {
+/** The glass with its view, standing in for the window's glowing part. A built-in window
+ *  passes the view its side of the home looks onto; otherwise the window's own. */
+export function buildWindowPane(def: FurnitureDef, view?: WindowView): THREE.Mesh | null {
   const pane = windowPane(def);
   if (!pane || !def.window) return null;
   const geo = pane.round ? new THREE.CircleGeometry(pane.w / 2, 40) : new THREE.PlaneGeometry(pane.w, pane.h);
-  const mesh = new THREE.Mesh(geo, viewMaterial(def.window.view, pane));
+  const mesh = new THREE.Mesh(geo, viewMaterial(view ?? def.window.view, pane));
   mesh.position.set(pane.x, pane.y, pane.z + 0.002);
   mesh.name = 'window-view';
   return mesh;

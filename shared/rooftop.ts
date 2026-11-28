@@ -68,6 +68,7 @@ export function rooftopLayout(): RoomLayout {
       it('light1', 'string-light-post', 1, 2), it('light2', 'string-light-post', 13, 3), it('light3', 'string-light-post', 9, 9),
       it('lemon', 'lemon-tree', 5, 2), it('mon1', 'monstera', 0, 10), it('fern1', 'potted-fern', 4, 10),
       it('planter', 'planter-box', 8, 8),
+      it('box1', 'box-bush', 0, 6), it('box2', 'box-bush', 0, 7), it('holly', 'holly-bush', 13, 8),
     ],
     wallItems: [],
   };

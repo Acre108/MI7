@@ -6,12 +6,14 @@ import { FINISH_LIST, fitsFurniture } from '../../../shared/finishes';
 import { finishPicker } from './finishPicker';
 import { FURNITURE, MATERIALS_LIST } from '../../../shared/catalogue';
 import { CHAT_MAX } from '../../../shared/protocol';
-import type { Access, ChatMessage } from '../../../shared/types';
+import type { Access, ChatMessage, DoorTo } from '../../../shared/types';
 import { app } from '../app';
 import { isMuted, onAudioSettings, settings, sfx, updateSettings, type WeatherDetail } from '../audio';
 import { areaAt, COURT_ID } from '../../../shared/rooms';
 import { ROOFTOP_ID } from '../../../shared/rooftop';
-import { balconyHome, balconyIdFor } from '../../../shared/balcony';
+import { annexOf } from '../../../shared/balcony';
+import { useLink, walkThrough } from './doorway';
+import type { Link } from '../../../shared/links';
 import { allowedHere } from '../../../shared/placement';
 import { forecastLine, WEATHER_LABEL, type WeatherKind } from '../../../shared/weather';
 import { SEASON_LABEL } from '../../../shared/seasons';
@@ -22,6 +24,8 @@ import { state } from '../state';
 import { openAvatarEditor } from './avatarEditor';
 import { buildClock } from './clock';
 import { btn, confirmBox, h, icon, modal, NO_AUTOFILL, toast } from './dom';
+import { SNOWMAN, SNOWMAN_SLOTS, snowmanDone, type SnowmanSlot } from '../../../shared/snowman';
+import { canWear, GARMENTS } from '../../../shared/clothing';
 import { openCatalogue, openPlay, togglePanel } from './panels';
 import { startPlayAlerts } from './playAlerts';
 import { outcomeLabel, PERSONA_QUIZZES } from '../../../shared/personality';
@@ -43,26 +47,40 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   const access = h('span', { class: 'chip' });
   const weatherChip = h('span', { class: 'chip weather-chip' });
   const settingsBtn = btn(icon('gear', 18), () => openRoomSettings(), 'icon-btn ghost small', { 'aria-label': 'Room settings', title: 'Room settings' });
-  // Where this room leads: a home to its balcony, the Court up to the roof, and back.
-  const linkTarget = (): { id: string; label: string; icon: Parameters<typeof icon>[0] } | null => {
+  // Where this room leads: a button for each way on (shared/links.ts), or the Court up to
+  // the roof and back. A corridor's flat doors are left to their doors.
+  const LINK_ICON: Partial<Record<DoorTo, Parameters<typeof icon>[0]>> = { balcony: 'tree', garden: 'tree', home: 'home', upstairs: 'star', downstairs: 'home', lift: 'map', corridor: 'home', out: 'map' };
+  const linkTargets = (): { id: string; link?: Link; label: string; icon: Parameters<typeof icon>[0] }[] => {
     const r = state.room;
-    if (!r) return null;
-    if (r.kind === 'apartment') return { id: balconyIdFor(r.id), label: 'Balcony', icon: 'tree' };
-    const home = balconyHome(r.id);
-    if (home) return { id: home, label: 'Back inside', icon: 'home' };
-    if (r.id === COURT_ID) return { id: ROOFTOP_ID, label: 'Up to the roof', icon: 'star' };
-    if (r.id === ROOFTOP_ID) return { id: COURT_ID, label: 'Down to the Court', icon: 'tree' };
-    return null;
+    if (!r) return [];
+    const order: DoorTo[] = ['balcony', 'garden', 'home', 'upstairs', 'downstairs', 'lift', 'corridor', 'out'];
+    const links = order.map((k) => state.links.find((l) => l.kind === k)).filter((l): l is Link => !!l);
+    if (links.length) return links.slice(0, 3).map((link) => ({ id: link.to, link, label: link.label, icon: LINK_ICON[link.kind] ?? 'home' }));
+    if (r.id === COURT_ID) return [{ id: ROOFTOP_ID, label: 'Up to the roof', icon: 'star' }];
+    if (r.id === ROOFTOP_ID) return [{ id: COURT_ID, label: 'Down to the Court', icon: 'tree' }];
+    return [];
   };
-  const linkBtn = h('button', { class: 'chip-btn small room-link', onclick: () => {
-    const to = linkTarget();
-    if (to) { sfx.click(); app.goTo(to.id); }
+  const linkBtn = h('span', { class: 'row tight wrap room-links' });
+  // The snowman button: build one once the snow has settled outdoors, help roll it, then dress it.
+  const snowBtn = h('button', { class: 'chip-btn small room-link', onclick: async () => {
+    sfx.click();
+    const s = state.snowman;
+    if (s && snowmanDone(s)) { openSnowmanWardrobe(); return; }
+    try { await net.request('snowman.roll', {}); } catch (e) { toast((e as Error).message, 'warn'); }
   } });
+  const refreshSnowman = () => {
+    const s = state.snowman;
+    const outdoor = !!state.shape?.outdoor;
+    const snowy = (app.world?.weather.ground.snow ?? 0) >= SNOWMAN.snowToBuild;
+    const label = !outdoor ? null : s ? (snowmanDone(s) ? 'Dress the snowman' : `Roll snow (${s.rolls}/${SNOWMAN.rolls})`) : snowy ? 'Build a snowman' : null;
+    snowBtn.style.display = label ? '' : 'none';
+    if (label && snowBtn.textContent !== label) snowBtn.replaceChildren(icon('star', 14), h('span', null, label));
+  };
   const roomCard = h('div', { class: 'card room-card' },
     h('div', { class: 'brand' }, h('span', { class: 'brand-dot' }), 'Pebble Court'),
     h('div', { class: 'row tight' }, roomName, settingsBtn),
     h('div', { class: 'row tight' }, roomOwner, access, weatherChip),
-    linkBtn);
+    h('div', { class: 'row tight wrap' }, linkBtn, snowBtn));
 
   // The weather chip: an icon and a word, with a forecast on hover.
   const refreshWeather = () => {
@@ -83,7 +101,13 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   // In a location with several rooms, the card also says which one you're in.
   const ownerLine = () => {
     const r = state.room!, shape = state.shape;
-    if (r.kind === 'balcony') return r.ownerId === state.you ? 'Your balcony' : `${r.ownerName}'s balcony`;
+    // A home's other rooms: its balcony, garden or yard, and upstairs.
+    const annex = annexOf(r.id);
+    if (annex) {
+      const what = annex.kind === 'garden' ? (shape?.name ?? 'garden').toLowerCase() : annex.kind;
+      return r.ownerId === state.you ? `Your ${what}` : `${r.ownerName}'s ${what}`;
+    }
+    if (r.kind === 'corridor') return 'Shared corridor';
     if (r.ownerId) return r.ownerId === state.you ? 'Your apartment' : `${r.ownerName}'s apartment`;
     const kind = shape?.outdoor ? 'Shared garden' : 'Shared house';
     const tile = shape?.areas ? app.world.avatarTile(state.you) : null;
@@ -101,14 +125,16 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     roomOwner.textContent = ownerLine();
     access.textContent = { open: 'Open', friends: 'Friends only', locked: 'Locked' }[r.access];
     access.className = `chip access-${r.access}`;
-    // A balcony follows its home's access and settings, so it shows neither.
-    const balcony = r.kind === 'balcony';
-    access.style.display = r.ownerId && !balcony ? '' : 'none';
+    // A home's other rooms follow its access and settings, so they show neither.
+    const annex = !!annexOf(r.id);
+    access.style.display = r.ownerId && !annex ? '' : 'none';
     refreshWeather();
-    settingsBtn.style.display = state.isOwner && !balcony ? '' : 'none';
-    const link = linkTarget();
-    linkBtn.style.display = link ? '' : 'none';
-    if (link) linkBtn.replaceChildren(icon(link.icon, 14), h('span', null, link.label));
+    settingsBtn.style.display = state.isOwner && !annex ? '' : 'none';
+    // Through a door, you walk through it; elsewhere you just go.
+    linkBtn.replaceChildren(...linkTargets().map((to) => h('button', { class: 'chip-btn small room-link', type: 'button', onclick: () => {
+      sfx.click(); void (to.link ? useLink(to.link) : walkThrough(to.id));
+    } }, icon(to.icon, 14), h('span', null, to.label))));
+    refreshSnowman();
     editBtn.style.display = state.isOwner ? '' : 'none';
   };
 
@@ -143,7 +169,8 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   const dock = h('nav', { class: 'dock', 'aria-label': 'Main' },
     btn([icon('home'), h('span', null, 'Home')], () => { if (state.room?.id !== state.profile?.apartmentId) app.goHome(); else app.world.resetPan(); }, 'dock-btn'),
     btn([icon('tree'), h('span', null, 'Outside')], () => { if (state.room?.id !== COURT_ID) app.goTo(COURT_ID); else app.world.resetPan(); }, 'dock-btn'),
-    btn([icon('door'), h('span', null, 'Visit')], () => togglePanel('directory'), 'dock-btn'),
+    // The map is how you get about: places to go, friends' homes, and moving house.
+    btn([icon('map'), h('span', null, 'Map')], () => openMap(), 'dock-btn'),
     btn([icon('pin'), h('span', null, 'Guestbook')], () => togglePanel('guestbook'), 'dock-btn'),
     editBtn,
     btn([icon('bag'), h('span', null, 'Catalogue')], () => openCatalogue(), 'dock-btn'),
@@ -338,6 +365,8 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
         : `You knocked and came into ${state.room!.name}.` });
   });
   state.on('meta', refreshRoom);
+  state.on('snowman', refreshSnowman);
+  setInterval(refreshSnowman, 2000);
   state.on('join', (o) => {
     addTag(o.userId, o.name);
     addLine({ id: 'j', userId: '', name: '', text: `${o.name} came in.`, ts: Date.now(), system: true });
@@ -446,7 +475,7 @@ export function openPlayerCard(userId: string, name: string) {
         try { await net.request('persona.visibility', { public: (e.target as HTMLInputElement).checked }); }
         catch (err) { toast((err as Error).message, 'warn'); }
       } }),
-      h('span', null, 'Show my quiz results to visitors'));
+      h('span', null, 'Show quiz results on my player card'));
     body.append(h('p', null, "That's you! Looking good."), traitList(p.traits ?? {}),
       Object.keys(p.traits ?? {}).length ? toggle : btn([icon('star', 18), 'Take a personality quiz'], () => { m.close(); openPlay('personality'); }, 'ghost'),
       btn([icon('shirt', 18), 'Change your look'], () => { m.close(); openAvatarEditor(); }, 'primary'));
@@ -563,3 +592,45 @@ function openRoomSettings() {
   }, 'primary')));
 }
 
+
+/** Dress the snowman with clothes you've unlocked: one row per slot, "None" to take a piece
+ *  off. Everyone in the room sees the change. Free tops and bottoms go on in your colours. */
+function openSnowmanWardrobe() {
+  const body = h('div', { class: 'stack' });
+  // However it closes (button, Escape, backdrop), stop listening for snowman changes.
+  let off = () => {};
+  const m = modal('Dress the snowman', body, { onClose: () => off() });
+  const draw = () => {
+    const s = state.snowman;
+    if (!s || !snowmanDone(s)) { m.close(); return; }
+    const wardrobe = state.profile?.wardrobe ?? [];
+    const put = async (slot: SnowmanSlot, garment: string | null) => {
+      sfx.click();
+      try { await net.request('snowman.dress', { slot, garment }); } catch (e) { toast((e as Error).message, 'warn'); }
+    };
+    const LABEL: Record<SnowmanSlot, string> = { top: 'Top', bottom: 'Bottoms', hat: 'Hat', neck: 'Neckwear', umbrella: 'Umbrella' };
+    body.replaceChildren(
+      h('p', { class: 'muted-text' }, `Built by ${s.builders.join(', ')}. Lend it anything you've unlocked.`),
+      ...SNOWMAN_SLOTS.map((slot) => {
+        const mine = GARMENTS.filter((g) => g.slot === slot && canWear(g, wardrobe));
+        return h('div', { class: 'field' }, h('span', null, LABEL[slot]),
+          h('div', { class: 'row wrap tight' },
+            h('button', { class: `chip-btn ${s.outfit[slot] ? '' : 'on'}`, onclick: () => put(slot, null) }, 'None'),
+            ...mine.map((g) => h('button', { class: `chip-btn ${s.outfit[slot] === g.id ? 'on' : ''}`, onclick: () => put(slot, g.id) }, g.name))));
+      }));
+  };
+  draw();
+  off = state.on('snowman', draw);
+}
+
+/** The map of the Commons over the game: visit places and homes, or move house. */
+export async function openMap() {
+  sfx.click();
+  const { showSettle } = await import('./settle');
+  showSettle(document.getElementById('app') ?? document.body, {
+    current: state.profile?.settlement ?? null,
+    overlay: true,
+    // After moving house, head straight to the new home.
+    onDone: () => { app.goHome(); },
+  });
+}
