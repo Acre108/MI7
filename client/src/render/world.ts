@@ -25,7 +25,7 @@ import { LampLights } from './lamps';
 import { fitWindowLight } from './windows';
 import { facet } from './lowpoly';
 import { borderTexture } from './lowpolyTextures';
-import { buildFurniture, disposeFurniture, ghostMaterial, materialFor } from './models';
+import { buildFurniture, disposeFurniture, ghostMaterial, materialFor, setBuildingGlow } from './models';
 import { dusk, groundTint, illustrative, lightBalance, lowPoly, styleKey, styleRadius, tone } from './style';
 import { illustrativeMaterial } from './illustrative';
 import { edgeTexture, facadeTexture, groundTexture, materialTexture } from './textures';
@@ -533,7 +533,7 @@ export class World {
 
     // Sun and its shadow camera cover the whole room.
     // The low-poly look runs a warmer, slightly brighter sun and exposure to suit its lower fill.
-    const balance = lightBalance();
+    const balance = lightBalance(shape.outdoor ? 'outdoor' : 'room');
     this.sun.color.set(balance.sunColor);
     this.renderer.toneMappingExposure = balance.exposure;
     this.sun.position.set(W / 2 + 7, 14, D / 2 + 10);
@@ -1246,7 +1246,7 @@ export class World {
       obj.userData.key = key;
       obj.userData.uid = it.uid;
       this.placeFloorObject(obj, def, it.x, it.z, it.rot, it.parent ? this.surfaceHeight(it.parent, layout) : 0);
-      if (this.shape?.outdoor && (illustrative() || this.view?.def.level === 'lane') && def.height >= 1.8) {
+      if (this.shape?.outdoor && def.height >= 1.8) {
         // Use the body so the bounds include overhanging roofs but exclude halos and contact shadows.
         obj.updateWorldMatrix(true, false);
         this.occluderBounds.set(obj, new THREE.Box3().setFromObject(obj.children[0]));
@@ -1704,13 +1704,15 @@ export class World {
   }
 
   /** Outdoors, tall things (houses, trees, lamp posts) aren't walls, so they can't drop to a
-   *  stub. Instead, any that stand between the camera and the view fade to see-through, so
-   *  every one of the four views stays readable. Flats keep their furniture solid. */
+   *  stub. Instead, any that stand between the camera and the view, or in front of your own
+   *  avatar, fade to see-through, so every one of the four views stays readable. Flats keep
+   *  their furniture solid. */
   private updateOccluders() {
     const outdoor = !!this.shape?.outdoor;
     const dx = Math.sin(this.az), dz = Math.cos(this.az); // ground direction towards the camera
     const lane = this.view?.def.level === 'lane';
-    const avatar = outdoor && (illustrative() || lane) ? this.avatars.get(this.localAvatar) : undefined;
+    // Anything tall that hides your own avatar fades too, wherever the camera is looking.
+    const avatar = outdoor ? this.avatars.get(this.localAvatar) : undefined;
     if (avatar) {
       this.avatarSightline.origin.set(avatar.x + 0.5, 0.85, avatar.z + 0.5);
       this.avatarSightline.direction.set(dx * Math.cos(ELEVATION), Math.sin(ELEVATION), dz * Math.cos(ELEVATION));
@@ -1800,6 +1802,7 @@ export class World {
     this.sun.position.copy(this.sun.target.position).add(sunOffset(day.minute, this.sunTmp));
     this.lamps.update(this.focus, dt, t, day.day);
     this.seenGlass.emissiveIntensity = 0.15 + 0.95 * (1 - day.day);
+    setBuildingGlow(THREE.MathUtils.smoothstep(1 - day.day, 0.35, 0.8));
 
     // Pop-in for newly placed items.
     for (const obj of [...this.items.values(), ...this.wallItems.values()]) {

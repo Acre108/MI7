@@ -25,7 +25,7 @@ import { SETTLEMENT, SETTLEMENTS, settleError, type SettlementDef } from '../sha
 import { homeDesign, houseOfShape, HOUSES, shapeForSide } from '../shared/houses';
 import { arrivalDoor, LINK_LABEL, PANEL, type Link } from '../shared/links';
 import { CORRIDOR_SHAPE_ID, corridorAddress, corridorIdFor, corridorLayout } from '../shared/corridor';
-import { BOARD_GAMES, COMMON_ROOM_SHAPE_ID, commonRoomIdFor, commonRoomLayout, commonRoomPlace, commonRoomShape, gameTableFurniture } from '../shared/commonRoom';
+import { BOARD_GAMES, COMMON_ROOM_SHAPE_ID, commonRoomIdFor, commonRoomLayout, commonRoomPlace, commonRoomShape, gameTableFurniture, LOCAL_SLOTS } from '../shared/commonRoom';
 import { ANNEX_KINDS, annexIdFor, annexOf, balconyHome, balconyIdFor, balconyLayout, balconyShape, windowsSeenFrom, type AnnexKind, type SeenWindow } from '../shared/balcony';
 import { BACKDROPS, floorOf, floorsIn, freeAddress, hasFlats, sameAddress, STARTER_PLACE, type Address, type BackdropId, type NeighbourBalcony } from '../shared/backdrops';
 import type { Access, ChatMessage, DirectoryEntry, Occupant, PlacedItem, RoomLayout, RoomRecord, RoomShape, Rot } from '../shared/types';
@@ -166,12 +166,33 @@ export class Game {
         saved.layout.items.push(item);
         changed = true;
       }
+      // Rooms made before each place had its own touches trade the shared pieces for the
+      // place's, once, and take its floor and walls if they still had the shared ones.
+      const fresh = commonRoomLayout(place);
+      const freshUids = new Set([...fresh.items, ...fresh.wallItems].map(item => item.uid));
+      const stale = new Set(LOCAL_SLOTS.filter(uid => !freshUids.has(uid)
+        && [...saved.layout.items, ...saved.layout.wallItems].some(item => item.uid === uid)));
+      if (stale.size) {
+        saved.layout.items = saved.layout.items.filter(item => !stale.has(item.uid));
+        saved.layout.wallItems = saved.layout.wallItems.filter(item => !stale.has(item.uid));
+        for (const item of fresh.items) {
+          if (saved.layout.items.some(existing => existing.uid === item.uid)) continue;
+          if (checkFloor(commonRoomShape, saved.layout, item).ok) saved.layout.items.push(item);
+        }
+        for (const item of fresh.wallItems) {
+          if (saved.layout.wallItems.some(existing => existing.uid === item.uid)) continue;
+          if (checkWall(commonRoomShape, saved.layout, item).ok) saved.layout.wallItems.push(item);
+        }
+        if (saved.layout.floor === 'oak-planks') saved.layout.floor = fresh.floor;
+        if (saved.layout.wall === 'buttermilk-plaster') saved.layout.wall = fresh.wall;
+        changed = true;
+      }
       if (changed) this.store.saveRoom(saved);
       return;
     }
     this.store.saveRoom({
       id, kind: 'public', ownerId: null, ownerName: 'Everyone', name: `${place.name} Common Room`,
-      shape: COMMON_ROOM_SHAPE_ID, access: 'open', layout: designed ?? commonRoomLayout(), createdAt: Date.now(),
+      shape: COMMON_ROOM_SHAPE_ID, access: 'open', layout: designed ?? commonRoomLayout(place), createdAt: Date.now(),
       address: { place: place.id, building: 0, bay: 0 },
     });
   }

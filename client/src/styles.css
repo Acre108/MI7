@@ -99,6 +99,8 @@
 :root[data-palette="dusk"] .btn:not(.ghost),
 :root[data-palette="dusk"] .chip-btn,
 :root[data-palette="dusk"] .tab { border-color: var(--ink); border-width: 1.5px; }
+/* A selected catalogue tab is ink like every other tab; the set's own colour stays as a stripe. */
+:root[data-palette="dusk"] .tabs.big .tab.on { background: var(--ink); border-color: var(--ink); color: var(--on-ink); box-shadow: inset 0 -4px 0 var(--theme, var(--ink)); }
 /* Names are set like an essay: rooms, speakers and headings in Fraunces. */
 :root[data-palette="dusk"] :is(h1, h2, .room-name, .bubble b, .persona-name) { font-family: var(--font-display); font-weight: 600; letter-spacing: 0; }
 :root[data-palette="dusk"] .bubble b { color: var(--coral); }
@@ -250,7 +252,7 @@ textarea { resize: none; }
 .room-card { padding: 10px 14px; min-width: 220px; display: flex; flex-direction: column; gap: 2px; }
 .brand { display: flex; align-items: center; gap: 6px; font-size: 0.72rem; font-weight: 800; color: var(--coral-dark); text-transform: uppercase; letter-spacing: 0.08em; }
 .brand-dot { width: 12px; height: 9px; border-radius: 50%; background: var(--coral); }
-.room-name { font-size: 1.2rem; font-weight: 800; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.room-name { font-size: 1.2rem; font-weight: 800; max-width: min(360px, 55vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-owner { font-size: 0.85rem; color: var(--muted); }
 
 .top-right-stack { position: absolute; top: 14px; right: 14px; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: none; }

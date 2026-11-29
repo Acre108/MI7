@@ -8,6 +8,8 @@ import { commonRoomIdFor } from '../../../shared/commonRoom';
 import { VILLAGE_INTERIOR_IDS } from '../../../shared/villageInteriors';
 import { corridorIdFor } from '../../../shared/corridor';
 import { floorOf, floorsIn, hasFlats } from '../../../shared/backdrops';
+import { annexOf } from '../../../shared/balcony';
+import type { Address } from '../../../shared/backdrops';
 import { app } from '../app';
 import { sfx } from '../audio';
 import { state } from '../state';
@@ -27,6 +29,14 @@ export function placesAround(place: string): { id: string; name: string; blurb: 
     .map(([id]) => ({ id, name: SHAPES[id]?.name ?? id, blurb: PUBLIC_BLURB[id] ?? '' }))];
 }
 
+// Where your own home is: the profile doesn't carry its address, but your home and its
+// balcony do, so remember it whenever you're in either.
+let homeAt: Address | null = null;
+state.on('room', () => {
+  const r = state.room, home = state.profile?.apartmentId;
+  if (r?.address && home && (r.id === home || annexOf(r.id)?.home === home)) homeAt = r.address;
+});
+
 /** Open the panel. `from` sets its title: the lift, or the front door. */
 export function openWhereTo(from: 'lift' | 'out', onMap: () => void, onClose?: () => void) {
   const place = placeHere();
@@ -41,8 +51,13 @@ export function openWhereTo(from: 'lift' | 'out', onMap: () => void, onClose?: (
   const floors = at ? floorsIn(at.place).filter((f) => f !== floorOf(at)) : [];
   const body = h('div', { class: 'stack where-to' },
     floors.length ? h('h3', null, 'This building') : null,
-    ...floors.map((f) => h('button', { class: 'where-to-row', type: 'button', onclick: () => go(corridorIdFor({ place: at!.place, building: at!.building, floor: f })) },
-      h('b', null, `Floor ${f}`), f === 1 ? h('small', { class: 'muted-text' }, 'Just up from the street') : f === Math.max(...floorsIn(at!.place)) ? h('small', { class: 'muted-text' }, 'The top floor, under the roof') : null)),
+    ...floors.map((f) => {
+      // Your own floor says so, once you've been home this session.
+      const yours = homeAt && homeAt.place === at!.place && homeAt.building === at!.building && floorOf(homeAt) === f;
+      const note = yours ? 'Your flat' : f === 1 ? 'Just up from the street' : f === Math.max(...floorsIn(at!.place)) ? 'The top floor, under the roof' : null;
+      return h('button', { class: 'where-to-row', type: 'button', onclick: () => go(corridorIdFor({ place: at!.place, building: at!.building, floor: f })) },
+        h('b', null, `Floor ${f}`), note ? h('small', { class: 'muted-text' }, note) : null);
+    }),
     around.length ? h('h3', null, settlement ? `Around ${settlement.name}` : 'Around here') : null,
     ...around.map((p) => h('button', { class: 'where-to-row', type: 'button', onclick: () => go(p.id) },
       h('b', null, p.name), h('small', { class: 'muted-text' }, p.blurb))),

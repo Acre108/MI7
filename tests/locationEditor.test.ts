@@ -18,7 +18,7 @@ test('only Acre can draft a public location and publish its design to the projec
   const edit = requests(acre);
   const visit = requests(visitor);
   const roomId = 'willow-lane:building-2';
-  const furniture = { def: 'log-stool', x: 5, z: 6, rot: 0 } as const;
+  const furniture = { def: 'log-stool', x: 4, z: 1, rot: 0 } as const;
 
   assert.equal(await visit('debug.locations', {}), null);
   await assert.rejects(visit('debug.editLocation', { roomId }), /Only Acre/);

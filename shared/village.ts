@@ -60,6 +60,8 @@ interface StreetDesign {
   buildings: string[];
   trees: string[];
   market: boolean;
+  /** The little square by the postbox: a café table, a village green, or a riverside corner. */
+  square?: 'cafe' | 'green' | 'riverside';
   walkers: number;
   quay?: { width: number; slots: number[]; backdrop: BackdropId; promenade: boolean };
 }
@@ -75,13 +77,13 @@ const streetDesigns: StreetDesign[] = [
     id: 'chapel-lane', name: 'Chapel Lane', place: 'thistle-end', blurb: 'Stone cottages, the post office and the hill chapel',
     buildings: ['jhana-cottage', 'jhana-post-office', 'jhana-inn', 'jhana-chapel', 'jhana-cottage', 'jhana-post-office-cottage', 'jhana-cottage'],
     trees: ['scots-pine', 'silver-birch', 'scots-pine', 'silver-birch', 'scots-pine'],
-    market: false, walkers: 2,
+    market: false, square: 'green', walkers: 2,
   },
   {
     id: 'mill-lane', name: 'Mill Lane', place: 'little-brook', blurb: 'Weatherboard cottages, river stores and Gwern Mill',
     buildings: ['gwern-cottage', 'gwern-stores', 'gwern-inn', 'gwern-cottage', 'gwern-mill', 'gwern-mill-house', 'gwern-cottage'],
     trees: ['silver-birch', 'court-tree', 'silver-birch', 'court-tree', 'silver-birch'],
-    market: false, walkers: 2,
+    market: false, square: 'riverside', walkers: 2,
   },
   {
     id: 'quay-market', name: 'Quay Market', place: 'marrowgate', blurb: 'Showrooms and Harbour Pets above the quay',
@@ -144,8 +146,20 @@ export function villageLayout(street = VILLAGE_STREETS[0]): RoomLayout {
     place('park-bench', 25, 12, 2);
   }
   place('bird-bath', 23, 15);
-  place('parasol-table', 9, 11);
-  place('cafe-chair', 8, 11, 1);
-  place('cafe-chair', 10, 11, 3);
+  // Each street's square is its own, so no two lanes look like copies of each other.
+  const square = street.square ?? 'cafe';
+  if (square === 'cafe') {
+    place('parasol-table', 9, 11);
+    place('cafe-chair', 8, 11, 1);
+    place('cafe-chair', 10, 11, 3);
+  } else if (square === 'green') {
+    place('holly-bush', 8, 11);
+    place('bird-bath', 9, 12);
+    place('hydrangea', 10, 11);
+  } else {
+    place('box-bush', 8, 11);
+    place('planter-box', 9, 12);
+    place('box-bush', 11, 11);
+  }
   return { floor: 'oak-planks', wall: 'buttermilk-plaster', items, wallItems: [] };
 }

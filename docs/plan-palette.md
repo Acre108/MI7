@@ -25,7 +25,9 @@ The writing is already for this part of Twitter (Port Schelling, Upper Jhana, Ki
   - `groundTint()` deepens outdoor ground textures with a light plum multiply.
 - **What's drawn through it:** furniture parts (models.ts), floor and wall materials (textures.ts), garment finishes, avatar materials, backdrop scenery, door trim, and the region map's parts.
 - **Rooms** (world.ts): indoor rooms get a plum skirting and frieze with gold motifs, plum wall caps and a plum plinth. Outdoor walls keep their cream caps.
-- **Skies** (weather.ts): `plumGrade` leans every outdoor sky, and the fog and window views that share its colours, toward plum.
+- **Skies** (weather.ts): `plumGrade` leans every outdoor sky, and the fog and window views that share its colours, toward plum, and much further toward aubergine after dark. Outdoor nights get a plum-violet fill and a lilac moon (`NIGHT_DUSK`) instead of blue.
+- **Outdoor light** (`lightBalance('outdoor')`): less flat fill and more sun than indoors, so streets keep their shading by day. `groundTint` is a near-neutral deepening, so grass stays green.
+- **Buildings after dark** (models.ts): most of a building's window glass glows warm at night (`setBuildingGlow`), a fixed few stay dark, so high streets look lived in.
 - **The interface** (styles.css): semantic tokens in `:root` keep the pastel values, and `:root[data-palette="dusk"]` redefines them. Dusk panels and controls get a fine ink rule. The night clock goes aubergine.
 - **Motifs** (`ICONS` in dom.ts):
   - the sparkle on "New" chips and reward headings

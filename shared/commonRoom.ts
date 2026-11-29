@@ -73,7 +73,31 @@ export function gameTableFurniture(): PlacedItem[] {
   });
 }
 
-export function commonRoomLayout(): RoomLayout {
+/** What makes one place's Common Room its own: the place's floor and walls, and a few
+ *  pieces that suit it. Everything else is the shared design. */
+type Flavour = 'harbour' | 'seaside' | 'market' | 'village' | 'farm';
+const LOCAL: Record<Flavour, { rug: string; corner: string; print: string; second: string }> = {
+  harbour: { rug: 'squiggle-rug', corner: 'monstera', print: 'lifebuoy', second: 'abstract-print' },
+  seaside: { rug: 'rope-rug', corner: 'lighthouse-lamp', print: 'lifebuoy', second: 'sun-catcher' },
+  market: { rug: 'knit-rug', corner: 'long-clock', print: 'botanical-print', second: 'abstract-print' },
+  village: { rug: 'knit-rug', corner: 'wood-stove', print: 'botanical-print', second: 'sun-catcher' },
+  farm: { rug: 'knit-rug', corner: 'wood-stove', print: 'botanical-print', second: 'rain-chain' },
+};
+/** The shared design, before any place's touches: what rooms saved before them still hold. */
+const SHARED = { rug: 'knit-rug', corner: 'monstera', print: 'botanical-print', second: 'abstract-print' };
+/** The pieces a flavour swaps, as placed by the shared design. Older rooms trade these in. */
+export const LOCAL_SLOTS = ['cr-monstera-7-0', 'cr-knit-rug-2-4', 'cr-botanical-print-w1', 'cr-abstract-print-w6'];
+
+export interface CommonRoomPlace { tier: string; kind: string; backdrop: string; floor: string; wall: string }
+export function flavourOf(place: CommonRoomPlace): Flavour {
+  if (place.backdrop === 'seafront') return 'seaside';
+  if (place.tier === 'city') return 'harbour';
+  if (place.tier === 'town') return 'market';
+  return place.kind === 'Farm' ? 'farm' : 'village';
+}
+
+export function commonRoomLayout(place?: CommonRoomPlace): RoomLayout {
+  const local = place ? LOCAL[flavourOf(place)] : SHARED;
   const items: PlacedItem[] = [];
   const wallItems: PlacedWallItem[] = [];
   const put = (def: string, x: number, z: number, rot: Rot = 0, parent?: string) => {
@@ -85,16 +109,17 @@ export function commonRoomLayout(): RoomLayout {
   // The lounge: a sofa and armchairs round a rug, books, plants and lamps.
   put('potted-fern', 0, 0);
   put('log-bookcase', 4, 0);
-  put('monstera', 7, 0);
+  // Tall local pieces (a stove, a clock, a lighthouse lamp) stand against the north wall.
+  put(local.corner, 7, 0);
   put('globe-lamp', 0, 2);
   put('pill-sofa', 2, 3);
-  put('knit-rug', 2, 4);
+  put(local.rug, 2, 4);
   put('plaid-armchair', 1, 5, 1);
   put('plaid-armchair', 4, 5, 3);
   items.push(...gameTableFurniture());
   put('potted-fern', 7, 8);
-  hang('botanical-print', 'w', 1, 3);
-  hang('abstract-print', 'w', 6, 3);
+  hang(local.print, 'w', 1, 3);
+  hang(local.second, 'w', 6, 3);
   // The kitchenette: a counter with the kettle on, and a table for a cup of tea.
   put('tulip-vase', 10, 0, 0, put('potting-bench', 9, 0));
   put('shell-lamp', 11, 0, 0, put('hut-dresser', 11, 0));
@@ -103,5 +128,5 @@ export function commonRoomLayout(): RoomLayout {
   put('spindle-chair', 9, 5, 2); put('spindle-chair', 10, 5, 2);
   put('succulent', 11, 8);
   hang('wall-sconce', 'n', 8, 3);
-  return { floor: 'oak-planks', wall: 'buttermilk-plaster', items, wallItems };
+  return { floor: place?.floor ?? 'oak-planks', wall: place?.wall ?? 'buttermilk-plaster', items, wallItems };
 }

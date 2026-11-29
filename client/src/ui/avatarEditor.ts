@@ -10,6 +10,7 @@ import { BOTTOMS, canWear, FOOTWEAR, GARMENTS, GARMENT_FINISH_SLOTS, HATS, NECKW
 import { sfx } from '../audio';
 import { net } from '../net';
 import { AvatarModel } from '../render/avatar';
+import { paletteTone } from '../render/style';
 import { state } from '../state';
 import { btn, h, modal, toast } from './dom';
 
@@ -56,7 +57,7 @@ export function openAvatarEditor(firstTime = false, onClose?: () => void) {
   const opts = h('div', { class: 'stack avatar-opts' });
   const row = (label: string, items: HTMLElement[]) => h('div', { class: 'field' }, h('span', null, label), h('div', { class: 'row wrap tight' }, ...items));
   const swatches = (key: keyof AvatarLook, colours: string[]) => colours.map((c) => h('button', {
-    class: `swatch-btn ${look[key] === c ? 'on' : ''}`, style: { background: c }, 'aria-label': c,
+    class: `swatch-btn ${look[key] === c ? 'on' : ''}`, style: { background: paletteTone(c) }, 'aria-label': c,
     onclick: () => { sfx.click(); (look as any)[key] = c; refresh(); },
   }));
   const chips = (key: keyof AvatarLook, values: string[]) => values.map((v) => h('button', {

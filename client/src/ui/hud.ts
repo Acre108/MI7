@@ -11,6 +11,8 @@ import { app } from '../app';
 import { isMuted, onAudioSettings, settings, sfx, updateSettings, type WeatherDetail } from '../audio';
 import { areaAt, COURT_ID } from '../../../shared/rooms';
 import { ROOFTOP_ID } from '../../../shared/rooftop';
+import { VILLAGE_STREETS } from '../../../shared/village';
+import { VILLAGE_INTERIOR_IDS } from '../../../shared/villageInteriors';
 import { annexOf } from '../../../shared/balcony';
 import { useLink, walkThrough } from './doorway';
 import type { Link } from '../../../shared/links';
@@ -148,17 +150,22 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   setInterval(refreshWeather, 30000);
 
   // In a location with several rooms, the card also says which one you're in.
+  // What sort of shared place this is, for the line under its name.
+  const sharedKind = (id: string, outdoor: boolean) => {
+    const street = VILLAGE_STREETS.find((s) => s.id === id);
+    if (street) return street.quay ? 'Waterfront' : 'High street';
+    if (SHOP_BY_ROOM.has(id)) return 'Shop';
+    if (VILLAGE_INTERIOR_IDS.has(id)) return id.endsWith(':upstairs') ? 'Upstairs' : 'On the high street';
+    if (id === ROOFTOP_ID) return 'Shared rooftop';
+    return outdoor ? 'Shared garden' : 'Shared house';
+  };
   const ownerLine = () => {
     const r = state.room!, shape = state.shape;
-    // A home's other rooms: its balcony, garden or yard, and upstairs.
-    const annex = annexOf(r.id);
-    if (annex) {
-      const what = annex.kind === 'garden' ? (shape?.name ?? 'garden').toLowerCase() : annex.kind;
-      return r.ownerId === state.you ? `Your ${what}` : `${r.ownerName}'s ${what}`;
-    }
+    // A home's other rooms (balcony, garden or yard, upstairs) are named in the title,
+    // so this line says whose home they belong to.
+    if (annexOf(r.id) || r.ownerId) return r.ownerId === state.you ? 'Your home' : `${r.ownerName}’s home`;
     if (r.kind === 'corridor') return 'Shared corridor';
-    if (r.ownerId) return r.ownerId === state.you ? 'Your home' : `${r.ownerName}'s apartment`;
-    const kind = shape?.outdoor ? 'Shared garden' : 'Shared house';
+    const kind = sharedKind(r.id, !!shape?.outdoor);
     const tile = shape?.areas ? app.world.avatarTile(state.you) : null;
     const area = tile && shape ? areaAt(shape, tile[0], tile[1]) : null;
     return area ? `${kind} · ${area.name}` : kind;
@@ -173,6 +180,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     const r = state.room;
     if (!r) return;
     roomName.textContent = r.name;
+    roomName.title = r.name;
     shopBtn.hidden = !SHOP_BY_ROOM.has(r.id);
     roomOwner.textContent = ownerLine();
     access.textContent = { open: 'Open', friends: 'Friends only', locked: 'Locked' }[r.access];
@@ -320,19 +328,19 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     styleBtn.title = on ? 'Low-poly look: on. Click for the classic look' : 'Try the low-poly look (preview)';
   };
   syncStyleBtn();
-  // The Lamplight & Plum palette (docs/plan-palette.md) is a preview too, per browser.
+  // The Lamplight & Plum palette (docs/plan-palette.md) is the default; pastel is kept per browser.
   const paletteBtn = btn(icon('palette', 20), () => {
     setPalette(dusk() ? 'pastel' : 'dusk');
     syncPaletteBtn();
     app.world.refreshRenderStyle();
-    toast(dusk() ? 'Lamplight & Plum palette on (preview)' : 'Pastel palette', 'info');
+    toast(dusk() ? 'Lamplight & Plum palette' : 'Pastel palette', 'info');
   }, 'icon-btn ghost style-toggle palette-toggle');
   const syncPaletteBtn = () => {
     const on = dusk();
     paletteBtn.classList.toggle('on', on);
     paletteBtn.setAttribute('aria-pressed', String(on));
-    paletteBtn.setAttribute('aria-label', 'Lamplight & Plum palette (preview)');
-    paletteBtn.title = on ? 'Lamplight & Plum palette: on. Click for pastel' : 'Try the Lamplight & Plum palette (preview)';
+    paletteBtn.setAttribute('aria-label', 'Lamplight & Plum palette');
+    paletteBtn.title = on ? 'Lamplight & Plum palette: on. Click for pastel' : 'Back to the Lamplight & Plum palette';
   };
   syncPaletteBtn();
   const view = h('div', { class: 'view-controls card' },

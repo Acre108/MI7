@@ -1,11 +1,14 @@
 import type { FinishDef } from '../../../shared/finishes';
+import { paletteTone } from '../render/style';
 import { partTexture } from '../render/textures';
 import { h } from './dom';
 
 const swatches = new WeakMap<HTMLCanvasElement, Map<string, string>>();
 
 export function finishSwatch(finish: FinishDef, className: string) {
-  const [color, accent] = finish.colors;
+  // Drawn in the current palette, as the finish is on the avatar.
+  const color = paletteTone(finish.colors[0]);
+  const accent = finish.colors[1] && paletteTone(finish.colors[1]);
   const texture = partTexture(finish.pattern, color, accent);
   if (!texture) return h('span', { class: className, 'aria-hidden': 'true', style: { backgroundColor: color } });
   const canvas: HTMLCanvasElement = texture.map.image;

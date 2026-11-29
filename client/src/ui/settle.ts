@@ -58,6 +58,9 @@ export function showSettle(root: HTMLElement, opts: SettleOptions) {
   const listSum = h('span', { class: 'muted-text' });
   const list = h('div', { class: 'settle-list' });
   const detail = h('section', { class: 'settle-detail', 'aria-live': 'polite' });
+  /** Set when a choice makes the detail's button the next step: on a short screen it can sit
+   *  below the fold, so the panel scrolls it into view once drawn. */
+  let revealAction = false;
 
   const map = new RegionMap(stage);
   // In the game the map shows the block's live season, weather and time (so the debug menu's
@@ -142,12 +145,15 @@ export function showSettle(root: HTMLElement, opts: SettleOptions) {
     tier = id;
     const places = SETTLEMENTS.filter((p) => p.tier === id);
     if (!places.some((p) => p.id === selected)) selected = (places.find((p) => !isFull(p, counts)) ?? places[0]).id;
+    // With only one place to choose, its button is the next step, so bring it into view.
+    revealAction = places.length === 1;
     render();
     if (focus) (tiersBox.querySelector(`[data-tier="${id}"]`) as HTMLElement | null)?.focus();
   }
 
   function pick(id: string) {
     selected = id;
+    revealAction = true;
     tier = SETTLEMENT[id].tier;
     render();
   }
@@ -223,6 +229,10 @@ export function showSettle(root: HTMLElement, opts: SettleOptions) {
         h('div', { class: 'settle-bar tall', role: 'meter', 'aria-label': 'Residents', 'aria-valuemin': '0', 'aria-valuemax': String(p.max), 'aria-valuenow': String(n) },
           h('i', { style: { width: `${Math.min(100, (n / p.max) * 100)}%` } }))),
       action);
+    if (revealAction) {
+      revealAction = false;
+      requestAnimationFrame(() => action.scrollIntoView({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
+    }
   }
 
   function drawPins() {
@@ -353,6 +363,7 @@ export function showSettle(root: HTMLElement, opts: SettleOptions) {
       counts = res.counts;
       state.setProfile(res.profile);
       movedTo = id;
+      revealAction = true;
     } catch (e) {
       toast((e as Error).message, 'warn');
       await refresh();

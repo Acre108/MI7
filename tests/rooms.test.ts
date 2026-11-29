@@ -36,7 +36,9 @@ const HOMES: [string, () => RoomLayout][] = Object.values(HOUSES).flatMap((h) =>
   return [h, ...(h.back ? [h.back] : []), ...(h.upstairs ? [h.upstairs] : [])].map((d): [string, () => RoomLayout] => [d.shape.id, () => ({ ...d.layout(), floor: place.floor, wall: place.wall })])
     .concat(h.garden ? [[h.garden.id, () => ({ ...emptyLayout(), floor: place.floor, wall: place.wall })]] : []);
 });
-const SEEDED: [string, () => RoomLayout][] = [['apartment', defaultApartmentLayout], ...Object.entries(PUBLIC_LAYOUTS), ...HOMES, [CORRIDOR_SHAPE_ID, corridorLayout], [COMMON_ROOM_SHAPE_ID, commonRoomLayout]];
+const SEEDED: [string, () => RoomLayout][] = [['apartment', defaultApartmentLayout], ...Object.entries(PUBLIC_LAYOUTS), ...HOMES, [CORRIDOR_SHAPE_ID, corridorLayout], [COMMON_ROOM_SHAPE_ID, commonRoomLayout],
+  // Each place's Common Room has its own touches (shared/commonRoom.ts: LOCAL).
+  ...SETTLEMENTS.map((place): [string, () => RoomLayout] => [COMMON_ROOM_SHAPE_ID, () => commonRoomLayout(place)])];
 
 for (const [id, makeLayout] of SEEDED) {
   test(`seeded room ${id}: everything fits and every open tile is reachable from the door`, () => {
@@ -678,5 +680,26 @@ test("the Court sits in its block, with the neighbours' balconies round it as th
     assert.deepEqual(roof.room.address, PUBLIC_ADDRESS[rooftopShape.id], 'the Roof Terrace is on top of the same block');
     assert.deepEqual(roof.links!.map((l) => [l.kind, l.to]), [['out', PANEL]], 'and its door leads down');
     assert.equal(SHAPES[COURT_ID].wallRows * WALL_ROW_HEIGHT, STOREY_HEIGHT, "the Court's walls are a storey high: the wings' ground floor");
+  } finally { game.stop(); store.db.close(); }
+});
+
+test("a Common Room saved before places had their own touches takes its place's pieces, floor and walls", () => {
+  const store = new Store(':memory:');
+  const village = SETTLEMENTS.find((s) => s.tier === 'rural' && s.kind !== 'Farm')!;
+  const id = commonRoomIdFor(village.id);
+  store.saveRoom({
+    id, kind: 'public', ownerId: null, ownerName: 'Everyone', name: `${village.name} Common Room`,
+    shape: COMMON_ROOM_SHAPE_ID, access: 'open', layout: commonRoomLayout(), createdAt: 1,
+    address: { place: village.id, building: 0, bay: 0 },
+  });
+  const game = new Game(store);
+  try {
+    const layout = store.room(id)!.layout;
+    const local = commonRoomLayout(village);
+    assert.equal(layout.floor, village.floor);
+    assert.equal(layout.wall, village.wall);
+    const uids = new Set([...layout.items, ...layout.wallItems].map((it) => it.uid));
+    for (const it of [...local.items, ...local.wallItems]) assert.ok(uids.has(it.uid), `${it.uid} is in the room`);
+    assert.equal(layout.items.length, local.items.length, 'nothing shared is left beside the local pieces');
   } finally { game.stop(); store.db.close(); }
 });

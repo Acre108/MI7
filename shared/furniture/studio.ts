@@ -4,7 +4,7 @@ import { B, C, S, PAL, books, rad, quiz, setBonus } from './parts';
 export const studioFurniture: FurnitureDef[] = [
   {
     id: 'pill-sofa', name: 'Pill Sofa', theme: 'studio', kind: 'floor', size: [2, 1], height: 0.86, seat: 0.5, price: 180,
-    desc: 'A rounded, peachy two-seater on tapered walnut feet.',
+    desc: 'A rounded two-seater, soft as a peach, on tapered walnut feet.',
     parts: [
       ...[-1, 1].flatMap((sx) => [-1, 1].map((sz) => C([0.07, 0.09, 0.07], [sx * 0.8, 0, sz * 0.3], PAL.walnut, { role: 'wood', taper: 0.7 }))),
       B([1.9, 0.32, 0.82], [0, 0.08, 0.02], PAL.peach, { role: 'fabric', t: 'fabric', r: 0.15 }),

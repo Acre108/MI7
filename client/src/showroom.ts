@@ -39,7 +39,8 @@ function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
   const city = SETTLEMENT.marrowgate;
   const previews: Record<string, () => RoomLayout> = { ...PUBLIC_LAYOUTS, [BALCONY_SHAPE_ID]: sampleBalcony, [CORRIDOR_SHAPE_ID]: corridorLayout,
     [HOUSES.flat.back!.shape.id]: () => ({ ...HOUSES.flat.back!.layout(), floor: city.floor, wall: city.wall }),
-    [COMMON_ROOM_SHAPE_ID]: commonRoomLayout,
+    // &house=common-room&place=<settlement id> shows that place's own touches.
+    [COMMON_ROOM_SHAPE_ID]: () => commonRoomLayout(SETTLEMENT[new URLSearchParams(location.search).get('place') ?? '']),
     // A house's upstairs (&house=upstairs-cottage) and its garden (&house=garden-cottage&place=thistle-end).
     ...Object.fromEntries(Object.values(HOUSES).flatMap((hd) => {
       const at = SETTLEMENTS.find((p) => p.house === hd.id)!;

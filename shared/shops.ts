@@ -4,7 +4,8 @@ import type { AvatarLook } from './types';
 export type PurchaseKind = 'item' | 'material' | 'pet' | 'garment';
 export interface StockItem { kind: PurchaseKind; id: string }
 export const SHOP_COUNTER = 'shop-counter';
-export const SHOP_COUNTER_TILE = { x: 7, z: 5 };
+// Beside the entrance, not in front of it, with the keeper behind.
+export const SHOP_COUNTER_TILE = { x: 6, z: 5 };
 export const SHOPKEEPER_TILE = { x: SHOP_COUNTER_TILE.x, z: SHOP_COUNTER_TILE.z - 1 };
 
 interface Shopkeeper { name: string; role: string; look: AvatarLook }

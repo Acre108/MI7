@@ -154,6 +154,8 @@ const NIGHT = {
   /** Indoors after dark: the room fill turns a little warm, as if the lights were on. */
   lamplit: new THREE.Color('#ead6c0'),
 };
+// The dusk palette's night outdoors: a plum-violet fill and a lilac moon instead of blue.
+const NIGHT_DUSK = { hemi: new THREE.Color('#9a84c6'), ground: new THREE.Color('#4a3254'), moon: new THREE.Color('#c6b6f2') };
 const GOLD = { top: new THREE.Color('#8a7bb8'), bottom: new THREE.Color('#f4a27e'), light: new THREE.Color('#ffc9a0'), sun: new THREE.Color('#ffab6e') };
 
 /** A scatter of stars as CSS layers, tiled at two odd sizes so the repeat doesn't show. */
@@ -180,16 +182,20 @@ export function skyColours(mix: Partial<Record<WeatherKind, number>>, fx: Weathe
   bottom.lerp(skyCol.copy(NIGHT.skyBottom).lerp(NIGHT.overcastBottom, fx.cloud * 0.7), night);
   top.lerp(GOLD.top, look.gold * 0.35 * clear);
   bottom.lerp(GOLD.bottom, look.gold * 0.55 * clear);
-  plumGrade(top, bottom);
+  plumGrade(top, bottom, night);
 }
 
 // The dusk palette grades every sky toward plum (docs/plan-palette.md): lavender-blue by day,
 // ember into plum at twilight, aubergine at night. Fog and windows take the same colours.
 const PLUM_TOP = new THREE.Color('#6e4a7e'), PLUM_BOTTOM = new THREE.Color('#d39a9a');
-function plumGrade(top: THREE.Color, bottom: THREE.Color) {
+const AUBERGINE_TOP = new THREE.Color('#2a1a3a'), AUBERGINE_BOTTOM = new THREE.Color('#5a3a62');
+function plumGrade(top: THREE.Color, bottom: THREE.Color, night = 0) {
   if (!dusk()) return;
   top.lerp(PLUM_TOP, 0.22);
   bottom.lerp(PLUM_BOTTOM, 0.2);
+  // After dark the navy night leans much further, into aubergine.
+  top.lerp(AUBERGINE_TOP, 0.45 * night);
+  bottom.lerp(AUBERGINE_BOTTOM, 0.5 * night);
 }
 
 const PUDDLE_WATER = new THREE.Color('#a7c1cf'), PUDDLE_ICE = new THREE.Color('#e4f0f6');
@@ -611,6 +617,8 @@ export class WeatherView {
     this.updateSplashes(dt);
     this.updateSnow(fx, dt, t);
     this.updateLeaves(fx, dt, t);
+    // Leaves are drawn unlit, so they dim with the light; otherwise they glow like embers at night.
+    if (this.leaves) (this.leaves.material as THREE.PointsMaterial).color.setScalar(THREE.MathUtils.lerp(0.32, 1, this.look.day));
     this.updatePuffs(dt, t);
     this.updatePrints(dt, fx);
     this.updateBreath(dt);
@@ -670,7 +678,7 @@ export class WeatherView {
     const { day, gold } = this.look, night = 1 - day;
     const lerp = THREE.MathUtils.lerp;
     let hemi = 1.9, sun = 2.1, shadow = 1;
-    const balance = lightBalance();
+    const balance = lightBalance(this.outdoor ? 'outdoor' : 'room');
     const hemiCol = new THREE.Color(balance.sky);
     const groundCol = new THREE.Color(balance.ground);
     if (this.outdoor) {
@@ -679,9 +687,9 @@ export class WeatherView {
       sun = 2.1 * (1 - 0.8 * fx.cloud) * (1 - 0.5 * fx.fog) * lerp(0.3, 1, day);
       shadow = (1 - 0.8 * Math.max(fx.cloud, fx.fog)) * lerp(0.55, 1, day);
       hemiCol.lerp(new THREE.Color('#dfe6f0'), fx.cloud * 0.8);
-      hemiCol.lerp(NIGHT.hemi, night * 0.85).lerp(GOLD.light, gold * 0.45 * (1 - fx.cloud * 0.6));
+      hemiCol.lerp(dusk() ? NIGHT_DUSK.hemi : NIGHT.hemi, night * 0.85).lerp(GOLD.light, gold * 0.45 * (1 - fx.cloud * 0.6));
       groundCol.lerp(new THREE.Color('#eef2f6'), this.ground.snow * 0.7);
-      groundCol.lerp(NIGHT.ground, night * 0.7);
+      groundCol.lerp(dusk() ? NIGHT_DUSK.ground : NIGHT.ground, night * 0.7);
     } else {
       // Indoors the weather only shows as a dimmer sun through the windows. After dark that
       // fades to faint moonlight while the room's fill goes warm, as if the lights were on.
@@ -696,7 +704,7 @@ export class WeatherView {
     this.hemi.color.lerp(hemiCol, k);
     this.hemi.groundColor.lerp(groundCol, k);
     // Golden at dawn and dusk, silver-blue under the moon.
-    const sunCol = new THREE.Color(balance.sunColor).lerp(GOLD.sun, gold * 0.7).lerp(NIGHT.moon, night);
+    const sunCol = new THREE.Color(balance.sunColor).lerp(GOLD.sun, gold * 0.7).lerp(dusk() && this.outdoor ? NIGHT_DUSK.moon : NIGHT.moon, night);
     this.sun.color.lerp(sunCol, k);
   }
 
@@ -726,7 +734,7 @@ export class WeatherView {
     bottom.lerp(NIGHT.skyBottom.clone().lerp(NIGHT.overcastBottom, this.fx.cloud * 0.7), night);
     top.lerp(GOLD.top, gold * 0.35 * clear);
     bottom.lerp(GOLD.bottom, gold * 0.55 * clear);
-    plumGrade(top, bottom);
+    plumGrade(top, bottom, night);
     this.fog.color.copy(bottom);
     // Rainbow: fades in over a minute after rain, out over the last minute.
     const w = this.state;

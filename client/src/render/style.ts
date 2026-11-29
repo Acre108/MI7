@@ -82,7 +82,8 @@ function markPalette() {
 export const dusk = () => style.palette === 'dusk';
 
 /** Ground is drawn from per-kind recipes; dusk deepens it with a light plum multiply. */
-export const groundTint = () => (dusk() ? '#e0d2d8' : '#ffffff');
+// A near-neutral deepening, so grass keeps its green under the plum light.
+export const groundTint = () => (dusk() ? '#e4e0da' : '#ffffff');
 
 /** Only the display palette, without the look's own recolouring: avatars and finishes. */
 export const paletteTone = (hex: string) => paletteColour(hex, style.palette);
@@ -151,10 +152,16 @@ export const lampLight = () => !illustrative();
  *  the sun and the lamps (lamps.ts) do more of the work. Low-poly goes furthest; classic's
  *  rounded shapes read with less, so it's gentler. The region map (`map`) keeps the old
  *  even classic light: it has no lamps to make up for a dimmer fill. */
-export function lightBalance(scene: 'room' | 'map' = 'room') {
+export function lightBalance(scene: 'room' | 'outdoor' | 'map' = 'room') {
   if (illustrative()) return { hemi: 0.58, sun: 1.06, sky: '#d3e4ff', ground: '#8883ad', sunColor: '#ffd39a', exposure: 1.02 };
   // Dusk: the floor bounce leans plum and the sun runs gold, so shadows sit in one light.
-  if (dusk() && scene === 'room') {
+  // Outdoors it trades some flat fill for sun, so streets keep their shading by day.
+  if (dusk() && scene === 'outdoor') {
+    return style.mode === 'lowpoly'
+      ? { hemi: 0.42, sun: 0.94, sky: '#eceefa', ground: '#6e5064', sunColor: '#ffd6a0', exposure: 1.1 }
+      : { hemi: 0.52, sun: 1.02, sky: '#eef0fa', ground: '#7a5a6c', sunColor: '#ffd9a8', exposure: 1.06 };
+  }
+  if (dusk() && scene !== 'map') {
     return style.mode === 'lowpoly'
       ? { hemi: 0.5, sun: 0.82, sky: '#f4e6ef', ground: '#7d5570', sunColor: '#ffcf94', exposure: 1.16 }
       : { hemi: 0.66, sun: 0.9, sky: '#f5e8f0', ground: '#8f6680', sunColor: '#ffd39a', exposure: 1.12 };

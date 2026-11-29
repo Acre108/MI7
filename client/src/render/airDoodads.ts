@@ -22,7 +22,7 @@ const PIGMENTS: Partial<Record<AirKind, string[]>> = {
   butterfly: ['#eea641', '#e8bb5d', '#d88786'],
   moth: ['#c9b89a', '#b8a88c'],
   robin: ['#8a6a4c'],
-  flock: ['#4a4648'],
+  flock: ['#6a5c63'],
 };
 
 interface Flyer {
@@ -38,7 +38,7 @@ interface Flyer {
 
 /** Wing outlines: butterflies and moths share a broad shape, bees and fireflies a small
  *  round one, dragonflies a long double wing. */
-const SHAPE: Record<AirKind, 'broad' | 'round' | 'long'> = { butterfly: 'broad', moth: 'broad', bee: 'round', firefly: 'round', dragonfly: 'long', robin: 'round', flock: 'long' };
+const SHAPE: Record<AirKind, 'broad' | 'round' | 'long' | 'swept'> = { butterfly: 'broad', moth: 'broad', bee: 'round', firefly: 'round', dragonfly: 'long', robin: 'round', flock: 'swept' };
 
 /** Paint one wing and mirror it at the hinge. Each silhouette reads from above
  * and from either side as the wing opens and closes. */
@@ -58,6 +58,10 @@ function wingTexture(kind: AirKind, pigment: string) {
   } else if (shape === 'round') {
     ctx.bezierCurveTo(30, 11, 84, 11, 91, 35);
     ctx.bezierCurveTo(95, 57, 43, 69, 3, 54);
+  } else if (shape === 'swept') {
+    // A bird's wing: one long, tapering curve, so a flock reads as birds and not insects.
+    ctx.bezierCurveTo(28, 30, 62, 28, 94, 40);
+    ctx.bezierCurveTo(70, 50, 36, 58, 3, 54);
   } else {
     ctx.bezierCurveTo(22, 27, 75, 9, 92, 17);
     ctx.bezierCurveTo(99, 28, 61, 40, 30, 46);
@@ -67,7 +71,7 @@ function wingTexture(kind: AirKind, pigment: string) {
   ctx.closePath();
   ctx.fill();
   ctx.lineWidth = shape === 'broad' ? 6 : 3;
-  ctx.strokeStyle = kind === 'butterfly' ? '#784638' : kind === 'moth' ? '#7d6d58' : '#a0b7ad';
+  ctx.strokeStyle = kind === 'butterfly' ? '#784638' : kind === 'moth' ? '#7d6d58' : kind === 'robin' ? '#5e4430' : kind === 'flock' ? '#4f4349' : '#a0b7ad';
   ctx.stroke();
   ctx.save();
   ctx.clip();
@@ -92,7 +96,7 @@ function wingTexture(kind: AirKind, pigment: string) {
 
 function bodyGeometry(kind: AirKind) {
   const geometry = new THREE.SphereGeometry(1, 10, 8);
-  const [w, h, d] = { bee: [0.041, 0.035, 0.065], dragonfly: [0.015, 0.014, 0.107], firefly: [0.018, 0.016, 0.05], moth: [0.02, 0.018, 0.06], butterfly: [0.015, 0.014, 0.065], robin: [0.055, 0.055, 0.075], flock: [0.035, 0.03, 0.08] }[kind];
+  const [w, h, d] = { bee: [0.041, 0.035, 0.065], dragonfly: [0.015, 0.014, 0.107], firefly: [0.018, 0.016, 0.05], moth: [0.02, 0.018, 0.06], butterfly: [0.015, 0.014, 0.065], robin: [0.055, 0.055, 0.075], flock: [0.05, 0.042, 0.11] }[kind];
   geometry.scale(w, h, d);
   const positions = geometry.getAttribute('position');
   const colors: number[] = [];
@@ -101,7 +105,7 @@ function bodyGeometry(kind: AirKind) {
     const z = positions.getZ(i);
     // A robin is brown with a red breast (the front, lower half); flocking birds are dark.
     const y = positions.getY(i);
-    color.set(kind === 'robin' ? (z > 0.012 && y < 0.03 ? '#d9643a' : '#7a5a40') : kind === 'flock' ? '#3f3b3d'
+    color.set(kind === 'robin' ? (z > 0.012 && y < 0.03 ? '#d9643a' : '#7a5a40') : kind === 'flock' ? '#5a4d54'
       : kind === 'bee' && Math.sin(z * 153) > 0.06 ? '#d6a33e' : kind === 'dragonfly' ? '#3d8990' : kind === 'moth' ? '#8f7d63' : '#443128');
     color.toArray(colors, colors.length);
   }
@@ -109,7 +113,7 @@ function bodyGeometry(kind: AirKind) {
   return geometry;
 }
 
-const WING_SIZE: Record<AirKind, [number, number]> = { butterfly: [0.205, 0.23], moth: [0.17, 0.19], bee: [0.092, 0.11], firefly: [0.07, 0.085], dragonfly: [0.16, 0.16], robin: [0.12, 0.12], flock: [0.22, 0.14] };
+const WING_SIZE: Record<AirKind, [number, number]> = { butterfly: [0.205, 0.23], moth: [0.17, 0.19], bee: [0.092, 0.11], firefly: [0.07, 0.085], dragonfly: [0.16, 0.16], robin: [0.12, 0.12], flock: [0.34, 0.2] };
 
 export class AirDoodads {
   readonly group = new THREE.Group();
@@ -194,7 +198,7 @@ export class AirDoodads {
       add('flock', []);
       const bird = this.flyers.pop()!;
       const side = b === 0 ? 0 : (b % 2 ? 1 : -1) * Math.ceil(b / 2);
-      bird.root.position.set(side * 0.45, Math.abs(side) * 0.05, -Math.abs(side) * 0.55);
+      bird.root.position.set(side * 0.75, Math.abs(side) * 0.06, -Math.abs(side) * 0.8);
       bird.root.visible = true;
       this.group.remove(bird.root);
       flockRoot.add(bird.root);

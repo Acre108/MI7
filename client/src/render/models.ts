@@ -187,6 +187,17 @@ export interface BuildOptions {
 const blobMat = new THREE.MeshBasicMaterial({ color: '#5a3a28', transparent: true, opacity: 0.22, depthWrite: false, alphaMap: null as any });
 
 const paintedMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
+// Buildings' glass: most windows light up warm after dark, a few stay dark (a fixed hash
+// of each pane's position), so a street at night looks lived in.
+const litGlass = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, emissive: '#ffc47a', emissiveIntensity: 0 });
+// Weather leaves it alone (no outdoor copy), so the glow set each frame reaches the street.
+litGlass.userData.outdoor = true;
+const darkGlass = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3 });
+/** How lit buildings' windows are: 0 by day, 1 at night. The world sets it each frame. */
+export function setBuildingGlow(night: number) { litGlass.emissiveIntensity = 0.9 * night; }
+// Shopfronts and front parlours (unturned glass on the ground floor) always stay lit.
+const paneLit = ({ at: [x, y, z], rot }: Part) => (!rot && y < 1.2)
+  || Math.abs(Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453) % 1 < 0.72;
 const buildingMeshes = new Map<string, THREE.Group>();
 
 function withColourway(def: FurnitureDef): FurnitureDef {
@@ -199,6 +210,7 @@ function paintedBuilding(def: FurnitureDef) {
   const cached = buildingMeshes.get(cacheKey);
   if (cached) return cached.clone();
   const body = new THREE.Group();
+  const lit: THREE.BufferGeometry[] = [], dark: THREE.BufferGeometry[] = [];
   const pieces = def.parts.map(part => {
     const mesh = buildPart(part, paintedMaterial);
     mesh.updateMatrix();
@@ -221,10 +233,13 @@ function paintedBuilding(def: FurnitureDef) {
       sign.position.copy(mesh.position); sign.position.z += part.size[2] / 2 + 0.007;
       body.add(sign);
     }
+    if (part.role === 'glass') { (paneLit(part) ? lit : dark).push(geometry); return null; }
     return geometry;
-  });
+  }).filter((g): g is THREE.BufferGeometry => !!g);
   body.add(new THREE.Mesh(mergeGeometries(pieces)!, paintedMaterial));
-  for (const geometry of pieces) geometry.dispose();
+  if (lit.length) body.add(new THREE.Mesh(mergeGeometries(lit)!, litGlass));
+  if (dark.length) body.add(new THREE.Mesh(mergeGeometries(dark)!, darkGlass));
+  for (const geometry of [...pieces, ...lit, ...dark]) geometry.dispose();
   buildingMeshes.set(cacheKey, body);
   return body.clone();
 }
