@@ -17,6 +17,11 @@ import type { ReversiAction, ReversiMatch } from './reversi';
 import type { GoAction, GoView } from './go';
 import type { BoardLocation, RoomBoards } from './boardGame';
 import type { ArtKind, ArtRevision, CardId, KudosAllowance, PixelArt, Provider, WorkStand } from './creative';
+import type { Channel as WerewolfChannel, WerewolfSpeed, WerewolfView } from './werewolf';
+import type { Letter } from './post';
+
+/** A message in a Werewolf channel. */
+export interface WerewolfMessage { id: number; channel: WerewolfChannel; userId: string; name: string; text: string; ts: number }
 
 export interface RoomSnapshot {
   boardGames?: RoomBoards;
@@ -35,6 +40,8 @@ export interface RoomSnapshot {
   links?: Link[];
   /** The Court: the balconies of the back flats round it, as their owners have them. */
   neighbours?: NeighbourBalcony[];
+  /** The Werewolf game in this room, if one is on. */
+  werewolf?: string | null;
 }
 
 export type QuizResult = {
@@ -73,6 +80,22 @@ export interface Requests {
   'go.resume': [{}, BoardLocation | null];
   'go.table': [BoardLocation, GoView | null];
   'go.action': [BoardLocation & { action: GoAction }, GoView | null];
+  /** Werewolf (shared/werewolf.ts): your games, the one in your room, and the actions. */
+  'werewolf.list': [{}, { here: WerewolfView | null; mine: WerewolfView[]; wins: number }];
+  'werewolf.view': [{ id: string }, WerewolfView];
+  'werewolf.host': [{ speed: WerewolfSpeed; revealRoles: boolean; duskMinute?: number }, WerewolfView];
+  'werewolf.join': [{ id: string }, WerewolfView];
+  'werewolf.leave': [{ id: string }, WerewolfView];
+  'werewolf.start': [{ id: string }, WerewolfView];
+  'werewolf.vote': [{ id: string; target: string }, WerewolfView];
+  'werewolf.order': [{ id: string; target: string }, WerewolfView];
+  'werewolf.end': [{ id: string }, WerewolfView];
+  'werewolf.say': [{ id: string; channel: WerewolfChannel; text: string }, { ok: true }];
+  'werewolf.messages': [{ id: string; channel: WerewolfChannel }, WerewolfMessage[]];
+  /** The post (shared/post.ts). */
+  'post.list': [{}, Letter[]];
+  'post.read': [{ id: string }, { unread: number }];
+  'post.discard': [{ id: string }, { unread: number }];
   'room.enter': [{ roomId: string; via?: { from: string; wall: string; u: number } }, RoomSnapshot];
   'debug.locations': [{}, { id: string; name: string; place: string }[] | null];
   'debug.editLocation': [{ roomId: string }, RoomSnapshot];
@@ -164,6 +187,11 @@ export type ServerEvent =
   | { t: 'work.changed'; roomId: string }
   | { t: 'reversi.changed' | 'go.changed'; roomId: string }
   | { t: 'boardGames'; roomId: string; boards: RoomBoards }
+  /** A Werewolf game you're in, or the one in your room, changed: fetch your view. */
+  | { t: 'werewolf.changed'; id: string; roomId: string; revision: number }
+  | { t: 'werewolf.message'; id: string; channel: WerewolfChannel }
+  /** Letters arrived, or were read: how many are unread now. */
+  | { t: 'post'; unread: number; arrived?: number }
   | { t: 'welcome'; profile: UserProfile; blocked: string[]; serverTime: number }
   | { t: 'profile'; profile: UserProfile }
   | { t: 'room.layout'; roomId: string; layout: RoomRecord['layout']; pets: PetMotion[] }

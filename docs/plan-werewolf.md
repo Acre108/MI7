@@ -14,7 +14,7 @@ Both speeds share one rules engine. Only the clock, the presence rules, whether 
 A game belongs to a room. The host starts it from the Play panel while standing in a room they own (home, garden, upstairs) or a shared place where hosting is allowed: a Common Room, the Court, or the Roof Terrace. The room's `capacity` caps the seats, so a 12-capacity flat can't host 16.
 
 - **Evening game:** players must be in the room to join, to start, and to stay in. Leaving, or a disconnect longer than the reconnect grace (`WEREWOLF_RECONNECT_SECONDS`, the same two minutes the board tables use), means you've wandered off: you stop voting, and your night action is skipped. You aren't replaced, and your role stays secret.
-- **Slow game:** the room is the game's home, not a waiting room. A noticeboard stands in it showing the day, who's left, the vote so far and the deadline. Visiting is atmosphere, never required: everything can be done from the game's panel anywhere in the world. The host's room is listed on the "where to?" panel while the game runs, so players can drop by.
+- **Slow game:** the room is the game's home, not a waiting room. You join a slow game in its room, and after that you can play it from anywhere: from the game's panel, your post, or Play. A chip on the room card shows the game to anyone who walks in. (Later: a noticeboard in the room, and the host's room on the "where to?" panel while the game runs.)
 
 A host can run one game at a time, and a player can sit in one game per speed, so someone can be in a slow game and still join an evening one.
 
@@ -88,11 +88,11 @@ Later roles go in the same table: the hunter (takes someone with them), the witc
 | | Evening game | Slow game |
 | --- | --- | --- |
 | Day | `60 s + 20 s × living players`, capped at 5 minutes | Exactly 24 hours, dusk to dusk |
-| Night | 45 seconds, played out | None: orders are given by day and resolved at dusk |
+| Night | 45 seconds, played out (never under 15 once everyone has acted) | None: orders are given by day and resolved at dusk |
 | Last words | 15 seconds | — (they can post in the graveyard instead) |
 | Where people talk | Speech bubbles in the room, plus the game panel | The game's message board, kept with the game |
 | How the news arrives | The narrator, live in the room | A letter in your post at dusk |
-| Presence | Must be in the room | Anywhere; the room is the noticeboard |
+| Presence | Must be in the room | Join in the room, then play from anywhere |
 | Going quiet | Wandered off after the reconnect grace | Two days without a vote in a row: the narrator sends them home (role revealed) |
 | Length, 8 players | About 25 minutes | About a week |
 
@@ -124,16 +124,16 @@ Evening games are staged in the world, so the room itself tells the story:
 - **Night falls** for the players: the room takes the night lighting (the same local override the debug time pin uses) and lamps glow. Wolves see each other's eyes catch the light; everyone else just sees dark.
 - **Votes show** as a small token over each voter's head naming their pick, with a count over the most-voted player. Labels face the camera, so they read from all four views.
 - **Players who've left** stay in the room as faint, see-through figures who can't chat into the village.
-- **The noticeboard** (a new furniture piece, about 1.5 tall so it never needs to fade) holds the day's notices, and clicking it opens the panel. It's placed for the game and taken away after.
+- **A chip on the room card** ("Werewolf · day 2 · 1:40") shows the phase and the time left, and opens the panel. Later, a noticeboard piece (about 1.5 tall, so it never needs to fade) could stand in the room for the game.
 - **The panel** carries everything the room shows, so the game is fully playable without the 3D view: the day and deadline, the living, the votes, your role card, your night choice and the channels. It follows the board games' accessibility rules: keyboard navigation and a text summary of each change ("Bea voted for Dunbar. 4 of 7 votes needed.").
 
-Slow games use the noticeboard and the panel; there's no staging, because people won't be there at the same time.
+Slow games use the chip and the panel; there's no staging, because people won't be there at the same time.
 
 ## The post
 
 Slow games tell people what happened by letter. Every home gets a letterbox, and the post is built as a general feature, so other parts of the game can use it later (gifts, kudos, moving notices).
 
-- **Where it arrives.** Letters come through your home's front door and land on the mat inside it: a small stack of envelopes on the floor by the door, flat enough to read from all four views and part of the room, not furniture, so it can't be moved or sold. Clicking the stack opens your post. Homes without a front door of their own (annexes) don't get one; your post always goes to your home.
+- **Where it arrives.** Letters come through your home's front door and land on the mat inside it: a small stack of envelopes on the floor by the door, flat enough to read from all four views and part of the room, not furniture, so it can't be moved or sold. Homes without a front door of their own (annexes) don't get one; your post always goes to your home.
 - **Reading it anywhere.** An envelope on the HUD shows how many letters are unread, and opens the same post from any room, so nobody has to go home to keep up with a game. At sign-in, a toast says how many letters are waiting.
 - **What a slow game sends:**
   - **Your role,** when the game starts: your card, what you can do and how to win. A wolf's letter names the other wolves.
@@ -147,7 +147,7 @@ The post only reaches people inside the game. Opt-in web push or email ("a lette
 
 ## Rewards
 
-- A keepsake for your first win on each side: one for the village, one for the wolves, each with `source: game('werewolf', label)` and a label written from the win rule.
+- Keepsakes for counted wins on either side: the Harvest Moon Lamp for the first, then the Night Watch Lantern at 5, the Seer’s Crystal at 10 and the Moonlit Weathervane at 50 (`WEREWOLF_MILESTONES`). Each player’s total is saved as `werewolfWins`, and each label quotes its milestone.
 - Only games with at least `WEREWOLF_MIN_PLAYERS` distinct accounts that reached a second day count, so a host can't farm keepsakes with an empty lobby.
 - Nothing for losing, going quiet or games ended by the host. Paid through `grant()` with a receipt keyed by the game, as the board tables do.
 
@@ -165,9 +165,11 @@ The post only reaches people inside the game. Opt-in web push or email ("a lette
 
 ## Build order
 
+Steps 1 to 5 are built. Left for later: the noticeboard piece, making the doormat stack clickable (the HUD envelope opens the post for now), listing running games on the "where to?" panel, and step 6.
+
 1. **The engine and its tests.** Dealing, the phases, votes and ties, night actions, both win conditions, going quiet. No UI.
 2. **Evening games in one room.** Lobby, panel, room chat as the village channel, the wolves' channel, persistence and reconnect. Two to five real clients in a Common Room should play a whole game.
-3. **Staging.** Night lighting, vote tokens, faint figures, the noticeboard. Checked from all four views.
+3. **Staging.** Night lighting, vote tokens, faint figures, the room chip. Checked from all four views.
 4. **The post.** The table, the HUD envelope, the doormat stack, and the letters, on their own first so they can be tested without a game.
 5. **Slow games.** Orders, dusk resolution, dusk times and time zones, saved channels, letters and reminders, quiet players, restart catch-up.
 6. **More roles, push or email, very slow days.**

@@ -17,9 +17,13 @@ let override: number | null = timeFromUrl();
 export function setTimeOverride(minute: number | null) { override = minute; }
 export function timeOverride() { return override; }
 
+/** Werewolf: night falls in the room for an evening game's night, whatever the clock says. */
+let gameNight = false;
+export function setGameNight(on: boolean) { gameNight = on; }
+
 /** The game minute everyone on the block sees, unless the debug menu has pinned it. */
 export function gameMinute(serverNow: number): number {
-  return override ?? minuteOfDay(serverNow);
+  return override ?? (gameNight ? 23 * 60 : minuteOfDay(serverNow));
 }
 
 /** How bright and how golden the light is right now. */

@@ -787,3 +787,42 @@ select { font: inherit; border: 2px solid var(--line); border-radius: 14px; back
 .go-score-value { margin-left: auto; text-align: right; }
 .go-score-value small { display: block; }
 .go-neutral { font-size: .85rem; }
+
+/* ---------------------------------------------------------------- Werewolf and the post */
+.werewolf { display: flex; flex-direction: column; gap: 12px; }
+.ww-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ww-timer { color: var(--muted); font-weight: 700; margin-left: auto; }
+.ww-role { border: 2px solid var(--line); border-radius: 14px; padding: 10px 14px; background: var(--panel-2); }
+.ww-role h3 { margin: 0 0 4px; }
+.ww-role p { margin: 4px 0; }
+.ww-role.ww-wolves { border-color: var(--warn-edge); background: var(--warn-soft); }
+.ww-order { font-weight: 800; }
+.ww-seen { margin: 4px 0; padding-left: 18px; }
+.ww-players { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.ww-player { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 12px; background: var(--panel-2); }
+.ww-player.gone .ww-name { text-decoration: line-through; color: var(--muted); }
+.ww-name { font-weight: 800; }
+.ww-votes { font-weight: 800; color: var(--warn-ink); }
+.ww-actions { margin-left: auto; display: flex; gap: 6px; }
+.ww-actions .on, .werewolf .small.on { background: var(--butter); border-color: var(--gold-edge); }
+.ww-talk { display: flex; flex-direction: column; gap: 6px; }
+.ww-log { list-style: none; margin: 0; padding: 8px 10px; max-height: 180px; overflow-y: auto; border: 2px solid var(--line); border-radius: 12px; background: var(--surface); }
+.ww-log li { margin: 2px 0; overflow-wrap: anywhere; }
+.ww-talk input { flex: 1; min-width: 0; }
+.ww-news { margin: 0; padding-left: 22px; }
+.ww-result { border-radius: 14px; padding: 8px 14px; background: var(--earn-soft); border: 2px solid var(--earn-edge); }
+.ww-result h3 { margin: 0; }
+.ww-check { display: flex; align-items: center; justify-content: flex-start; gap: 8px; font-weight: 700; }
+.ww-check input { width: auto; flex: none; min-height: 0; }
+.ww-check[hidden] { display: none; }
+.ww-games { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.ww-tag { position: absolute; left: 0; top: 0; padding: 1px 8px; border-radius: 999px; font-size: .7rem; font-weight: 800; white-space: nowrap; pointer-events: none; will-change: transform; background: var(--surface); border: 2px solid var(--line); color: var(--ink); }
+.ww-tag.count { background: var(--warn-soft); border-color: var(--warn-edge); color: var(--warn-ink); }
+.post-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.post-row { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px; padding: 8px 12px; border-radius: 12px; border: 2px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; font: inherit; }
+.post-row.unread { border-color: var(--gold-edge); background: var(--earn-soft); }
+.post-row.unread .post-subject { font-weight: 800; }
+.post-meta { color: var(--muted); font-size: .8rem; }
+.letter h3 { margin: 4px 0 8px; }
+.letter p { margin: 6px 0; }
+@media (max-width: 520px) { .ww-actions { margin-left: 0; } .ww-timer { margin-left: 0; } }

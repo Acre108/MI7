@@ -42,6 +42,8 @@ export interface UserData {
   settlement?: string;
   /** House designs (shared/houses.ts) whose default furniture this player has been given. */
   furnished?: string[];
+  /** Counted Werewolf wins (shared/werewolf.ts), for the milestone keepsakes. Missing means none. */
+  werewolfWins?: number;
 }
 
 export interface UserRow {

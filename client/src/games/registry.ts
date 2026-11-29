@@ -5,6 +5,7 @@ import { openChimes } from './chimes';
 import { openMemory } from './memory';
 import { openReversi } from './reversi';
 import { openGo } from './go';
+import { openWerewolf } from './werewolf';
 import { FURNITURE } from '../../../shared/catalogue';
 import { state } from '../state';
 import { btn, h, modal, toast } from '../ui/dom';
@@ -15,6 +16,7 @@ export const GAME_LAUNCHERS: Record<string, () => void> = {
   chimes: openChimes,
   reversi: openReversi,
   go: openGo,
+  werewolf: () => void openWerewolf(),
 };
 
 export function openTableGames(tableId?: string) {

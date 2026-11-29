@@ -210,6 +210,19 @@ A new game needs three pieces:
 
 The prize is a keepsake with `source: game('<id>', label)`, and its label quotes the winning threshold. `tests/minigames.test.ts` checks that the listing, the handlers and the prize agree.
 
+## Werewolf and the post
+
+Werewolf is the party game hosted in a room (`docs/plan-werewolf.md`). An evening game plays out in the room in minutes; a slow game gives each day a real 24 hours, takes night orders during the day, and at dusk runs the vote, then the night, then posts everyone a letter.
+
+- **Rules live in `shared/werewolf.ts`.** Roles are rows in `ROLES` (side, night action, team, count, card), and nothing else names a role. Timings are `WEREWOLF_TIMINGS`. The engine functions take `now` and an `rng` and never read the clock themselves, so tests replay games exactly.
+- **`viewFor` is the only way game state reaches a client.** It strips roles, orders and the seer's answers the viewer isn't entitled to. Don't send a `WerewolfGame` anywhere else.
+- **The server (`server/werewolf.ts`, `WerewolfHall`)** saves each change with its letters and any keepsake in one transaction, runs every game's clock from the once-a-second tick, and catches up on missed deadlines at start-up. `server/game.ts` checks who's asking and where they stand: hosting is for your own home, a Common Room, the Court or the Roof Terrace; joining means being in the room; a block either way keeps two players out of the same game.
+- **Evening games use room chat as the village channel.** `roomChatBlock` hushes players at night and once they've left; wolves and the graveyard talk in the panel.
+- **The post (`shared/post.ts`, `server/post.ts`)** is general: any feature can send a player a letter. Letters show as a stack on the mat inside your front door (`World.setDoormat`) and open from the envelope on the HUD. Write `{at}` in a line for a time the reader sees in their own zone.
+- **In the room,** `client/src/games/werewolfStage.ts` drops night over an evening game's night (`setGameNight`), shows players who've left as see-through figures (`World.setGhosts`), and puts vote tokens over heads.
+- **Keepsakes** come with the first counted win and at each total in `WEREWOLF_MILESTONES` (5, 10, 50), counted in `UserData.werewolfWins`. A milestone prize is listed on the game (`MinigameDef.milestones`), and `tests/minigames.test.ts` checks its label quotes its total.
+- **What the tests check.** `tests/werewolf.test.ts`: the deal for every size, no leaks through `viewFor`, both speeds' flow, ties and "nobody", the dusk order, private letters and reminders, quiet players, restart catch-up, and the keepsake paying once.
+
 ## Tests
 
 - Tests live in `tests/*.test.ts`:

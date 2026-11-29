@@ -9,6 +9,7 @@ import '@fontsource/ibm-plex-mono/500.css';
 import './styles.css';
 import type { ServerEvent } from '../../shared/protocol';
 import { ambience } from './ambience';
+import { sfx } from './audio';
 import { app } from './app';
 import { Controller } from './controller';
 import { net } from './net';
@@ -48,6 +49,12 @@ function handle(ev: ServerEvent) {
     case 'boardGames':
       if (state.room?.id === ev.roomId) state.setBoardGames(ev.boards);
       break;
+    case 'post':
+      state.setPostUnread(ev.unread);
+      if (ev.arrived) { sfx.pop(); toast('A letter has arrived. Open your post from the envelope.', 'info'); }
+      break;
+    case 'werewolf.changed': state.emit('werewolf', ev); break;
+    case 'werewolf.message': state.emit('werewolfMessage', ev); break;
     case 'pet.move': case 'pet.idle':
       if (ev.roomId === state.room?.id) app.world?.pets.update(ev.motion);
       break;

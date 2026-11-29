@@ -55,6 +55,7 @@ export function icon(name: keyof typeof ICONS, size = 22) {
 export const ICONS = {
   home: '<path d="M4 11.5 12 5l8 6.5"/><path d="M6.5 10v8.5h11V10"/><path d="M10.5 18.5v-4h3v4"/>',
   door: '<rect x="6" y="3.5" width="12" height="17" rx="2"/><circle cx="14.5" cy="12" r="1"/>',
+  envelope: '<rect x="3.5" y="6" width="17" height="12" rx="2"/><path d="m4 7 8 6 8-6"/>',
   map: '<path d="M3.5 6.5 9 4.5l6 2 5.5-2v13l-5.5 2-6-2-5.5 2z"/><path d="M9 4.5v13"/><path d="M15 6.5v13"/>',
   book: '<path d="M5 4.5h9a3 3 0 0 1 3 3v12H8a3 3 0 0 1-3-3z"/><path d="M5 16.5a3 3 0 0 1 3-3h9"/>',
   brush: '<path d="M14 4.5 19.5 10l-7 7-5.5-5.5z"/><path d="M7 11.5 4.5 19.5 12.5 17"/>',

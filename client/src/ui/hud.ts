@@ -37,6 +37,8 @@ import { openPixelPaint } from './pixelPaint';
 import { openWorkStand } from './workStand';
 import { seatedBoardTables } from '../games/boardTable';
 import { openTableGames } from '../games/registry';
+import { werewolfStage } from '../games/werewolfStage';
+import { installDoormat, openPost } from './post';
 
 const WEATHER_ICON = {
   clear: 'sun', cloudy: 'cloud', breezy: 'wind', drizzle: 'drizzle', rain: 'rain', storm: 'storm', fog: 'fog', snow: 'snow',
@@ -131,7 +133,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     h('div', { class: 'brand' }, h('span', { class: 'brand-dot' }), 'Pebble Court'),
     h('div', { class: 'row tight wrap room-title' }, roomName, settingsBtn, access, weatherChip),
     h('div', { class: 'row tight' }, roomOwner),
-    h('div', { class: 'row tight wrap' }, linkBtn, buildingBtn, shopBtn, snowBtn, boardBtn, standFromTable));
+    h('div', { class: 'row tight wrap' }, linkBtn, buildingBtn, shopBtn, snowBtn, boardBtn, standFromTable, werewolfStage(overlay)));
 
   // The weather chip: an icon and a word, with a forecast on hover.
   const refreshWeather = () => {
@@ -231,11 +233,15 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   const soundBtn = btn(icon(isMuted() ? 'mute' : 'sound', 20), () => openSoundSettings(), 'icon-btn',
     { 'aria-label': 'Sound and weather settings', title: 'Sound and weather' });
   onAudioSettings(() => soundBtn.replaceChildren(icon(isMuted() ? 'mute' : 'sound', 20)));
+  const postBadge = h('span', { class: 'badge' });
+  state.on('post', n => { postBadge.textContent = n ? String(n) : ''; });
+  installDoormat();
   const top = h('div', { class: 'top-right' },
     h('button', { class: 'card pebbles', title: 'Your pebbles — earn more in Play', onclick: () => { sfx.click(); openPlay(); } }, icon('pebble', 20), pebbles),
     kudosCard,
     btn(icon('shirt', 20), () => openAvatarEditor(), 'icon-btn', { 'aria-label': 'Change your look', title: 'Your look' }),
     btn([icon('users', 20), h('span', { class: 'badge', id: 'friend-badge' })], () => togglePanel('friends'), 'icon-btn', { 'aria-label': 'Friends', title: 'Friends' }),
+    btn([icon('envelope', 20), postBadge], () => void openPost(), 'icon-btn', { 'aria-label': 'Your post', title: 'Your post' }),
     soundBtn,
     btn(icon('logout', 20), () => confirmBox('Sign out of Pebble Court?', 'Sign out', onLogout), 'icon-btn', { 'aria-label': 'Sign out', title: 'Sign out' }),
   );

@@ -28,13 +28,22 @@ test('every listed game has a prize, server handlers, and a Play card written fr
     assert.ok(minigameCard(g).howTo.includes(threshold), `${g.id}: the card quotes the winning threshold`);
     // Changing the rule changes the instructions.
     assert.ok(g.card({ ...g.rules, [g.winRule]: 97 }, prize.name).howTo.includes('97'), `${g.id}: the card follows the rule`);
-    if (g.id !== 'reversi' && g.id !== 'go') {
+    for (const m of g.milestones ?? []) {
+      const keepsake = FURNITURE[m.prize];
+      assert.ok(keepsake, `${g.id}: unknown milestone prize ${m.prize}`);
+      assert.equal(keepsake.price, null, `${m.prize}: can't be bought`);
+      assert.deepEqual([keepsake.source?.type, keepsake.source?.id], ['minigame', g.id], `${m.prize}: says it comes from this game`);
+      assert.ok(keepsake.source!.label.includes(String(m.wins)), `${m.prize}: its label quotes its milestone (${m.wins})`);
+      assert.ok(m.wins > Number(g.rules[g.winRule]), `${m.prize}: a milestone comes after the first prize`);
+      assert.ok(minigameCard(g).howTo.includes(String(m.wins)), `${g.id}: the card mentions the ${m.wins}-win keepsake`);
+    }
+    if (g.id !== 'reversi' && g.id !== 'go' && g.id !== 'werewolf') {
       for (const action of ['start', 'end']) assert.ok(GAME_OPS.includes(`${g.id}.${action}` as never), `${g.id}: no ${action} handler`);
     }
   }
   for (const op of GAME_OPS) assert.ok(MINIGAMES.some((g) => op.startsWith(`${g.id}.`)), `${op}: handler for a game that isn't listed`);
   for (const d of FURNITURE_LIST) {
-    if (d.source?.type === 'minigame') assert.ok(MINIGAMES.some((g) => g.id === d.source!.id && g.prize === d.id), `${d.id}: not any game's prize`);
+    if (d.source?.type === 'minigame') assert.ok(MINIGAMES.some((g) => g.id === d.source!.id && (g.prize === d.id || g.milestones?.some(m => m.prize === d.id))), `${d.id}: not any game's prize`);
   }
 });
 

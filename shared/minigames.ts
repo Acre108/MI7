@@ -6,6 +6,7 @@ import { FURNITURE } from './catalogue';
 import { REVERSI_PRIZE, REVERSI_RECONNECT_SECONDS, REVERSI_SIZE, REVERSI_WINS } from './reversi';
 import { GO_KOMI, GO_PRIZE, GO_SIZE, GO_WINS } from './go';
 import { TABLE_RECONNECT_SECONDS } from './boardGame';
+import { WEREWOLF_MAX_PLAYERS, WEREWOLF_MILESTONES, WEREWOLF_MIN_PLAYERS, WEREWOLF_PRIZE, WEREWOLF_TIMINGS, WEREWOLF_WINS } from './werewolf';
 
 export interface MinigameCard {
   /** Short label above the title, e.g. "Minigame · 90 seconds". */
@@ -26,6 +27,8 @@ export interface MinigameDef<R extends Record<string, number> = Record<string, n
   /** Reaching this rule's value also wins the garment whose availability names this game
    *  as a prize (see shared/umbrellas.ts); its label quotes the value. */
   garmentRule?: keyof R & string;
+  /** More keepsakes for reaching further totals of the win rule; each label quotes its total. */
+  milestones?: readonly { wins: number; prize: string }[];
   card(rules: R, prizeName: string): MinigameCard;
 }
 
@@ -108,7 +111,24 @@ export const GO_GAME = {
   }),
 } satisfies MinigameDef;
 
-export const MINIGAMES: MinigameDef[] = [MEMORY_GAME, CHIMES_GAME, REVERSI_GAME, GO_GAME];
+export const WEREWOLF_GAME = {
+  id: 'werewolf',
+  title: 'Werewolf',
+  colour: '#7a5c8e',
+  prize: WEREWOLF_PRIZE,
+  rules: {
+    minPlayers: WEREWOLF_MIN_PLAYERS, maxPlayers: WEREWOLF_MAX_PLAYERS, wins: WEREWOLF_WINS,
+    eveningMinutes: Math.round(WEREWOLF_TIMINGS.evening.dayMax / 60), slowHours: WEREWOLF_TIMINGS.slow.dayHours,
+  },
+  winRule: 'wins',
+  milestones: WEREWOLF_MILESTONES,
+  card: (r, prize) => ({
+    kind: `Party game · ${r.minPlayers}–${r.maxPlayers} players`,
+    howTo: `Host it in your home or a shared room. Each night the wolves carry off a villager; each day the village votes someone out. The village wins when the last wolf is gone, the wolves when they match everyone else. Play an evening game in the room, with days of up to ${r.eveningMinutes} minutes, or a slow one with ${r.slowHours}-hour days and the news by post. ${winGames(r.wins)} on either side for the ${prize}, and more keepsakes at ${WEREWOLF_MILESTONES.map(m => m.wins).join(', ').replace(/, (?=[^,]*$)/, ' and ')} wins.`,
+  }),
+} satisfies MinigameDef;
+
+export const MINIGAMES: MinigameDef[] = [MEMORY_GAME, CHIMES_GAME, REVERSI_GAME, GO_GAME, WEREWOLF_GAME];
 export const MINIGAME_BY_ID: Record<string, MinigameDef> = Object.fromEntries(MINIGAMES.map((g) => [g.id, g]));
 
 /** The Play card text for a game, from its current rules. */

@@ -1,6 +1,7 @@
 import type { FurnitureDef } from '../types';
 import { initialReversiBoard, REVERSI_PRIZE, REVERSI_SIZE, REVERSI_WINS } from '../reversi';
 import { GO_PRIZE, GO_SIZE, GO_WINS } from '../go';
+import { WEREWOLF_MILESTONES, WEREWOLF_PRIZE, WEREWOLF_WINS } from '../werewolf';
 import { B, C, K, S, T, PAL, game, quiz } from './parts';
 import { fourLettersFurniture } from './fourLetters';
 import { starSignFurniture } from './starSign';
@@ -141,6 +142,24 @@ export const keepsakeFurniture: FurnitureDef[] = [
     ],
   },
   {
+    id: WEREWOLF_PRIZE, name: 'Harvest Moon Lamp', theme: 'keepsakes',
+    desc: 'A full moon on a walnut stand, warm enough to argue by. Won at Werewolf.',
+    source: game('werewolf', `Win ${WEREWOLF_WINS} counted game of Werewolf`),
+    kind: 'floor', size: [1, 1], height: .62, small: true, light: true, price: null,
+    parts: [
+      C([.34, .06, .34], [0, 0, 0], PAL.walnut, { role: 'wood' }),
+      C([.05, .2, .05], [0, .06, 0], PAL.brass, { role: 'metal' }),
+      T([.3, .03, .3], [0, .41, 0], PAL.brass, { role: 'metal', rot: [Math.PI / 2, 0, 0] }),
+      S([.32, .32, .32], [0, .25, 0], '#f3d38a', { t: 'glow' }),
+      // Two faint craters, on both faces so it reads from every side.
+      ...[-1, 1].flatMap(side => [
+        S([.07, .07, .03], [-.05, .45, side * .145], '#e2b86c'),
+        S([.05, .05, .03], [.06, .35, side * .145], '#e2b86c'),
+      ]),
+    ],
+  },
+  ...werewolfMilestoneFurniture(),
+  {
     id: 'chime-mobile', name: 'Chime Mobile', theme: 'keepsakes',
     desc: 'Five brass tubes on a wooden ring, tuned to the tune you played back. Won at Wind Chimes.',
     source: game('chimes', 'Play back a 9-note tune in Wind Chimes'),
@@ -160,3 +179,68 @@ export const keepsakeFurniture: FurnitureDef[] = [
     ],
   },
 ];
+
+/** Werewolf's milestone keepsakes, for 5, 10 and 50 counted wins on either side. Each label
+ *  quotes its milestone, so changing one in shared/werewolf.ts changes what players read. */
+function werewolfMilestoneFurniture(): FurnitureDef[] {
+  const label = (prize: string) => {
+    const wins = WEREWOLF_MILESTONES.find(m => m.prize === prize)!.wins;
+    return { wins, source: game('werewolf', `Win ${wins} counted games of Werewolf`) };
+  };
+  const lantern = label('night-watch-lantern');
+  const crystal = label('seers-crystal');
+  const vane = label('moonlit-weathervane');
+  return [
+    {
+      id: 'night-watch-lantern', name: 'Night Watch Lantern', theme: 'keepsakes',
+      desc: `The lantern the village carries on its rounds. Lit for ${lantern.wins} wins at Werewolf.`,
+      source: lantern.source, kind: 'floor', size: [1, 1], height: .72, small: true, light: true, price: null,
+      parts: [
+        B([.34, .05, .34], [0, 0, 0], PAL.walnut, { role: 'wood' }),
+        // Four iron posts round a warm pane on every side, so it reads from all four views.
+        ...[[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([x, z]) => C([.035, .4, .035], [x * .13, .05, z * .13], PAL.iron, { role: 'metal' })),
+        B([.24, .36, .24], [0, .07, 0], PAL.glow, { t: 'glow' }),
+        B([.32, .04, .32], [0, .45, 0], PAL.iron, { role: 'metal' }),
+        K([.32, .16, .32], [0, .49, 0], PAL.charcoal, { role: 'metal' }),
+        T([.12, .025, .12], [0, .67, 0], PAL.brass, { role: 'metal', rot: [Math.PI / 2, 0, 0] }),
+      ],
+    },
+    {
+      id: 'seers-crystal', name: 'Seer’s Crystal', theme: 'keepsakes',
+      desc: `A clouded crystal on a carved stand. It knows who the wolf is, and it isn’t telling. For ${crystal.wins} wins at Werewolf.`,
+      source: crystal.source, kind: 'floor', size: [1, 1], height: .6, small: true, light: true, price: null,
+      parts: [
+        C([.36, .06, .36], [0, 0, 0], PAL.walnut, { role: 'wood' }),
+        C([.12, .16, .12], [0, .06, 0], PAL.honey, { role: 'wood' }),
+        T([.24, .05, .24], [0, .22, 0], PAL.brass, { role: 'metal', rot: [Math.PI / 2, 0, 0] }),
+        S([.34, .34, .34], [0, .24, 0], '#d9c8f2', { t: 'glow' }),
+        S([.12, .1, .12], [.04, .36, .02], PAL.plum),
+      ],
+    },
+    {
+      id: 'moonlit-weathervane', name: 'Moonlit Weathervane', theme: 'keepsakes',
+      desc: `An iron wolf running under a glowing moon, turning with the wind. For ${vane.wins} wins at Werewolf, which is a lot of arguing.`,
+      source: vane.source, kind: 'floor', size: [1, 1], height: 1.66, light: true, price: null,
+      parts: [
+        B([.44, .14, .44], [0, 0, 0], PAL.stone, { role: 'hard' }),
+        C([.05, .92, .05], [0, .14, 0], PAL.iron, { role: 'metal' }),
+        // The compass arms, one each way.
+        B([.5, .03, .03], [0, .9, 0], PAL.brass, { role: 'metal' }),
+        B([.03, .03, .5], [0, .9, 0], PAL.brass, { role: 'metal' }),
+        ...[[.25, 0], [-.25, 0], [0, .25], [0, -.25]].map(([x, z]) => S([.06, .06, .06], [x, .88, z], PAL.brass, { role: 'metal' })),
+        // The wolf, mid-stride, cut from black iron so its outline reads against any wall.
+        B([.5, .14, .07], [-.02, 1.2, 0], PAL.charcoal, { role: 'metal' }),
+        B([.16, .2, .07], [.2, 1.2, 0], PAL.charcoal, { role: 'metal' }),
+        B([.17, .13, .07], [.32, 1.32, 0], PAL.charcoal, { role: 'metal' }),
+        B([.11, .06, .06], [.43, 1.33, 0], PAL.charcoal, { role: 'metal' }),
+        K([.05, .09, .05], [.28, 1.44, 0], PAL.charcoal, { role: 'metal' }),
+        K([.05, .09, .05], [.35, 1.44, 0], PAL.charcoal, { role: 'metal' }),
+        B([.24, .05, .06], [-.33, 1.3, 0], PAL.charcoal, { role: 'metal', rot: [0, 0, .6] }),
+        ...[-.2, -.11, .12, .21].map((x, i) => B([.04, .17, .05], [x, 1.04, 0], PAL.charcoal, { role: 'metal', rot: [0, 0, i % 2 ? .35 : -.35] })),
+        // The moon it runs under, glowing, with a brass rim.
+        T([.22, .035, .22], [-.1, 1.54, 0], PAL.brass, { role: 'metal' }),
+        S([.16, .16, .06], [-.1, 1.54, 0], PAL.butter, { t: 'glow' }),
+      ],
+    },
+  ];
+}

@@ -18,6 +18,13 @@ type Events = {
   profile: UserProfile;
   room: RoomRecord;
   boardGames: RoomBoards;
+  /** Unread letters (shared/post.ts). */
+  post: number;
+  /** A Werewolf game you're in, or the one in your room, changed. */
+  werewolf: { id: string; roomId: string; revision: number };
+  werewolfMessage: { id: string; channel: string };
+  /** The Werewolf game in this room changed to another (or none). */
+  werewolfHere: string | null;
   shopTrip: { shop: Shop; item: StockItem } | null;
   meta: RoomRecord;
   layout: RoomLayout;
@@ -70,6 +77,11 @@ export class GameState extends Emitter<Events> {
   setWeather(w: WeatherState) { this.weather = w; this.emit('weather', w); }
   boardGames: RoomBoards = [];
   setBoardGames(boards: RoomBoards) { this.boardGames = boards; this.emit('boardGames', boards); }
+  postUnread = 0;
+  setPostUnread(n: number) { this.postUnread = n; this.emit('post', n); }
+  /** The Werewolf game in this room, if one is on. */
+  werewolfHere: string | null = null;
+  setWerewolfHere(id: string | null) { if (id !== this.werewolfHere) { this.werewolfHere = id; this.emit('werewolfHere', id); } }
   shopTrip: Events['shopTrip'] = null;
   setShopTrip(trip: Events['shopTrip']) { this.shopTrip = trip; this.emit('shopTrip', trip); }
   /** The current room's snowman, if one is standing. */

@@ -21,6 +21,7 @@ import type { AvatarLook, Doorway, FurnitureDef, Occupant, Partition, PlacedItem
 import type { WindowView } from '../../../shared/windows';
 import { PetView } from './pets';
 import { AvatarModel } from './avatar';
+import { MAT_STACK_MAX } from '../../../shared/post';
 import { LampLights } from './lamps';
 import { fitWindowLight } from './windows';
 import { facet } from './lowpoly';
@@ -331,6 +332,7 @@ export class World {
     this.buildGrid(shape);
     this.buildRoom(shape, layout);
     this.ambientPeople.setRoom(shape, layout);
+    this.drawDoormat();
   }
 
   refreshRenderStyle() {
@@ -338,8 +340,9 @@ export class World {
       this.buildRoom(this.shape, this.layout);
       this.setItemHidden(this.hiddenUid);
     }
-    for (const { model } of this.avatars.values()) model.rebuildAppearance();
+    for (const [id, { model }] of this.avatars) { model.rebuildAppearance(); this.applyGhost(id, model); }
     this.ambientPeople.refreshStyle();
+    this.drawDoormat();
   }
 
   private buildRoom(shape: RoomShape, layout: RoomLayout) {
@@ -478,7 +481,7 @@ export class World {
 
     // Walls, each in its own group so it can be cut away when it faces the camera.
     const capMat = new THREE.MeshStandardMaterial({ color: capColour(shape.outdoor), roughness: 0.9 });
-    const aoMat = new THREE.MeshBasicMaterial({ color: '#6b4a32', transparent: true, opacity: 0.2, alphaMap: edgeTexture(), depthWrite: false });
+    const aoMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.2, alphaMap: edgeTexture(), depthWrite: false });
     for (const wall of shape.walls) {
       const g = new THREE.Group();
       const faces: THREE.Mesh[] = [];
@@ -1397,6 +1400,68 @@ export class World {
     this.avatars.set(o.userId, av);
     this.avatarGroup.add(model.root);
     this.syncAvatar(av);
+    this.applyGhost(o.userId, model);
+  }
+
+  // ------------------------------------------------------------ werewolf and the post
+  private ghosts = new Set<string>();
+  /** Werewolf: players who've left the game stay in the room as faint, see-through figures. */
+  setGhosts(ids: Set<string>) {
+    this.ghosts = ids;
+    for (const [id, av] of this.avatars) this.applyGhost(id, av.model);
+  }
+
+  private applyGhost(id: string, model: AvatarModel) {
+    const ghost = this.ghosts.has(id);
+    model.root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh) return;
+      const original = mesh.userData.unghosted as THREE.Material | THREE.Material[] | undefined;
+      if (ghost && !original) {
+        mesh.userData.unghosted = mesh.material;
+        const fade = (m: THREE.Material) => { const c = m.clone(); c.transparent = true; c.opacity = 0.32; c.depthWrite = false; return c; };
+        mesh.material = Array.isArray(mesh.material) ? mesh.material.map(fade) : fade(mesh.material);
+        mesh.castShadow = false;
+      } else if (!ghost && original) {
+        for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose();
+        mesh.material = original;
+        delete mesh.userData.unghosted;
+        mesh.castShadow = true;
+      }
+    });
+  }
+
+  private matLetters = 0;
+  private mat: THREE.Group | null = null;
+  /** Letters waiting on the mat inside your front door (shared/post.ts): flat envelopes, so
+   *  they read from all four views and never need to fade. 0 clears them. */
+  setDoormat(count: number) {
+    this.matLetters = Math.min(MAT_STACK_MAX, Math.max(0, count));
+    this.drawDoormat();
+  }
+
+  private drawDoormat() {
+    if (this.mat) {
+      this.mat.traverse((o) => { const mesh = o as THREE.Mesh; if (mesh.isMesh) { mesh.geometry.dispose(); (mesh.material as THREE.Material).dispose(); } });
+      this.mat.removeFromParent();
+      this.mat = null;
+    }
+    if (!this.matLetters || !this.shape || this.shape.outdoor) return;
+    const { x, z, nx, nz } = doorFrame(this.shape, this.shape.door);
+    const group = new THREE.Group();
+    // Just inside the door and a little to one side, resting on a doormat if there is one.
+    group.position.set(x + nx * 0.42 - nz * 0.2, 0.045, z + nz * 0.42 + nx * 0.2);
+    const colours = ['#fbf3e2', '#f3dcc6', '#e8eef6', '#f6e7b0', '#e9dff3'];
+    for (let i = 0; i < this.matLetters; i++) {
+      const envelope = new THREE.Mesh(new THREE.BoxGeometry(0.3, 0.014, 0.2), new THREE.MeshStandardMaterial({ color: tone(colours[i % colours.length]), roughness: 0.85 }));
+      envelope.position.set(Math.sin(i * 2.3) * 0.04, i * 0.016, Math.cos(i * 1.7) * 0.03);
+      envelope.rotation.y = Math.sin(i * 4.1) * 0.5;
+      envelope.castShadow = true;
+      envelope.receiveShadow = true;
+      group.add(envelope);
+    }
+    this.mat = group;
+    this.roomGroup.add(group);
   }
 
   removeAvatar(id: string) {
