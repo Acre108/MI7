@@ -9,7 +9,8 @@ import { FURNITURE } from '../../../shared/catalogue';
 import type { FurnitureDef, Part } from '../../../shared/types';
 import type { WindowView } from '../../../shared/windows';
 import { lowPolyGeometry } from './lowpoly';
-import { boubaCurves, gouache, illustrative, lowPoly, styleKey, styleRadius, tone } from './style';
+import { boubaCurves, gouache, illustrative, lampLight, lowPoly, paletteTone, style, styleKey, styleRadius, tone } from './style';
+import { duskParts } from '../../../shared/palette';
 import { illustrativeMaterial } from './illustrative';
 import { blobTexture, glowTexture, partTexture } from './textures';
 import { addWindowLight, buildWindowPane } from './windows';
@@ -122,7 +123,7 @@ export function materialFor(p: Pick<Part, 'c' | 'c2' | 't' | 'role'>): THREE.Mat
   const c = tone(p.c, p.t), c2 = p.c2 && tone(p.c2);
   if (p.t === 'glow') {
     // Low-poly shades burn a little brighter so the faceted lamp still reads as lit.
-    m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: lowPoly() ? 1.05 : 0.85, roughness: 0.6 });
+    m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: lampLight() ? 1.05 : 0.85, roughness: 0.6 });
   } else {
     const tex = kind ? partTexture(kind, c, c2) : null;
     m = illustrativeMaterial(new THREE.MeshStandardMaterial({
@@ -146,7 +147,7 @@ export function finishMaterial(id: string | undefined, role: Part['role']) {
   const key = `${id}|${styleKey()}|${opacity ?? ''}`;
   let material = finishCache.get(key);
   if (!material) {
-    const [c, c2] = finish.colors;
+    const [c, c2] = finish.colors.map(paletteTone);
     const texture = partTexture(finish.pattern, c, c2);
     material = illustrativeMaterial(new THREE.MeshStandardMaterial({
       color: texture && !texture.tinted ? '#ffffff' : c, map: texture?.map ?? null,
@@ -188,6 +189,11 @@ const blobMat = new THREE.MeshBasicMaterial({ color: '#5a3a28', transparent: tru
 const paintedMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
 const buildingMeshes = new Map<string, THREE.Group>();
 
+function withColourway(def: FurnitureDef): FurnitureDef {
+  const parts = duskParts(def.id, def.parts, style.palette);
+  return parts === def.parts ? def : { ...def, parts };
+}
+
 function paintedBuilding(def: FurnitureDef) {
   const cacheKey = `${def.id}|${styleKey()}`;
   const cached = buildingMeshes.get(cacheKey);
@@ -224,7 +230,9 @@ function paintedBuilding(def: FurnitureDef) {
 }
 
 /** Model centred on its footprint, front facing +z, sitting on y = 0. */
-export function buildFurniture(def: FurnitureDef, opts: BuildOptions = {}): THREE.Group {
+export function buildFurniture(saved: FurnitureDef, opts: BuildOptions = {}): THREE.Group {
+  // The dusk palette gives a few starter items their own colourway (shared/palette.ts).
+  const def = withColourway(saved);
   const g = new THREE.Group();
   g.name = def.id;
   // Small table-top things are drawn a touch oversized so they stay chunky and readable.
@@ -242,7 +250,7 @@ export function buildFurniture(def: FurnitureDef, opts: BuildOptions = {}): THRE
   };
   // A window's glass shows its view instead of a flat glow (the placement ghost keeps the glass).
   const pane = def.window && !opts.ghost ? buildWindowPane(def, opts.view) : null;
-  if (pane) body.add(pane);
+  if (pane) { pane.userData.ownedGeometry = true; body.add(pane); }
   if (!batched) for (const p of def.parts) if (!(pane && p.t === 'glow')) addPart(body, p);
   if (def.rocking) g.userData.rock = (angle: number) => { body.rotation.x = angle; };
   if (pane && !opts.noHalo) addWindowLight(g, def);
@@ -285,10 +293,11 @@ export function buildFurniture(def: FurnitureDef, opts: BuildOptions = {}): THRE
     blob.position.y = 0.012;
     blob.renderOrder = 1;
     blob.userData.noPick = true;
+    blob.userData.ownedGeometry = true;
     g.add(blob);
   }
   if (def.light && !opts.ghost && !opts.noHalo) {
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: def.window ? 0.28 : lowPoly() ? 0.65 : 0.55 }));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: def.window ? 0.28 : lampLight() ? 0.65 : 0.55 }));
     const glowPart = def.parts.find((p) => p.t === 'glow');
     if (glowPart) {
       halo.position.set(glowPart.at[0], glowPart.at[1] + glowPart.size[1] / 2, glowPart.at[2] + (def.kind === 'wall' ? 0.1 : 0));
@@ -302,6 +311,20 @@ export function buildFurniture(def: FurnitureDef, opts: BuildOptions = {}): THRE
     }
   }
   return g;
+}
+
+/** Release the per-instance parts of a model. Catalogue geometry and materials are shared. */
+export function disposeFurniture(obj: THREE.Object3D) {
+  obj.traverse((part) => {
+    if (part.userData.ownedGeometry) (part as THREE.Mesh).geometry.dispose();
+    if (part.userData.ownedArt) {
+      const material = (part as THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>).material;
+      material.map?.dispose();
+      material.dispose();
+    }
+    if (part instanceof THREE.Sprite) part.material.dispose();
+  });
+  obj.removeFromParent();
 }
 
 export function buildById(id: string, opts?: BuildOptions) {

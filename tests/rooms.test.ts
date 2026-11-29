@@ -8,11 +8,11 @@ import { findPath } from '../shared/pathfinding';
 import { blockedTiles, checkFloor, checkWall, onFixture, wallFixtures } from '../shared/placement';
 import { windowDef } from '../shared/windows';
 import { lanternHouseShape } from '../shared/lanternHouse';
-import { defaultApartmentLayout, doorFor, doorTile, doorways, stairLanding, isFloorTile, PUBLIC_LAYOUTS, SHAPES, wallBetween } from '../shared/rooms';
+import { areaAt, defaultApartmentLayout, doorFor, doorFrame, doorTile, doorways, stairLanding, isFloorTile, PUBLIC_LAYOUTS, SHAPES, wallBetween, PUBLIC_ADDRESS, COURT_ID, DOOR_ROWS, WALL_ROW_HEIGHT } from '../shared/rooms';
 import type { RoomLayout, Side } from '../shared/types';
 import { HOME_SHAPES, HOUSES, shapeForSide } from '../shared/houses';
 import { SETTLEMENTS } from '../shared/settlements';
-import { addPlayer, emptyLayout, signIn, testUser } from './helpers';
+import { addPlayer, emptyLayout, requests, signIn, testUser } from './helpers';
 import { annexIdFor, BALCONY_SHAPE_ID, balconyHome, balconyIdFor, balconyLayout, balconyShape, windowsSeenFrom } from '../shared/balcony';
 import { FURNITURE } from '../shared/catalogue';
 import { rooftopShape } from '../shared/rooftop';
@@ -20,9 +20,14 @@ import { GROUND, groundMask, isGroundKind, type GroundKind } from '../shared/gro
 import { Game } from '../server/game';
 import { Store } from '../server/store';
 import { CORRIDOR_SHAPE_ID, corridorAddress, corridorIdFor, corridorLayout, corridorShape } from '../shared/corridor';
-import { BALCONY_STOREY, BAY_WIDTH, floorOf, floorsIn, STARTER_PLACE } from '../shared/backdrops';
+import { BALCONY_STOREY, BAY_WIDTH, floorOf, floorsIn, STARTER_PLACE, STOREY_HEIGHT } from '../shared/backdrops';
 import { PANEL } from '../shared/links';
 import { COMMON_ROOM_SHAPE_ID, commonRoomIdFor, commonRoomLayout } from '../shared/commonRoom';
+import { VILLAGE_STREETS, villageLayout } from '../shared/village';
+import { VILLAGE_INTERIOR_IDS } from '../shared/villageInteriors';
+import { HIGH_STREET_DOOR_HEIGHT } from '../shared/furniture/village';
+import { Box3 } from 'three';
+import { buildPart } from '../client/src/render/models';
 
 // Each house design, furnished, with the materials of a settlement that uses it: both sides
 // of the block, for flats.
@@ -66,6 +71,25 @@ for (const [id, makeLayout] of SEEDED) {
     }
   });
 }
+
+test('every home has a furnished bathroom, bedroom and kitchen', () => {
+  for (const house of Object.values(HOUSES)) {
+    for (const design of [house, ...(house.back ? [house.back] : [])]) {
+      const floors = [design, ...(house.upstairs ? [house.upstairs] : [])];
+      const expected = {
+        bathroom: ['bath-tub', 'bath-basin', 'bath-toilet'],
+        bedroom: ['quilted-bed'],
+        kitchen: ['kitchen-unit'],
+      };
+      for (const [room, essentials] of Object.entries(expected)) {
+        const floor = floors.find(({ shape }) => shape.areas?.some((area) => area.name.toLowerCase().endsWith(room)));
+        assert.ok(floor, `${design.shape.id} has a ${room}`);
+        const items = floor.layout().items.filter((item) => areaAt(floor.shape, item.x, item.z)?.name.toLowerCase().endsWith(room));
+        for (const def of essentials) assert.ok(items.some((item) => item.def === def), `${design.shape.id} has ${def} in the ${room}`);
+      }
+    }
+  }
+});
 
 test('flats lead out to a balcony and a corridor; houses to a garden, with stairs up', () => {
   // The starter studio has no balcony door: players have filled its walls, and a new door
@@ -148,9 +172,16 @@ test('room shapes follow the rotation rules (see AGENTS.md)', () => {
     for (const d of doorways(shape)) {
       // A door is in a real wall, or in the scenery wall along the south or east edge.
       const wall = shape.walls.find((w) => w.id === d.wall);
-      assert.ok(wall || d.wall === 's' || d.wall === 'e' || (d.wall === 'stairs' && shape.stairs), `${shape.id}: the door on ${d.wall} is on a real wall, an edge, or the stairs`);
+      assert.ok(d.threshold || d.facade || wall || d.wall === 's' || d.wall === 'e' || (d.wall === 'stairs' && shape.stairs), `${shape.id}: the door on ${d.wall} belongs to a wall, building, threshold, edge or stairs`);
       assert.ok(!(wall && d.wall === 's') && !(wall && d.wall === 'e'), `${shape.id}: wall ids s and e are kept for the edges`);
-      if (!wall) assert.ok(!shape.outdoor, `${shape.id}: only indoor rooms have edge walls to put a door in`);
+      if (d.threshold) {
+        assert.ok(shape.outdoor && !wall && d.to, `${shape.id}: a threshold is an outdoor exit without a wall`);
+        const { x, z, nx, nz } = doorFrame(shape, d);
+        assert.deepEqual([x + nx * .5, z + nz * .5], [d.x + .5, d.z + .5]);
+        assert.equal(Math.abs(nx) + Math.abs(nz), 1);
+      } else if (d.facade) {
+        assert.ok(shape.outdoor && !wall && VILLAGE_INTERIOR_IDS.has(d.target!), `${shape.id}: the building doorway leads inside`);
+      } else if (!wall) assert.ok(!shape.outdoor, `${shape.id}: only indoor rooms have edge walls to put a door in`);
       // The tile in front of a door is the one at its slot, just inside the wall.
       assert.deepEqual([d.x, d.z], doorTile(shape, d.wall, d.u), `${shape.id}: the door on ${d.wall} at ${d.u} opens onto the tile in front of it`);
       assert.ok(isFloorTile(shape, d.x, d.z), `${shape.id}: the door on ${d.wall} opens onto floor`);
@@ -176,6 +207,64 @@ test('room shapes follow the rotation rules (see AGENTS.md)', () => {
         assert.ok(!owner.has(`${x},${z}`), `${shape.id}: ${a.id} overlaps ${owner.get(`${x},${z}`)}`);
         owner.set(`${x},${z}`, a.id);
       }
+    }
+  }
+});
+
+test('the village high streets use distinct full-size buildings and open travel thresholds', async t => {
+  const store = new Store(':memory:');
+  const game = new Game(store);
+  t.after(() => { game.stop(); store.db.close(); });
+  const player = requests(signIn(game, store, 'lane-walker', testUser()));
+  const buildings = new Set<string>();
+  assert.equal(HIGH_STREET_DOOR_HEIGHT, DOOR_ROWS * WALL_ROW_HEIGHT);
+  for (const place of SETTLEMENTS.filter(place => place.house === 'cottage')) {
+    assert.ok(VILLAGE_STREETS.some(street => street.place === place.id), `${place.name} has a high street`);
+  }
+  const bounds = new Box3();
+  for (const street of VILLAGE_STREETS) {
+    const { shape } = street;
+    assert.equal(shape.walls.length, 0);
+    const snap = await player('room.enter', { roomId: shape.id });
+    assert.equal(snap.room.address?.place, street.place);
+    assert.deepEqual(snap.links?.filter(link => link.kind === 'out').map(link => [link.door?.threshold?.side, link.to]), [['w', PANEL], ['e', PANEL]]);
+    assert.deepEqual(snap.room.layout.items, villageLayout(street).items);
+    for (const id of new Set(street.buildings)) {
+      assert.ok(!buildings.has(id), `${id} belongs to one high street`);
+      buildings.add(id);
+      const def = FURNITURE[id];
+      assert.ok(def.parts.some(part => part.size[1] === HIGH_STREET_DOOR_HEIGHT && part.at[2] > 1 && part.at[1] < .2),
+        `${id} has a full-size entrance`);
+      const top = Math.max(...def.parts.map(part => bounds.setFromObject(buildPart(part)).max.y));
+      assert.ok(Math.abs(top - def.height) < .02, `${id} has the real roof or chimney height (${top})`);
+    }
+  }
+});
+
+test('each high-street frontage opens its own interior and returns to the same storefront', async t => {
+  const store = new Store(':memory:');
+  const game = new Game(store);
+  t.after(() => { game.stop(); store.db.close(); });
+  const player = requests(signIn(game, store, 'shop-visitor', testUser()));
+  for (const street of VILLAGE_STREETS) {
+    let outside = await player('room.enter', { roomId: street.id });
+    for (const building of street.frontages) {
+      const link = outside.links?.find(link => link.door?.facade?.item === building.door.facade?.item);
+      assert.equal(link?.kind, 'building');
+      assert.equal(link?.to, building.id);
+      assert.equal(link?.label, building.name);
+      const door = link!.door!;
+      assert.equal(door.facade?.x, doorFrame(street.shape, door).x);
+      assert.ok(!blockedTiles(street.shape, outside.room.layout).has(`${door.x},${door.z}`));
+      const inside = await player('room.enter', { roomId: building.id, via: { from: street.id, wall: door.wall, u: door.u } });
+      assert.equal(inside.room.name, building.name);
+      assert.ok(inside.room.layout.items.length > 0);
+      const exit = inside.links?.find(link => link.kind === 'street');
+      assert.equal(exit?.to, street.id);
+      assert.equal(exit?.door?.wall, 's');
+      outside = await player('room.enter', { roomId: street.id, via: { from: inside.room.id, wall: exit!.door!.wall, u: exit!.door!.u } });
+      const me = outside.occupants.find(occupant => occupant.userId === outside.you)!;
+      assert.deepEqual([me.x, me.z], [door.x, door.z]);
     }
   }
 });
@@ -292,12 +381,12 @@ test('the ground table: every kind is sensible, and groundMask walks exactly the
   }
 });
 
-test('every shared space has a place on the map, and the directory says where each room is', async () => {
+test('shared spaces have a settlement and the map lists the street rather than each building', async () => {
   const { SETTLEMENT } = await import('../shared/settlements');
   const { PUBLIC_BLURB, PUBLIC_PLACE } = await import('../shared/rooms');
   for (const id of Object.keys(PUBLIC_LAYOUTS)) {
     assert.ok(SETTLEMENT[PUBLIC_PLACE[id]], `${id} is in a real settlement on the map`);
-    assert.ok(PUBLIC_BLURB[id], `${id} has a line for the map`);
+    if (!VILLAGE_INTERIOR_IDS.has(id)) assert.ok(PUBLIC_BLURB[id], `${id} has a line for the map`);
   }
   const store = new Store(':memory:');
   const game = new Game(store);
@@ -311,7 +400,7 @@ test('every shared space has a place on the map, and the directory says where ea
     const where = Object.fromEntries(dir.map((e) => [e.roomId, e.settlement]));
     assert.equal(where['apt-Hal'], 'saltmere', 'a home is where its owner lives');
     assert.equal(where['apt-Ida'], null, 'a home whose owner has not settled is nowhere yet');
-    for (const id of Object.keys(PUBLIC_LAYOUTS)) assert.equal(where[id], PUBLIC_PLACE[id], `${id} is where the map puts it`);
+    for (const id of Object.keys(PUBLIC_LAYOUTS)) assert.equal(where[id], VILLAGE_INTERIOR_IDS.has(id) ? undefined : PUBLIC_PLACE[id], `${id} has the expected map listing`);
   } finally { game.stop(); store.db.close(); }
 });
 
@@ -441,20 +530,22 @@ test('a home saved before its redesign keeps what still fits, and the rest goes 
   try {
     const shape = HOUSES.flat.shape;
     // An old, bigger flat: a sofa past the new east wall, a vase standing on it, and a lamp
-    // in what is now the middle of the floor.
+    // in what is now the middle of the floor. The stool is in a new partition doorway.
+    const bedroomWall = shape.partitions!.find((p) => p.doors.length > 1)!;
     store.saveRoom({ id: 'apt-Mo', kind: 'apartment', ownerId: 'Mo', ownerName: 'Mo', name: "Mo's flat", shape: shape.id, access: 'open', createdAt: 0,
       address: { place: 'marrowgate', building: 0, bay: 0 },
       layout: { ...emptyLayout(), items: [
         { uid: 'sofa', def: 'oval-table', x: shape.width - 1, z: 2, rot: 0 },
         { uid: 'vase', def: 'tulip-vase', x: shape.width - 1, z: 2, rot: 0, parent: 'sofa' },
         { uid: 'lamp', def: 'globe-lamp', x: 3, z: 3, rot: 0 },
+        { uid: 'stool', def: 'log-stool', x: bedroomWall.x, z: bedroomWall.z + bedroomWall.doors[1], rot: 0 },
       ], wallItems: [{ uid: 'print', def: 'abstract-print', wall: 'n', u: shape.width - 1, v: 2 }] } });
     const { client } = signIn(game, store, 'Mo', testUser(0, { apartmentId: 'apt-Mo', settlement: 'marrowgate' }));
     const snap = await game.handlers['room.enter'](client, { roomId: 'apt-Mo' });
     assert.deepEqual(snap.room.layout.items.map((i) => i.uid), ['lamp'], 'what still fits stays where it was');
     assert.deepEqual(snap.room.layout.wallItems, [], 'a print hanging off the end of the wall comes down');
     const inv = store.userById('Mo')!.data.inventory;
-    assert.deepEqual([inv['oval-table'], inv['tulip-vase'], inv['abstract-print']], [1, 1, 1], 'and back in the inventory, with what stood on it');
+    assert.deepEqual([inv['oval-table'], inv['tulip-vase'], inv['abstract-print'], inv['log-stool']], [1, 1, 1, 1], 'and back in the inventory, with what stood on it');
   } finally { game.stop(); store.db.close(); }
 });
 
@@ -560,5 +651,32 @@ test("flats are on every floor, each with its own corridor; the starter studio i
     assert.ok(floorsIn(STARTER_PLACE).includes(floorOf(sol.room.address!)), 'on one of its floors');
     const solCorridor = sol.links!.find((l) => l.kind === 'corridor')!.to;
     assert.ok((await enter(solCorridor)).links!.some((l) => l.to === 'apt-Sol'), 'whose door is along its corridor');
+  } finally { game.stop(); store.db.close(); }
+});
+
+test("the Court sits in its block, with the neighbours' balconies round it as they've set them out", async () => {
+  const store = new Store(':memory:');
+  // A Court saved with an old layout: the server refreshes a shared place from the code.
+  store.saveRoom({ id: COURT_ID, kind: 'public', ownerId: null, ownerName: 'Everyone', name: 'The Court', shape: COURT_ID, access: 'open', createdAt: 0, layout: emptyLayout() });
+  const game = new Game(store);
+  try {
+    assert.deepEqual(store.room(COURT_ID)!.layout.items.map((i) => i.uid), PUBLIC_LAYOUTS[COURT_ID]().items.map((i) => i.uid), 'its layout comes from the code');
+    assert.deepEqual(store.room(COURT_ID)!.address, PUBLIC_ADDRESS[COURT_ID], 'and it stands in Pebble Court’s block');
+    const flat = (id: string, side: 'street' | 'back', building: number, floor: number) => store.saveRoom({ id, kind: 'apartment', ownerId: id.slice(4), ownerName: id.slice(4), name: 'Flat', shape: HOUSES.flat.shape.id, access: 'open',
+      layout: emptyLayout(), createdAt: 0, address: { place: STARTER_PLACE, building, bay: 1, floor, ...(side === 'back' ? { side } : {}) } });
+    const balcony = (home: string, items: { uid: string; def: string; x: number; z: number; rot: 0 }[]) => store.saveRoom({ id: balconyIdFor(home), kind: 'balcony', ownerId: home.slice(4), ownerName: home.slice(4), name: 'Balcony', shape: BALCONY_SHAPE_ID, access: 'open', createdAt: 0, layout: { ...balconyLayout(), items } });
+    const chair = [{ uid: 'c', def: 'wicker-chair', x: 2, z: 2, rot: 0 as const }];
+    flat('apt-Tam', 'back', 1, 3); balcony('apt-Tam', chair);
+    flat('apt-Uma', 'back', 2, 1); balcony('apt-Uma', []);
+    flat('apt-Vic', 'street', 0, 2); balcony('apt-Vic', chair);
+    const { client } = signIn(game, store, 'Wes', testUser(0));
+    const court = await game.handlers['room.enter'](client, { roomId: COURT_ID });
+    assert.deepEqual(court.neighbours, [{ building: 1, bay: 1, floor: 3, items: chair }], 'only the back flats round it, and only balconies with something on');
+    assert.deepEqual(court.links!.map((l) => [l.kind, l.to]), [['out', PANEL]], 'its door leads into the block');
+    const roof = await game.handlers['room.enter'](client, { roomId: rooftopShape.id });
+    assert.equal(roof.neighbours, undefined, 'the roof has no yard to look into');
+    assert.deepEqual(roof.room.address, PUBLIC_ADDRESS[rooftopShape.id], 'the Roof Terrace is on top of the same block');
+    assert.deepEqual(roof.links!.map((l) => [l.kind, l.to]), [['out', PANEL]], 'and its door leads down');
+    assert.equal(SHAPES[COURT_ID].wallRows * WALL_ROW_HEIGHT, STOREY_HEIGHT, "the Court's walls are a storey high: the wings' ground floor");
   } finally { game.stop(); store.db.close(); }
 });

@@ -5,8 +5,9 @@ import { PUBLIC_BLURB, PUBLIC_PLACE, SHAPES } from '../../../shared/rooms';
 import { SETTLEMENT } from '../../../shared/settlements';
 import { STARTER_PLACE } from '../../../shared/backdrops';
 import { commonRoomIdFor } from '../../../shared/commonRoom';
+import { VILLAGE_INTERIOR_IDS } from '../../../shared/villageInteriors';
 import { corridorIdFor } from '../../../shared/corridor';
-import { floorOf, floorsIn } from '../../../shared/backdrops';
+import { floorOf, floorsIn, hasFlats } from '../../../shared/backdrops';
 import { app } from '../app';
 import { sfx } from '../audio';
 import { state } from '../state';
@@ -22,7 +23,8 @@ export function placesAround(place: string): { id: string; name: string; blurb: 
   // The starter flats are in Pebble Court's own block, in Port Schelling.
   const here = place === STARTER_PLACE ? 'marrowgate' : place;
   const common = SETTLEMENT[here] ? [{ id: commonRoomIdFor(here), name: 'Common Room', blurb: 'Sofas, a kettle on, and the neighbours' }] : [];
-  return [...common, ...Object.entries(PUBLIC_PLACE).filter(([, p]) => p === here).map(([id]) => ({ id, name: SHAPES[id]?.name ?? id, blurb: PUBLIC_BLURB[id] ?? '' }))];
+  return [...common, ...Object.entries(PUBLIC_PLACE).filter(([id, p]) => p === here && !VILLAGE_INTERIOR_IDS.has(id))
+    .map(([id]) => ({ id, name: SHAPES[id]?.name ?? id, blurb: PUBLIC_BLURB[id] ?? '' }))];
 }
 
 /** Open the panel. `from` sets its title: the lift, or the front door. */
@@ -31,8 +33,10 @@ export function openWhereTo(from: 'lift' | 'out', onMap: () => void, onClose?: (
   const settlement = SETTLEMENT[place === STARTER_PLACE ? 'marrowgate' : place];
   const go = async (id: string) => { sfx.click(); m.close(); await app.goTo(id); };
   const around = placesAround(place).filter((p) => p.id !== state.room?.id);
-  // In a lift, the other floors of this building first, each with its corridor.
-  const at = from === 'lift' ? state.room?.address : undefined;
+  // In a lift, or at the door of a block's yard or roof, the building's other floors first,
+  // each with its corridor.
+  const addr = state.room?.address;
+  const at = addr && (from === 'lift' || (state.room?.kind === 'public' && addr.floor !== undefined && hasFlats(addr.place))) ? addr : undefined;
   const home = state.profile && state.profile.apartmentId;
   const floors = at ? floorsIn(at.place).filter((f) => f !== floorOf(at)) : [];
   const body = h('div', { class: 'stack where-to' },

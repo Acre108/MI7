@@ -37,7 +37,7 @@ export const courtFurniture: FurnitureDef[] = [
     ],
   },
   {
-    id: 'parasol-table', name: 'Parasol Table', theme: 'fixtures', kind: 'floor', size: [1, 1], height: 2.3, canopy: [3, 3], price: null,
+    id: 'parasol-table', name: 'Parasol Table', theme: 'fixtures', kind: 'floor', size: [1, 1], height: 2.3, surface: .73, table: true, canopy: [3, 3], price: null,
     desc: 'A little round table under a striped parasol, good for waiting out a shower.',
     parts: [
       C([0.4, 0.05, 0.4], [0, 0, 0], PAL.iron),

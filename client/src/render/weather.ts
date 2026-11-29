@@ -13,7 +13,7 @@ import { seasonLookAt, seasonMix, type SeasonLook, type SeasonTint } from '../..
 import { settings, type WeatherDetail } from '../audio';
 import { live, weatherDebug } from './weatherDebug';
 import { cloudTexture, dotTexture, puddleTexture } from './textures';
-import { lightBalance } from './style';
+import { dusk, indoorStage, lightBalance } from './style';
 import { setWindowWeather } from './windows';
 import { dayLook } from './daylight';
 
@@ -57,14 +57,16 @@ float wxNoise(vec2 p) {
  *  with `sway` bends in the wind, and with `foliage` turns with the seasons. Copies are
  *  cached, so the indoor originals (and the catalogue thumbnails) never change: plants
  *  indoors stay green all year. */
-const outdoorCache = new Map<string, THREE.Material>();
+const outdoorCache = new WeakMap<THREE.Material, Map<string, THREE.Material>>();
 export function outdoorMaterial(base: THREE.Material, sway = false, foliage?: Foliage): THREE.Material {
   if (!(base instanceof THREE.MeshStandardMaterial) || base.userData.outdoor) return base;
   // Lamps and windows glow; leave them alone.
   if (base.emissiveIntensity > 0 && base.emissive.getHex() !== 0) return base;
-  const key = `${base.uuid}|${sway}|${foliage ?? ''}`;
+  let variants = outdoorCache.get(base);
+  if (!variants) outdoorCache.set(base, variants = new Map());
+  const key = `${sway}|${foliage ?? ''}`;
   const fol = foliage && FOLIAGE_UNIFORM[foliage];
-  let m = outdoorCache.get(key);
+  const m = variants.get(key);
   if (m) return m;
   const mat = base.clone();
   const baseKey = base.customProgramCacheKey();
@@ -112,7 +114,7 @@ export function outdoorMaterial(base: THREE.Material, sway = false, foliage?: Fo
         roughnessFactor = mix(roughnessFactor, 0.92, wxSnow);`);
   };
   mat.customProgramCacheKey = () => `wx|${sway}|${foliage ?? ''}|${baseKey}`;
-  outdoorCache.set(key, mat);
+  variants.set(key, mat);
   return mat;
 }
 
@@ -178,18 +180,35 @@ export function skyColours(mix: Partial<Record<WeatherKind, number>>, fx: Weathe
   bottom.lerp(skyCol.copy(NIGHT.skyBottom).lerp(NIGHT.overcastBottom, fx.cloud * 0.7), night);
   top.lerp(GOLD.top, look.gold * 0.35 * clear);
   bottom.lerp(GOLD.bottom, look.gold * 0.55 * clear);
+  plumGrade(top, bottom);
+}
+
+// The dusk palette grades every sky toward plum (docs/plan-palette.md): lavender-blue by day,
+// ember into plum at twilight, aubergine at night. Fog and windows take the same colours.
+const PLUM_TOP = new THREE.Color('#6e4a7e'), PLUM_BOTTOM = new THREE.Color('#d39a9a');
+function plumGrade(top: THREE.Color, bottom: THREE.Color) {
+  if (!dusk()) return;
+  top.lerp(PLUM_TOP, 0.22);
+  bottom.lerp(PLUM_BOTTOM, 0.2);
 }
 
 const PUDDLE_WATER = new THREE.Color('#a7c1cf'), PUDDLE_ICE = new THREE.Color('#e4f0f6');
 /** Footprints start as a shadowed dent in the snow and fill back in over PRINT_LIFE seconds. */
 const PRINT_DENT = new THREE.Color('#9fb0c4'), PRINT_SNOW = new THREE.Color('#f2f6fb');
 const PRINT_LIFE = 70;
-const WIND_DIR = new THREE.Vector2(1, 0.45).normalize();
+export const WIND_DIR = new THREE.Vector2(1, 0.45).normalize();
+export const rainSlant = (fx: WeatherFx) => 0.15 + fx.wind * 0.55;
 const MAX = {
   full: { rain: 1400, snow: 700, leaves: 40, splash: 90, puff: 64, prints: 240, breath: 24 },
   light: { rain: 500, snow: 260, leaves: 16, splash: 40, puff: 32, prints: 120, breath: 12 },
   off: { rain: 0, snow: 0, leaves: 0, splash: 0, puff: 0, prints: 0, breath: 0 },
 };
+/** Rain and snow fall at the same density everywhere: MAX's counts are for the Court
+ *  (16 × 14 tiles), and other rooms scale them by their area. A balcony gets about a ninth;
+ *  a big place like Willow Lane gets more, up to FALL_CAP times the Court's count. */
+const REFERENCE_AREA = 16 * 14;
+const FALL_CAP = 3;
+export const fallScale = (s: Pick<RoomShape, 'width' | 'depth'>) => Math.min(FALL_CAP, (s.width * s.depth) / REFERENCE_AREA);
 /** Flakes in one puff from a wave in the snow. */
 const PUFF_FLAKES = 22;
 /** How high rain and snow start: lower over a small room (a balcony), so it doesn't fall
@@ -210,6 +229,9 @@ export class WeatherView {
   private outdoor = false;
   private shape: RoomShape | null = null;
   private covered = new Set<string>();
+  /** Drops and flakes for a Court-sized room at full strength (MAX, by detail). */
+  private rainBase = 0;
+  private snowBase = 0;
   private group = new THREE.Group();
   private fog = new THREE.Fog('#ffffff', 50, 1000);
   private flashes: { t: number; peak: number }[] = [];
@@ -260,6 +282,7 @@ export class WeatherView {
   private breath: { sprite: THREE.Sprite; age: number }[] = [];
   private breathNext = 0;
   private puddles = new THREE.Group();
+  private puddleGeometry = new THREE.PlaneGeometry(0.95, 0.75).rotateX(-Math.PI / 2);
   private puddleMat = new THREE.MeshStandardMaterial({ color: '#a7c1cf', roughness: 0.08, metalness: 0.1, transparent: true, depthWrite: false, opacity: 0 });
   private shade: THREE.Mesh;
   private shadeTex = cloudTexture();
@@ -287,8 +310,10 @@ export class WeatherView {
     for (const b of this.breath) { this.group.remove(b.sprite); b.sprite.material.dispose(); }
     const max = MAX[this.detail === 'full' && reducedMotion() ? 'light' : this.detail];
 
-    this.rainPos = new Float32Array(max.rain * 6);
-    this.rainSpeed = new Float32Array(max.rain);
+    // Room for the biggest room's share; each room draws only its own (fallScale).
+    this.rainBase = max.rain; this.snowBase = max.snow;
+    this.rainPos = new Float32Array(max.rain * FALL_CAP * 6);
+    this.rainSpeed = new Float32Array(max.rain * FALL_CAP);
     const rg = new THREE.BufferGeometry();
     rg.setAttribute('position', new THREE.BufferAttribute(this.rainPos, 3).setUsage(THREE.DynamicDrawUsage));
     this.rain = new THREE.LineSegments(rg, new THREE.LineBasicMaterial({ color: '#d4e4f0', transparent: true, opacity: 0.55, depthWrite: false }));
@@ -305,8 +330,8 @@ export class WeatherView {
     for (let i = 0; i < max.splash; i++) this.splash.setMatrixAt(i, this.tmp);
     this.splash.frustumCulled = false;
 
-    this.snowPos = new Float32Array(max.snow * 3);
-    this.snowPhase = new Float32Array(max.snow).map(() => Math.random() * Math.PI * 2);
+    this.snowPos = new Float32Array(max.snow * FALL_CAP * 3);
+    this.snowPhase = new Float32Array(max.snow * FALL_CAP).map(() => Math.random() * Math.PI * 2);
     const sg = new THREE.BufferGeometry();
     sg.setAttribute('position', new THREE.BufferAttribute(this.snowPos, 3).setUsage(THREE.DynamicDrawUsage));
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -563,7 +588,7 @@ export class WeatherView {
     this.flash = Math.min(1, this.flash) * (reducedMotion() ? -0.5 : 1);
 
     this.light(fx, dt);
-    if (!this.outdoor) return;
+    if (!this.outdoor) { this.updateStage(perfNow); return; }
     this.updateSky(mix, serverNow, perfNow);
     this.fog.near = 48;
     this.fog.far = 60 + 220 * (1 - Math.min(1, fx.fog)) ** 2 + 16;
@@ -675,6 +700,15 @@ export class WeatherView {
     this.sun.color.lerp(sunCol, k);
   }
 
+  /** Indoors the stage is the page behind the room. The dusk palette tints it by the hour;
+   *  pastel leaves it to the stylesheet. */
+  private updateStage(perfNow: number) {
+    if (perfNow < this.skyCheck) return;
+    this.skyCheck = perfNow + 250;
+    const css = indoorStage(this.look.day, this.look.gold);
+    if (css !== this.lastSky) { this.sky.style.background = css; this.lastSky = css; }
+  }
+
   private updateSky(mix: Partial<Record<WeatherKind, number>>, serverNow: number, perfNow: number) {
     if (perfNow < this.skyCheck && Math.abs(this.flash) < 0.01) return;
     this.skyCheck = perfNow + 120;
@@ -692,6 +726,7 @@ export class WeatherView {
     bottom.lerp(NIGHT.skyBottom.clone().lerp(NIGHT.overcastBottom, this.fx.cloud * 0.7), night);
     top.lerp(GOLD.top, gold * 0.35 * clear);
     bottom.lerp(GOLD.bottom, gold * 0.55 * clear);
+    plumGrade(top, bottom);
     this.fog.color.copy(bottom);
     // Rainbow: fades in over a minute after rain, out over the last minute.
     const w = this.state;
@@ -709,7 +744,6 @@ export class WeatherView {
   }
 
   // ------------------------------------------------------------ particles
-  private slant(fx: WeatherFx) { return 0.15 + fx.wind * 0.55; }
 
   /** A random landing spot in the open (not under a canopy), or null after a few tries. */
   private openSpot(): [number, number] | null {
@@ -728,20 +762,19 @@ export class WeatherView {
     // No open spot this time: park it below the floor as a zero-length streak, so nothing draws.
     if (!spot) { p[o + 1] = p[o + 4] = -50; p[o + 3] = p[o]; p[o + 5] = p[o + 2]; return; }
     const y = fresh ? Math.random() * this.top : this.top + Math.random() * 1.5;
-    const fall = y / speed, sl = this.slant(fx) * speed;
+    const fall = y / speed, sl = rainSlant(fx) * speed;
     p[o] = spot[0] - WIND_DIR.x * sl * fall; p[o + 1] = y; p[o + 2] = spot[1] - WIND_DIR.y * sl * fall;
     // Start as a point; the tail grows from the next frame, never from where it was parked.
     p[o + 3] = p[o]; p[o + 4] = p[o + 1]; p[o + 5] = p[o + 2];
   }
 
   private updateRain(fx: WeatherFx, dt: number) {
-    const max = this.rainSpeed.length;
-    const want = Math.round(max * Math.min(1, fx.rain));
+    const want = Math.round(this.rainBase * fallScale(this.shape!) * Math.min(1, fx.rain));
     for (let i = this.rainActive; i < want; i++) this.spawnDrop(i, fx, true);
     this.rainActive = want;
     this.rain.geometry.setDrawRange(0, want * 2);
     if (!want) return;
-    const p = this.rainPos, sl = this.slant(fx);
+    const p = this.rainPos, sl = rainSlant(fx);
     const len = 0.22 + 0.28 * Math.min(1, fx.rain);
     for (let i = 0; i < want; i++) {
       const o = i * 6, v = this.rainSpeed[i];
@@ -783,8 +816,8 @@ export class WeatherView {
   }
 
   private updateSnow(fx: WeatherFx, dt: number, t: number) {
-    const max = this.snowPhase.length, s = this.shape!;
-    const want = Math.round(max * Math.min(1, fx.snow));
+    const s = this.shape!;
+    const want = Math.round(this.snowBase * fallScale(s) * Math.min(1, fx.snow));
     const p = this.snowPos;
     for (let i = this.snowActive; i < want; i++) {
       p[i * 3] = Math.random() * s.width; p[i * 3 + 1] = Math.random() * this.top; p[i * 3 + 2] = Math.random() * s.depth;
@@ -832,15 +865,13 @@ export class WeatherView {
     this.puddles.clear();
     const s = this.shape!;
     if (!s.ground) return;
-    const geo = new THREE.PlaneGeometry(0.95, 0.75);
-    geo.rotateX(-Math.PI / 2);
     for (let z = 0; z < s.depth; z++) for (let x = 0; x < s.width; x++) {
       const rate = groundAtTile(s, x, z)?.puddles ?? 0;
       if (!rate || !isFloorTile(s, x, z) || this.covered.has(`${x},${z}`)) continue;
       const h = Math.abs(Math.sin(x * 12.9898 + z * 78.233) * 43758.5453) % 1;
       if (h > rate) continue;
       // Nudged off-centre by the same hash, a little at most.
-      const m = new THREE.Mesh(geo, this.puddleMat);
+      const m = new THREE.Mesh(this.puddleGeometry, this.puddleMat);
       m.position.set(x + 0.5 + (h / rate - 0.5) * 0.4, 0.014, z + 0.5);
       m.rotation.y = h * 31;
       m.renderOrder = 1;

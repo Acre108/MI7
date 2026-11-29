@@ -55,11 +55,7 @@ const walls = (width: number, depth: number) => [
 // way round, over the inside of the block. Neighbours are east and west, so all the windows
 // are on the balcony side: two of them, either side of the balcony door, both seen from the
 // balcony too (shared/balcony.ts: windowsSeenFrom).
-//
-//  Street flat                  x: 0  3    6  8       Back flat     x: 0 1  4 5   8
-//                              z0 ┌──┬──────door┐                  z0 ┌─▭▭─┬door▭▭─┐  ▭ = window
-//                                 │K │ living  │   K = kitchen        │K   │ living │
-//                               7 └─▭▭door▭▭───┘                    7 └door┴────────┘
+// Both flats put the bedroom against a window and enclose the bathroom off the living area.
 const flat: HouseDef = {
   id: 'flat', word: 'flat',
   shape: {
@@ -70,23 +66,26 @@ const flat: HouseDef = {
     faces: { s: 'street' },
     outsideWindow: 'sash-window',
     windows: [{ wall: 's', u: 1, v: 2 }, { wall: 's', u: 5, v: 2 }],
+    partitions: [
+      { id: 'private', x: 3, z: 0, axis: 'z', length: 7, doors: [1, 4] },
+      { id: 'bath', x: 0, z: 3, axis: 'x', length: 3, doors: [] },
+    ],
     areas: [
-      { id: 'kitchen', name: 'Kitchen', x: 0, z: 0, w: 3, d: 7, floor: 'checker-lino' },
-      { id: 'living', name: 'Living room', x: 3, z: 0, w: 5, d: 7 },
+      { id: 'bathroom', name: 'Bathroom', x: 0, z: 0, w: 3, d: 3, floor: 'checker-lino' },
+      { id: 'bedroom', name: 'Bedroom', x: 0, z: 3, w: 3, d: 4 },
+      { id: 'kitchen', name: 'Kitchen', x: 3, z: 0, w: 5, d: 3, floor: 'checker-lino' },
+      { id: 'living', name: 'Living room', x: 3, z: 3, w: 5, d: 4 },
     ],
   },
   layout: furnish((put, hang) => {
-    put('tulip-vase', 1, 0, 0, put('potting-bench', 0, 0));
-    put('shell-lamp', 2, 0, 0, put('hut-dresser', 2, 0));
-    put('oval-table', 0, 3);
-    put('log-stool', 0, 4, 2); put('log-stool', 1, 4, 2);
-    put('cube-shelf', 3, 0);
-    put('monstera', 5, 0);
-    put('pill-sofa', 4, 2);
-    put('squiggle-rug', 4, 3);
-    put('globe-lamp', 6, 2);
-    put('succulent', 7, 4, 0, put('terrazzo-plinth', 7, 4));
-    hang('abstract-print', 'w', 3, 3);
+    put('bath-tub', 0, 0);
+    put('bath-toilet', 0, 2, 2);
+    put('bath-basin', 1, 2, 2);
+    put('quilted-bed', 0, 4, 2);
+    put('kitchen-unit', 4, 0);
+    put('pill-sofa', 5, 5, 2);
+    put('squiggle-rug', 5, 3);
+    put('succulent', 7, 5, 0, put('terrazzo-plinth', 7, 5));
     hang('wall-sconce', 'n', 4, 3);
   }),
   back: {
@@ -98,24 +97,28 @@ const flat: HouseDef = {
       faces: { n: 'back' },
       outsideWindow: 'sash-window',
       windows: [{ wall: 'n', u: 1, v: 2 }, { wall: 'n', u: 5, v: 2 }],
+      partitions: [
+        { id: 'bedroom', x: 3, z: 0, axis: 'z', length: 4, doors: [2] },
+        { id: 'bedroom-back', x: 0, z: 4, axis: 'x', length: 3, doors: [] },
+        { id: 'bathroom', x: 5, z: 4, axis: 'z', length: 3, doors: [1] },
+        { id: 'bathroom-front', x: 5, z: 4, axis: 'x', length: 3, doors: [] },
+      ],
       areas: [
-        { id: 'kitchen', name: 'Kitchen', x: 0, z: 0, w: 3, d: 7, floor: 'checker-lino' },
-        { id: 'living', name: 'Living room', x: 3, z: 0, w: 5, d: 7 },
+        { id: 'bedroom', name: 'Bedroom', x: 0, z: 0, w: 3, d: 4 },
+        { id: 'living', name: 'Living room', x: 3, z: 0, w: 5, d: 4 },
+        { id: 'kitchen', name: 'Kitchen', x: 0, z: 4, w: 5, d: 3, floor: 'checker-lino' },
+        { id: 'bathroom', name: 'Bathroom', x: 5, z: 4, w: 3, d: 3, floor: 'checker-lino' },
       ],
     },
     layout: furnish((put, hang) => {
-      put('tulip-vase', 0, 1, 0, put('potting-bench', 0, 0, 1));
-      put('shell-lamp', 0, 2, 0, put('hut-dresser', 0, 2));
-      put('oval-table', 0, 4);
-      put('log-stool', 0, 3); put('log-stool', 1, 3);
-      put('cube-shelf', 2, 0);
-      put('monstera', 7, 0);
-      put('squiggle-rug', 4, 1);
-      put('pill-sofa', 4, 4, 2);
-      put('globe-lamp', 6, 4);
-      put('succulent', 7, 6, 0, put('terrazzo-plinth', 7, 6));
-      hang('abstract-print', 'w', 3, 3);
-      hang('wall-sconce', 'n', 3, 3);
+      put('quilted-bed', 0, 0);
+      put('pill-sofa', 6, 0);
+      put('squiggle-rug', 5, 1);
+      put('succulent', 7, 3, 0, put('terrazzo-plinth', 7, 3));
+      put('kitchen-unit', 2, 6, 2);
+      put('bath-tub', 6, 6, 2);
+      put('bath-toilet', 7, 4);
+      put('bath-basin', 6, 4);
       hang('wall-sconce', 'n', 7, 3);
     }),
   },
@@ -145,7 +148,7 @@ const STAIRS = { x: 0, z: 4, dir: 'n' as const };
 const UP: Doorway = { wall: 'stairs', u: 0, x: 0, z: 4, to: 'upstairs' };
 const DOWN: Doorway = { wall: 'stairs', u: 0, x: 0, z: 0, to: 'downstairs' };
 
-//  Terraced town house: front room and kitchen, two bedrooms upstairs, a paved back yard.
+//  Terraced town house: front room and kitchen, bedroom and bathroom upstairs, a paved back yard.
 //                               x: 0  2    5  8
 //                              z0 ┌──door──▭▭─┐   ▭ = window
 //                                 │▲ front    │   ▲ = stairs
@@ -177,7 +180,7 @@ const terrace: HouseDef = {
     put('rope-rug', 4, 3);
     put('plaid-armchair', 6, 3, 3);
     put('brass-lantern', 7, 2, 0, put('stump-table', 7, 2));
-    put('tulip-vase', 6, 5, 0, put('potting-bench', 5, 5));
+    put('kitchen-unit', 5, 5);
     put('shell-lamp', 7, 5, 0, put('hut-dresser', 7, 5));
     put('oval-table', 1, 7);
     put('spindle-chair', 1, 6); put('spindle-chair', 2, 6);
@@ -196,10 +199,14 @@ const terrace: HouseDef = {
       faces: { n: 'street', s: 'back' },
       outsideWindow: 'sash-window',
       windows: [{ wall: 'n', u: 2, v: 2 }, { wall: 'n', u: 6, v: 2 }, { wall: 's', u: 1, v: 2 }, { wall: 's', u: 5, v: 2 }],
-      partitions: [{ id: 'mid', x: 0, z: 5, axis: 'x', length: 8, doors: [3] }],
+      partitions: [
+        { id: 'mid', x: 0, z: 5, axis: 'x', length: 8, doors: [3] },
+        { id: 'bathroom', x: 3, z: 5, axis: 'z', length: 5, doors: [2] },
+      ],
       areas: [
         { id: 'front', name: 'Front bedroom', x: 0, z: 0, w: 8, d: 5 },
-        { id: 'back', name: 'Back bedroom', x: 0, z: 5, w: 8, d: 5 },
+        { id: 'bathroom', name: 'Bathroom', x: 0, z: 5, w: 3, d: 5, floor: 'checker-lino' },
+        { id: 'back', name: 'Back room', x: 3, z: 5, w: 5, d: 5 },
       ],
     },
     layout: furnish((put) => {
@@ -209,6 +216,9 @@ const terrace: HouseDef = {
       put('rope-rug', 3, 7);
       put('plaid-armchair', 6, 7, 3);
       put('potted-fern', 7, 9);
+      put('bath-tub', 0, 9, 2);
+      put('bath-toilet', 0, 5);
+      put('bath-basin', 1, 5);
     }),
   },
   garden: garden('garden-terrace', 'Back yard', ['ppppppp', 'bpppppb', 'bpgggpb', 'bpgggpb', 'bpppppb']),
@@ -245,7 +255,7 @@ const cottage: HouseDef = {
     put('plaid-armchair', 1, 3, 1);
     put('spindle-chair', 4, 3, 3);
     put('shell-lamp', 6, 0, 0, put('hut-dresser', 6, 0));
-    put('tulip-vase', 9, 0, 0, put('potting-bench', 8, 0));
+    put('kitchen-unit', 8, 0);
     put('oval-table', 7, 4);
     put('spindle-chair', 7, 3); put('spindle-chair', 8, 3);
     hang('botanical-print', 'w', 6, 3);
@@ -259,18 +269,23 @@ const cottage: HouseDef = {
       faces: { n: 'street', s: 'back', e: 'back', w: 'back' },
       outsideWindow: 'casement-window',
       windows: [{ wall: 'n', u: 3, v: 2 }, { wall: 'n', u: 7, v: 2 }, { wall: 's', u: 2, v: 2 }, { wall: 's', u: 7, v: 2 }, { wall: 'e', u: 1, v: 2 }, { wall: 'e', u: 5, v: 2 }],
-      partitions: [{ id: 'mid', x: 6, z: 0, axis: 'z', length: 8, doors: [5] }],
+      partitions: [
+        { id: 'mid', x: 6, z: 0, axis: 'z', length: 8, doors: [5] },
+        { id: 'bathroom', x: 6, z: 4, axis: 'x', length: 4, doors: [1] },
+      ],
       areas: [
         { id: 'bedroom', name: 'Bedroom', x: 0, z: 0, w: 6, d: 8 },
-        { id: 'little', name: 'Little room', x: 6, z: 0, w: 4, d: 8 },
+        { id: 'bathroom', name: 'Bathroom', x: 6, z: 0, w: 4, d: 4, floor: 'checker-lino' },
+        { id: 'little', name: 'Little room', x: 6, z: 4, w: 4, d: 4 },
       ],
     },
     layout: furnish((put) => {
       put('quilted-bed', 2, 1);
       put('succulent', 5, 0, 0, put('hut-dresser', 5, 0));
       put('rope-rug', 2, 5);
-      put('wicker-chair', 8, 2, 3);
-      put('brass-lantern', 9, 0, 0, put('stump-table', 9, 0));
+      put('bath-tub', 8, 0);
+      put('bath-toilet', 6, 0);
+      put('bath-basin', 9, 2, 3);
       put('potted-fern', 9, 7);
     }),
   },
@@ -301,7 +316,7 @@ const farmhouse: HouseDef = {
   layout: furnish((put, hang) => {
     put('shell-lamp', 2, 0, 0, put('hut-dresser', 2, 0));
     put('log-bookcase', 4, 0);
-    put('tulip-vase', 8, 0, 0, put('potting-bench', 7, 0));
+    put('kitchen-unit', 7, 0);
     // The long kitchen table: two tables end to end, with six chairs.
     put('oval-table', 3, 4); put('oval-table', 5, 4);
     for (const x of [3, 4, 5, 6]) put('spindle-chair', x, 3);
@@ -321,19 +336,26 @@ const farmhouse: HouseDef = {
       outside: ['n', 'w', 's', 'e'],
       faces: { n: 'street', s: 'back', e: 'back', w: 'back' },
       windows: [{ wall: 'n', u: 2, v: 2 }, { wall: 'n', u: 10, v: 2 }, { wall: 's', u: 4, v: 2 }, { wall: 's', u: 10, v: 2 }, { wall: 'e', u: 2, v: 2 }, { wall: 'e', u: 6, v: 2 }],
-      partitions: [{ id: 'mid', x: 9, z: 0, axis: 'z', length: 10, doors: [7] }],
+      partitions: [
+        { id: 'mid', x: 9, z: 0, axis: 'z', length: 10, doors: [7] },
+        { id: 'bathroom-side', x: 5, z: 0, axis: 'z', length: 4, doors: [] },
+        { id: 'bathroom-front', x: 5, z: 4, axis: 'x', length: 4, doors: [1] },
+      ],
       areas: [
-        { id: 'landing', name: 'Landing', x: 0, z: 0, w: 9, d: 10 },
+        { id: 'landing', name: 'Landing', x: 0, z: 0, w: 5, d: 10 },
+        { id: 'landing-east', name: 'Landing', x: 5, z: 4, w: 4, d: 6 },
+        { id: 'bathroom', name: 'Bathroom', x: 5, z: 0, w: 4, d: 4, floor: 'checker-lino' },
         { id: 'bedroom', name: 'Bedroom', x: 9, z: 0, w: 4, d: 10 },
       ],
     },
     layout: furnish((put) => {
       put('quilted-bed', 11, 0);
       put('shell-lamp', 10, 0, 0, put('hut-dresser', 10, 0));
-      put('knit-rug', 4, 3);
+      put('knit-rug', 3, 5);
       put('plaid-armchair', 2, 4, 1);
-      put('brass-lantern', 6, 0, 0, put('stump-table', 6, 0));
-      put('potted-fern', 8, 0);
+      put('bath-tub', 7, 0);
+      put('bath-toilet', 5, 0);
+      put('bath-basin', 8, 2, 3);
     }),
   },
   garden: garden('garden-farmhouse', 'Farmyard', ['sssssss', 'tttsttt', 'tttsttt', 'sssssss', 'ggggggg', 'ggggggg', 'ggggggg']),

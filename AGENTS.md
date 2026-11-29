@@ -38,6 +38,16 @@ Rules that follow from this:
    - Give each home a window beside its balcony door, within the balcony's width. The tests check that one shows.
 10. **Homes are several rooms, joined by doors that say where they lead.** See "Homes, corridors and gardens" below.
 
+An outdoor exit that continues into scenery can use a `threshold` on its doorway. Set the edge side and the width of the ground line, keep the exit tile clear, and leave a corresponding gap in the hedge or railing. The village high streets (`shared/village.ts`) use these at the ends of the road.
+
+Each high-street frontage gets a distinct interior ID and a paired `building` and `street` link. Keep the walking tile outside the model's doorway clear. Add or update the room's furnishings in `shared/villageInteriors.ts`. These rooms open from the street rather than having separate map pins.
+
+Give each retail furniture piece, paid material, pet or shop garment one stock entry in `shared/shops.ts`. Prices, availability and reward sources stay in the catalogue definitions. A shop needs a public interior linked from its street and a reachable Shop Counter.
+
+Acre can save a shared location's furniture and materials from **Debug → Edit a location**. Its JSON in `server/data/location-layouts/` takes precedence over the seeded furniture and materials when the server starts. Keep the JSON with the project and check it when a change to the code moves doors, alters the shape or changes the default furniture.
+
+Define the shop's façade windows in `shared/furniture/village.ts` so the inside and outside use the same bays. Give each floor visible on the façade a furnished room and link two-storey shops through the stairs. Give each shop a named keeper in `shared/shops.ts` and keep their tile behind the counter clear.
+
 ### Checking a new location
 
 - **Furniture:** open `/?showroom&theme=<theme>` and press Q/E through all four views.
@@ -109,9 +119,10 @@ The renderer builds it, blurs it more the further each pixel is from the room, a
   - A back flat's balcony looks onto its row's `back` backdrop (the inside of the block); a garden onto its row's `garden` backdrop, at ground level.
   - Homes saved before addresses get theirs when the server starts, oldest first.
   - Treat addresses like other saved IDs: never renumber them.
-- **Seen from all four sides.** Anything above the balcony's floor that could stand between the camera and the balcony goes in a cut group (`n` or `s`) and drops when its side faces the camera. Everything else must stay under the sight line: something `d` tiles from the balcony may stand about `0.92 × d` above its floor (`SIGHT`). The renderer applies this to the far rows and the row across the way. Keep the neighbours' terrace dressing under 1.1 tall.
+- **Seen from all four sides.** Anything above the room's floor that could stand between the camera and the room goes in a cut group (`n`, `s`, `e` or `w`) and drops when its side faces the camera: north and south on the camera's north-south lean, east and west on its east-west lean. Everything else must stay under the sight line: something `d` tiles from the balcony may stand about `0.92 × d` above its floor (`SIGHT`). The renderer applies this to the far rows and the row across the way. Keep the neighbours' terrace dressing under 1.1 tall.
 - **Fitting the room.** The neighbours' terraces copy the room's own slab (the diorama base, passed in as `base`) and railings, so change them together. Your row is also written into the room's depth (`occlude`, on `OCCLUDE_LAYER`), so anything new built round the terrace should go in the `near` kit or the north cut group, or the room will be drawn over it.
-- **Adding a backdrop.** Add its id to `BackdropId` and a row to `BACKDROPS`, and name it from a settlement. Anything new it needs to draw goes in `streetThings` (`render/backdrop.ts`), behind a check of the row's fields, not its id, where you can.
+- **Shared places.** A shared outdoor place names its own row in the shape's `backdrop` and stands at an address in `PUBLIC_ADDRESS` (`shared/rooms.ts`). The Court (`enclosed`: a yard with a wing of flats on every side, each wing one of the block's buildings, built facing in and turned into place) shows its neighbours' real balconies, which the server sends with it (`courtNeighbours`, `RoomSnapshot.neighbours`). The Roof Terrace (`level: 'roof'`) sits among the block's roofs, on the quay. Nobody owns a shared place, so the server refreshes its layout and address from the code on every start (`ensurePublicRoom`). Preview with `/?showroom&house=court` and `&house=rooftop&building=2`. See `docs/plan-outdoor-backdrops.md`.
+- **Adding a backdrop.** Add its id to `BackdropId` and a row to `BACKDROPS`, and name it from a settlement or a shape. Anything new it needs to draw goes in `streetThings` (`render/backdrop.ts`), behind a check of the row's fields, not its id, where you can.
 - **The way out.** A balcony is reached through a glazed door with `to: 'balcony'` (see "Homes, corridors and gardens" above).
   - Walking through any door runs `walkThrough` (`client/src/ui/doorway.ts`): walk to the door, swing it open, step in, freeze the room as a picture, load the next room, then cut the picture away with a doorway-shaped opening as the camera draws back from the door. A glazed door open shows a lit passage behind it (`buildBeyond`).
   - You arrive through the door that leads back where you came from (`arrivalDoor`).
@@ -159,6 +170,25 @@ The low-poly style facets every part except natural ones. Give `role: 'natural'`
 - **Check it in the showroom.** Open `/?showroom&style=lowpoly` and turn the item through all four views. The plant should read as soft against the faceted furniture.
 - **Leaves turn with the real seasons outdoors.** Mark a tree or bush `deciduous: true` if it drops its leaves, as the plane tree, silver birch, bramble and hydrangea do (`shared/furniture/trees.ts`). Its `t: 'leaf'` parts then go orange in autumn and bare in winter. Other leafy outdoor items, such as the Scots pine, holly and box, are evergreen and shift only slightly. Indoor plants stay green. The colours live in `SEASON_LOOK` in `shared/seasons.ts`. Preview a date with `?date=YYYY-MM-DD`.
 
+## Colours go through the palette
+
+The game draws in the Lamplight & Plum palette by default, and players can switch back to pastel (`docs/plan-palette.md`, `shared/palette.ts`). Saved colours never change; the palette is applied when drawing.
+
+- **In the renderer,** draw catalogue and scenery colours through `tone()` (parts and materials) or `paletteTone()` (avatars, finishes, backdrop), both in `client/src/render/style.ts`. A raw hex handed straight to a material skips the palette.
+- **In the interface,** use the tokens in `styles.css`, never a literal colour. A new token gets its pastel value in `:root` and its dusk value in `:root[data-palette="dusk"]`, and `tests/palette.test.ts` checks that every dusk text pair reaches 4.5:1. Add new pairs to that test.
+- **Skin is never remapped,** and neither are the gilded colours (`GILDED`).
+- **A dusk colourway for one item** goes in `DUSK_ITEM_COLOURS`, which swaps part colours by item id. The starter sofa and rug and the Upper Jhana chapel use it.
+- **The gilded tier** (gold leaf and lapis on vellum, the `.gilded` class) is for rare things only: minigame prizes, quiz results and the chapel. Keep it rare.
+- **Microcopy** may carry one community in-joke per screen at most, and it has to read fine to someone who doesn't get it.
+
+## Writing in-game text
+
+Every button, toast, error, blurb, item description and sign follows [docs/house-style.md](docs/house-style.md). In short:
+- Warm, plain and a bit wry, for a smart 30-year-old who may never have heard of TPOT. British spelling, sentence case, curly apostrophes.
+- True, kind, useful and well-timed. Errors say what happened and what to do.
+- At most one community in-joke per screen, never on safety, money or first-run screens, and never naming real people.
+- Numbers come from the rules (constants such as `PET_LIMIT` and `KICK_BAN_MINUTES`), never hand-written.
+
 ## Writing quizzes
 
 Personality quizzes live in `shared/personas/` and trivia in `server/data/trivia/`. Every new or edited quiz must meet the style guide in section 4 of [docs/plan-quizzes.md](docs/plan-quizzes.md). In short:
@@ -170,6 +200,8 @@ Personality quizzes live in `shared/personas/` and trivia in `server/data/trivia
 Outcome IDs are permanent. If a quiz feeds Kiki & Bouba or Wordcel vs Shape Rotator (`shared/quizCombinations.ts`), check the vote table in section 3 of the plan whenever an outcome's meaning changes.
 
 ## Adding a minigame
+
+Tag table furniture with `table: true` and set `surface` to the real tabletop height. Go and Reversi can be set out on any tagged table when a player is seated next to its footprint. Use the tag on tables with a usable playing surface. Shelves and display stands can have a `surface` for decorations without being game tables.
 
 A new game needs three pieces:
 1. **A listing in `shared/minigames.ts`.** Give it rules, a `winRule`, and a `card()` that writes the Play text from those rules. Never hand-write numbers into instructions.
@@ -192,6 +224,7 @@ The prize is a keepsake with `source: game('<id>', label)`, and its label quotes
   - `saves`: old saves still load, sign-in settles each player's rewards, and old homes get addresses
   - `backdrops`: the backdrop table, addresses and street life
   - `daytime`, `renderStyle`
+  - `palette`: dusk partners, skin, and interface contrast
 - Shared fixtures are in `tests/helpers.ts`. Use them rather than writing new ones:
   - `emptyLayout`, `testUser` and `addPlayer` for rooms and saved players
   - `signIn` to connect a player to a `Game` over a fake socket

@@ -65,6 +65,11 @@ export const ICONS = {
   shirt: '<path d="M8 4.5 4 7l2 3.5 2-1v10h8v-10l2 1L20 7l-4-2.5a4 4 0 0 1-8 0z"/>',
   gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.5M12 18v2.5M3.5 12H6M18 12h2.5M6 6l1.8 1.8M16.2 16.2 18 18M6 18l1.8-1.8M16.2 7.8 18 6"/>',
   gem: '<path d="M7 4h10l4 5.5-9 10.5L3 9.5z"/><path d="M3 9.5h18M9.5 4 8 9.5l4 10.5 4-10.5L14.5 4"/>',
+  // The design language's motifs (docs/plan-palette.md).
+  sparkle: '<path d="M12 3.5c.6 4.6 3.9 7.9 8.5 8.5-4.6.6-7.9 3.9-8.5 8.5-.6-4.6-3.9-7.9-8.5-8.5 4.6-.6 7.9-3.9 8.5-8.5z"/>',
+  firefly: '<circle cx="9" cy="13" r="2.2"/><circle cx="16.5" cy="7.5" r="1.4"/><path d="M9 6.5v1.2M9 18.3v1.2M2.5 13h1.2M14.3 13h1.2" opacity=".55"/>',
+  hex: '<path d="M12 3.5 19.4 7.8v8.4L12 20.5 4.6 16.2V7.8z"/><circle cx="12" cy="12" r="2"/>',
+  palette: '<path d="M12 3.5a8.5 8.5 0 1 0 0 17c1.3 0 2-.8 2-1.8 0-1.4-1.3-1.7-1.3-3 0-1 .8-1.7 1.8-1.7h2.3a3.7 3.7 0 0 0 3.7-3.7c0-3.8-3.8-6.8-8.5-6.8z"/><circle cx="7.6" cy="11" r="1.1"/><circle cx="10" cy="7.4" r="1.1"/><circle cx="14.5" cy="7.6" r="1.1"/>',
   rotL: '<path d="M8 7H4.5V3.5"/><path d="M4.8 7A8 8 0 1 1 4 12"/>',
   rotR: '<path d="M16 7h3.5V3.5"/><path d="M19.2 7A8 8 0 1 0 20 12"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
@@ -81,6 +86,15 @@ export const ICONS = {
   mute: '<path d="M5 9.5h3l4-3.5v12l-4-3.5H5z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/>',
   lock: '<rect x="5.5" y="10.5" width="13" height="9.5" rx="2"/><path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5"/>',
   pebble: '<ellipse cx="12" cy="13" rx="8" ry="6"/><path d="M8 11.5c1.5-1.5 4-2 6-1"/>',
+  // A laurel: the two sprigs of a wreath, leaves filled so it reads at top-bar size.
+  kudos: '<path d="M11.5 20.5C6.5 19 3.8 14.5 4.6 7.5M12.5 20.5c5-1.5 7.7-6 6.9-13"/>'
+    + '<g fill="currentColor" stroke="none">'
+    + '<ellipse cx="4.9" cy="8.4" rx="1.5" ry="2.7" transform="rotate(-18 4.9 8.4)"/>'
+    + '<ellipse cx="5.7" cy="13" rx="1.5" ry="2.7" transform="rotate(-42 5.7 13)"/>'
+    + '<ellipse cx="8.2" cy="16.9" rx="1.5" ry="2.7" transform="rotate(-66 8.2 16.9)"/>'
+    + '<ellipse cx="19.1" cy="8.4" rx="1.5" ry="2.7" transform="rotate(18 19.1 8.4)"/>'
+    + '<ellipse cx="18.3" cy="13" rx="1.5" ry="2.7" transform="rotate(42 18.3 13)"/>'
+    + '<ellipse cx="15.8" cy="16.9" rx="1.5" ry="2.7" transform="rotate(66 15.8 16.9)"/></g>',
   wave: '<path d="M7.5 12V6.5a1.5 1.5 0 0 1 3 0V11M10.5 10V5a1.5 1.5 0 0 1 3 0v5M13.5 10V6a1.5 1.5 0 0 1 3 0v6.5a6 6 0 0 1-6 6h-.5a5 5 0 0 1-4-2l-2.3-3.4a1.5 1.5 0 0 1 2.4-1.8l1.4 1.7"/>',
   music: '<path d="M9 17.5V6l10-2v11.5"/><circle cx="6.5" cy="17.5" r="2.5"/><circle cx="16.5" cy="15.5" r="2.5"/>',
   seat: '<path d="M6 11V6.5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2V11"/><path d="M4.5 11h15v4h-15zM6.5 15v4.5M17.5 15v4.5"/>',
@@ -92,6 +106,7 @@ export const ICONS = {
   check: '<path d="m5 12.5 4.5 4.5L19 7"/>',
   // weather and outdoors
   tree: '<circle cx="12" cy="9.5" r="5.5"/><path d="M12 15v5.5M9 20.5h6"/>',
+  sailboat: '<path d="M11 3v11H4l7-11zm3 3 6 8h-6m-10 3h16l-2.5 4h-11L4 17z"/>',
   sun: '<circle cx="12" cy="12" r="3.8"/><path d="M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M6 18l1.4-1.4M16.6 7.4 18 6"/>',
   moon: '<path d="M19 14.5A7.5 7.5 0 0 1 9.5 5a7.5 7.5 0 1 0 9.5 9.5z"/>',
   cloud: '<path d="M7.5 17.5a4 4 0 0 1-.4-8 5.5 5.5 0 0 1 10.6 1.4 3.3 3.3 0 0 1-.2 6.6z"/>',

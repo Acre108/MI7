@@ -13,7 +13,7 @@ import { AvatarModel } from '../render/avatar';
 import { state } from '../state';
 import { btn, h, modal, toast } from './dom';
 
-export function openAvatarEditor(firstTime = false) {
+export function openAvatarEditor(firstTime = false, onClose?: () => void) {
   const look: AvatarLook = { ...state.profile!.avatar };
   const canvasHost = h('div', { class: 'avatar-preview' });
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -62,33 +62,30 @@ export function openAvatarEditor(firstTime = false) {
   const chips = (key: keyof AvatarLook, values: string[]) => values.map((v) => h('button', {
     class: `chip-btn ${look[key] === v ? 'on' : ''}`, onclick: () => { sfx.click(); (look as any)[key] = v; refresh(); },
   }, STYLE_LABELS[v] ?? v));
+  const isUnlocked = (g: typeof GARMENTS[number]) => canWear(g, state.profile?.wardrobe ?? []);
   const garmentChip = (g: typeof GARMENTS[number]) => {
-    const available = canWear(g, state.profile!.wardrobe ?? []);
     return h('button', {
-      class: `chip-btn ${look[g.slot] === g.id ? 'on' : ''}`, disabled: !available,
-      title: !available && g.availability !== 'free' ? g.availability.label : undefined,
+      class: `chip-btn ${look[g.slot] === g.id ? 'on' : ''}`,
       onclick: () => {
         sfx.click();
         if (g.slot === 'top' && g.id !== look.top) delete look.topReversed;
         Object.assign(look, { [g.slot]: g.id });
         refresh();
       },
-    }, g.name, !available && g.availability !== 'free' ? ` · ${g.availability.label}` : '');
+    }, g.name);
   };
   // Umbrellas: unset means the free Everyday Brolly, so it shows as chosen.
   const umbrellaChip = (g: typeof UMBRELLAS[number]) => {
-    const available = canWear(g, state.profile!.wardrobe ?? []);
-    const label = g.availability === 'free' ? undefined : g.availability.label;
     return h('button', {
-      class: `chip-btn ${umbrellaOf(look)?.id === g.id ? 'on' : ''}`, disabled: !available,
-      title: available ? g.desc : label,
+      class: `chip-btn ${umbrellaOf(look)?.id === g.id ? 'on' : ''}`,
+      title: g.desc,
       onclick: () => {
         sfx.click();
         if (g.availability === 'free') delete look.umbrella; else look.umbrella = g.id;
         showUmbrellaUntil = clock.elapsedTime + 3.5;
         refresh();
       },
-    }, g.name, !available && label ? ` · ${label}` : '');
+    }, g.name);
   };
   const fabricFinishes =FINISH_LIST.filter(f => state.profile!.finishes?.includes(f.id) && f.roles.includes('fabric'));
   const slotFinish = (slot: typeof GARMENT_FINISH_SLOTS[number], label: string) => {
@@ -125,32 +122,32 @@ export function openAvatarEditor(firstTime = false) {
       row('Body', BODY_KINDS.map(bodyChip)),
       row(bodyOf(look) === 'robot' ? 'Plating' : 'Skin', swatches('skin', BODY_SKINS[bodyOf(look)])),
       ...(hasHair(look.body) ? [row('Hair', chips('hair', HAIR_STYLES)), row(bodyOf(look) === 'alien' ? 'Antennae' : '', swatches('hairColor', HAIR_COLOURS))] : []),
-      row('Outfit', [optionalGarment('outfit', 'Separates'), ...OUTFITS.map(garmentChip)]), ...slotFinish('outfit', 'Outfit'),
+      row('Outfit', [optionalGarment('outfit', 'Separates'), ...OUTFITS.filter(isUnlocked).map(garmentChip)]), ...slotFinish('outfit', 'Outfit'),
       ...(!look.outfit ? [
-        row('Top', TOPS.map(garmentChip)),
+        row('Top', TOPS.filter(isUnlocked).map(garmentChip)),
         ...('color' in top ? [] : [row('', swatches('topColor', CLOTH_COLOURS))]),
         ...('reverseColor' in top ? [h('button', {
           class: 'chip-btn', type: 'button', 'aria-pressed': String(!!look.topReversed),
           onclick: () => { sfx.click(); look.topReversed = !look.topReversed; refresh(); },
         }, look.topReversed ? 'Turn to sage' : 'Turn to coral')] : []),
         ...slotFinish('top', 'Top'),
-        row('Bottoms', BOTTOMS.map(garmentChip)),
+        row('Bottoms', BOTTOMS.filter(isUnlocked).map(garmentChip)),
         ...('color' in BOTTOMS.find(g => g.id === look.bottom)! ? [] : [row('', swatches('bottomColor', CLOTH_COLOURS))]),
         ...slotFinish('bottom', 'Bottoms'),
-        row('Hats', [optionalGarment('hat', 'None'), ...HATS.map(garmentChip)]),
+        row('Hats', [optionalGarment('hat', 'None'), ...HATS.filter(isUnlocked).map(garmentChip)]),
       ] : []),
-      row('Neckwear', [optionalGarment('neck', 'None'), ...NECKWEAR.map(garmentChip)]), ...slotFinish('neck', 'Neckwear'),
-      row('Footwear', [optionalGarment('feet', 'Default shoes'), ...FOOTWEAR.map(garmentChip)]), ...slotFinish('feet', 'Footwear'),
+      row('Neckwear', [optionalGarment('neck', 'None'), ...NECKWEAR.filter(isUnlocked).map(garmentChip)]), ...slotFinish('neck', 'Neckwear'),
+      row('Footwear', [optionalGarment('feet', 'Default shoes'), ...FOOTWEAR.filter(isUnlocked).map(garmentChip)]), ...slotFinish('feet', 'Footwear'),
       row('Umbrella', [h('button', { class: `chip-btn ${look.umbrella === 'none' ? 'on' : ''}`, title: 'Carry nothing, and get rained on', onclick: () => {
         sfx.click(); look.umbrella = 'none'; refresh();
-      } }, 'None'), ...UMBRELLAS.map(umbrellaChip)]),
+      } }, 'None'), ...UMBRELLAS.filter(isUnlocked).map(umbrellaChip)]),
     );
   };
   draw();
   const body = h('div', { class: 'avatar-editor' },
     firstTime ? h('p', { class: 'muted-text full' }, 'Welcome to Pebble Court! Pick a look — you can change it any time from the shirt button.') : null,
     canvasHost, opts);
-  const m = modal(firstTime ? 'Make yourself at home' : 'Your look', body, { wide: true, onClose: () => { renderer.setAnimationLoop(null); renderer.dispose(); } });
+  const m = modal(firstTime ? 'Make yourself at home' : 'Your look', body, { wide: true, onClose: () => { renderer.setAnimationLoop(null); renderer.dispose(); onClose?.(); } });
   body.append(h('div', { class: 'row end full' },
     btn('Surprise me', () => {
       const pick = <T,>(a: T[]) => a[Math.floor(Math.random() * a.length)];
@@ -166,7 +163,6 @@ export function openAvatarEditor(firstTime = false) {
       try {
         await net.request('avatar.update', { avatar: look }); sfx.chime(); m.close();
         // Point new players at something to do next.
-        if (firstTime) toast('Looking good! Try a personality quiz in Play to fill in your player card.', 'good');
       }
       catch (e) { toast((e as Error).message, 'warn'); }
     }, 'primary')));

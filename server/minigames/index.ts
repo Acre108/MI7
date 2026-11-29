@@ -9,3 +9,6 @@ export type GameOp = keyof typeof GAME_HANDLERS;
 export const GAME_OPS = Object.keys(GAME_HANDLERS) as GameOp[];
 
 export { releasePlayer, sweepSessions, type Player } from './sessions';
+export { BoardGameError } from './boardTables';
+export { reversiTables } from './reversi';
+export { goTables, goView } from './go';

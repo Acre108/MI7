@@ -13,7 +13,8 @@ import { World } from './render/world';
 import { h } from './ui/dom';
 import { HOUSES } from '../../shared/houses';
 import { SETTLEMENT, SETTLEMENTS } from '../../shared/settlements';
-import { defaultApartmentLayout, isFloorTile, PUBLIC_LAYOUTS, SHAPES } from '../../shared/rooms';
+import { isFloorTile, PUBLIC_ADDRESS, PUBLIC_LAYOUTS, SHAPES } from '../../shared/rooms';
+import { VILLAGE_STREETS } from '../../shared/village';
 import { RAMP_MS, seasonAt } from '../../shared/weather';
 import { BALCONY_SHAPE_ID, balconyLayout, windowsSeenFrom } from '../../shared/balcony';
 import { ROOFTOP_ID } from '../../shared/rooftop';
@@ -51,12 +52,15 @@ function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
   const place = starter || publicLayout ? null : SETTLEMENT[key] ?? SETTLEMENTS.find((s) => s.house === key) ?? SETTLEMENTS[0];
   const shape = place ? HOUSES[place.house].shape : publicLayout ? SHAPES[key] : HOUSES.flat.shape;
   const layout: RoomLayout = publicLayout ? publicLayout()
-    : place ? { ...HOUSES[place.house].layout(), floor: place.floor, wall: place.wall } : defaultApartmentLayout();
+    : { ...HOUSES[place?.house ?? 'flat'].layout(), floor: (place ?? city).floor, wall: (place ?? city).wall };
   root.replaceChildren();
   const stage = h('div', { id: 'stage' });
   // A bar for hopping between homes and turning the view, like the debug menu's list.
   const go = (house: string) => { const p = new URLSearchParams(location.search); p.set('house', house); p.delete('turn'); location.search = p.toString(); };
   const chip = (label: string, id: string) => h('button', { class: `debug-chip${id === key || (place && id === place.id) ? ' on' : ''}`, type: 'button', onclick: () => go(id) }, label);
+  const street = VILLAGE_STREETS.find(street => street.id === key ||
+    street.frontages.some(building => building.id === key || shape.door.target === building.id));
+  const shopFloorLink = [shape.door, ...(shape.doors ?? [])].find(door => door.to === 'upstairs' || door.to === 'downstairs');
   root.append(stage,
     h('div', { class: 'card', style: { position: 'fixed', top: '14px', left: '14px', padding: '10px 14px' } },
       h('b', null, place ? `${place.home} · ${place.name}` : publicLayout ? shape.name : 'Starter flat'),
@@ -66,10 +70,12 @@ function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
       chip('Courtyard', 'court'),
       chip('Roof', ROOFTOP_ID),
       chip('Balcony', BALCONY_SHAPE_ID),
-      ...SETTLEMENTS.map((s) => chip(s.name, s.id))));
+      ...VILLAGE_STREETS.map(({ shape }) => chip(shape.name, shape.id)),
+      shopFloorLink?.target && chip(shopFloorLink.to === 'upstairs' ? 'Upstairs' : 'Downstairs', shopFloorLink.target),
+      ...(street ? street.frontages.map(building => chip(building.name, building.id)) : SETTLEMENTS.map((s) => chip(s.name, s.id)))));
   const world = new World(stage);
   // A balcony looks out from an address: &place=<settlement id>&building=<n>&bay=<n>.
-  const from = params.get('place') ?? STARTER_PLACE;
+  const from = params.get('place') ?? PUBLIC_ADDRESS[key]?.place ?? STARTER_PLACE;
   const bays = placeBackdrop(from).baysPerBuilding;
   // &side=back for a flat (or its balcony) on the back of the block.
   const side = params.get('side') === 'back' || key === HOUSES.flat.back!.shape.id ? { side: 'back' as const } : {};
@@ -77,7 +83,10 @@ function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
   const address = { place: key === HOUSES.flat.back!.shape.id ? 'marrowgate' : place?.id ?? from, building: Number.parseInt(params.get('building') ?? '0', 10) || 0, bay: (Number.parseInt(params.get('bay') ?? '1', 10) || 0) % bays, ...side, ...(floor > 0 ? { floor } : {}) };
   // A corridor's doors carry made-up names.
   const labels = shape.id === CORRIDOR_SHAPE_ID ? Object.fromEntries((shape.doors ?? []).map((d, i) => [`${d.wall}:${d.u}`, `${['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Flo', 'Gus', 'Hal'][i % 8]}'s flat`])) : {};
-  world.setRoom(shape, layout, 'a', backdropFor(shape, { address }), outlook(shape, address), labels);
+  // The Court's wings show a few made-up neighbours' balconies, as residents might set them out.
+  const view = backdropFor(shape, { address });
+  const neighbours = view?.def.enclosed ? [[0, 1, 2], [0, 3, 3], [3, 0, 1], [1, 2, 2], [2, 1, 4]].map(([building, bay, floor]) => ({ building, bay, floor, items: sampleBalcony().items })) : [];
+  world.setRoom(shape, layout, 'a', view && { ...view, neighbours }, outlook(shape, address), labels);
   // The windows of the home behind, as a new resident of that place has them.
   const home = shape.id === BALCONY_SHAPE_ID ? SETTLEMENT[from] && HOUSES[SETTLEMENT[from].house] : null;
   if (home) world.setSeenWindows(windowsSeenFrom(home.shape));
@@ -181,9 +190,12 @@ export function startShowroom(root: HTMLElement) {
   if (home) return showHouse(root, home, params);
   const theme = params.get('theme');
   const quiz = params.get('quiz');
+  // &items=id,id picks pieces by id (for close review, with &zoom=1.6 and Q/E).
+  const picked = params.get('items')?.split(',');
   const defs = FURNITURE_LIST.filter(d => (!theme || d.theme === theme)
+    && (!picked || picked.includes(d.id))
     && (!quiz || ((d.source?.type === 'persona' || d.source?.type === 'quiz') && d.source.id === quiz)));
-  const size = quiz && defs.length <= 9 ? 8 : 14;
+  const size = (quiz || picked) && defs.length <= 9 ? 8 : 14;
   const shape: RoomShape = {
     id: 'showroom', name: 'Showroom', width: size, depth: size, wallRows: 6, capacity: 1,
     walls: [{ id: 'n', x: 0, z: 0, axis: 'x', length: size }, { id: 'w', x: 0, z: 0, axis: 'z', length: size }],
@@ -229,6 +241,8 @@ export function startShowroom(root: HTMLElement) {
   const world = new World(stage);
   world.setRoom(shape, layout);
   if (size === 14) world.zoomBy(0.8);
+  const zoom = Number(params.get('zoom'));
+  if (zoom > 0) world.zoomBy(zoom);
   const chair = quiz === 'court-set' ? layout.items.find(it => FURNITURE_LIST.some(def => def.id === it.def && def.rocking)) : undefined;
   world.addAvatar({ userId: 'a', name: 'Model', avatar: randomLook(0.3), x: chair?.x ?? size / 2 - 1, z: chair?.z ?? size - 2,
     path: [], pathStart: 0, facing: chair ? 0 : 0.6, state: chair ? 'sit' : 'stand',

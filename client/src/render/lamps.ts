@@ -1,14 +1,14 @@
-// Lamps that light the room (low-poly look only). Items with `light: true` already glow;
+// Lamps that light the room (classic and low-poly looks). Items with `light: true` already glow;
 // here the nearest few also cast real light, so a lamp leaves a warm pool on the floor
 // and the sofa beside it, and windows spill cool daylight a little way into the room.
 //
 // A fixed pool of point lights is reused and moved to the sources nearest the camera's
 // focus. Keeping the count fixed means the shaders compile once per style switch, not
-// whenever someone places or moves a lamp. In the classic look the pool is hidden, so it
+// whenever someone places or moves a lamp. In the illustrative look the pool is hidden, so it
 // costs nothing there.
 
 import * as THREE from 'three';
-import { lowPoly } from './style';
+import { lampLight } from './style';
 import { windowClearSky } from './windows';
 
 const POOL = 6;
@@ -55,7 +55,7 @@ export class LampLights {
       });
     }
     this.recheck = 0;
-    for (const light of this.lights) light.visible = lowPoly();
+    for (const light of this.lights) light.visible = lampLight();
   }
 
   /** `day` is 1 in full daylight and 0 at night (shared/daytime.ts). */
@@ -67,7 +67,7 @@ export class LampLights {
       const base = (s.halo.userData.baseOpacity ??= mat.opacity) as number;
       mat.opacity = s.daylight ? base * (0.15 + 0.85 * day) : Math.min(1, base * (1 + (this.outdoor ? 0.6 : 0.35) * night));
     }
-    if (!lowPoly()) return;
+    if (!lampLight()) return;
     this.recheck -= dt;
     if (this.recheck <= 0) {
       this.recheck = RECHECK;

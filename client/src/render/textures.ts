@@ -5,8 +5,8 @@ import * as THREE from 'three';
 import type { GroundKind } from '../../../shared/ground';
 import { MATERIALS } from '../../../shared/catalogue';
 import type { PartTexture } from '../../../shared/types';
-import { drawLowPolyMaterial, drawLowPolyPart } from './lowpolyTextures';
-import { gouache, illustrative, lowPoly, styleKey } from './style';
+import { drawLowPolyGround, drawLowPolyMaterial, drawLowPolyPart } from './lowpolyTextures';
+import { gouache, illustrative, lowPoly, style, styleKey, tone } from './style';
 
 function rng(seed: number) {
   let s = seed >>> 0 || 1;
@@ -543,12 +543,14 @@ export function materialCanvas(id: string): HTMLCanvasElement {
   let cv = matCache.get(cacheKey);
   if (cv) return cv;
   const m = MATERIALS[id] ?? MATERIALS['oak-planks'];
-  const low = lowPoly() ? drawLowPolyMaterial(m.pattern, m.colors) : null;
+  // The display palette (style.ts `tone`) recolours materials as drawn; saved ids stay.
+  const shown = m.colors.map((c) => tone(c));
+  const low = lowPoly() ? drawLowPolyMaterial(m.pattern, shown) : null;
   if (low) { matCache.set(cacheKey, low); return low; }
   const S = 256;
   const [c, x] = canvas(S);
   const r = rng(id.length * 131 + id.charCodeAt(0) * 7);
-  const colors = (illustrative() && roomPigments[id]) || m.colors;
+  const colors = (illustrative() && roomPigments[id]) || shown;
   const [a, b = a, d = a] = colors;
   switch (m.pattern) {
     case 'planks': {
@@ -608,7 +610,7 @@ export function materialCanvas(id: string): HTMLCanvasElement {
     }
     case 'terrazzo': {
       x.fillStyle = a; x.fillRect(0, 0, S, S);
-      chips(x, S, r, m.colors.slice(1), 260, 2, 9);
+      chips(x, S, r, shown.slice(1), 260, 2, 9);
       noise(x, S, S, 900, r, 0.03);
       break;
     }
@@ -753,9 +755,16 @@ const groundCache = new Map<string, THREE.Texture>();
 export function groundTexture(kind: GroundKind): THREE.Texture {
   const vibrant = illustrative();
   const painted = gouache();
-  const key = vibrant ? `${kind}|illustrative` : kind;
+  const low = !vibrant && lowPoly();
+  const key = vibrant ? `${kind}|illustrative` : low ? `${kind}|lp|${style.grain}` : kind;
   let t = groundCache.get(key);
   if (t) return t;
+  const lowCanvas = low ? drawLowPolyGround(kind) : null;
+  if (lowCanvas) {
+    t = toTexture(lowCanvas);
+    groundCache.set(key, t);
+    return t;
+  }
   const S = 256;
   const [c, x] = canvas(S);
   const r = rng(kind.charCodeAt(0) * 977);

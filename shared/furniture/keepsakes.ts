@@ -1,4 +1,6 @@
 import type { FurnitureDef } from '../types';
+import { initialReversiBoard, REVERSI_PRIZE, REVERSI_SIZE, REVERSI_WINS } from '../reversi';
+import { GO_PRIZE, GO_SIZE, GO_WINS } from '../go';
 import { B, C, K, S, T, PAL, game, quiz } from './parts';
 import { fourLettersFurniture } from './fourLetters';
 import { starSignFurniture } from './starSign';
@@ -6,6 +8,42 @@ import { ninePointsLamps } from './ninePoints';
 import { personaKeepsakes } from './personaKeepsakes';
 
 export const keepsakeFurniture: FurnitureDef[] = [
+  {
+    id: GO_PRIZE, name: 'Go Board', theme: 'keepsakes', kind: 'floor', size: [1, 1], height: .14, small: true, price: null,
+    desc: 'A honeywood Go board with two bowls of stones.',
+    source: game('go', `Win ${GO_WINS} completed game of Go`),
+    parts: [
+      B([.66, .07, .66], [-.09, 0, 0], PAL.honey, { role: 'wood', r: .015 }),
+      ...Array.from({ length: GO_SIZE }, (_, i) => {
+        const offset = (i - (GO_SIZE - 1) / 2) * .068;
+        return [
+          B([.546, .003, .004], [-.09, .07, offset], PAL.bark, { r: 0 }),
+          B([.004, .003, .546], [-.09 + offset, .07, 0], PAL.bark, { r: 0 }),
+        ];
+      }).flat(),
+      ...[-.19, .19].flatMap((z, i) => [
+        C([.18, .10, .18], [.34, 0, z], PAL.walnut, { role: 'wood' }),
+        S([.149, .055, .149], [.34, .095, z], i === 0 ? '#302e34' : PAL.cream),
+      ]),
+    ],
+  },
+  {
+    id: REVERSI_PRIZE, name: 'Reversi Board', theme: 'keepsakes',
+    desc: 'A walnut board with a green playing surface and four discs ready to play.',
+    source: game('reversi', `Win ${REVERSI_WINS} completed game of Reversi`),
+    kind: 'floor', size: [1, 1], height: .09, small: true, price: null,
+    parts: [
+      B([.76, .052, .76], [0, 0, 0], PAL.walnut, { role: 'wood' }),
+      ...initialReversiBoard().flatMap((disc, i) => {
+        const x = (i % REVERSI_SIZE - 3.5) * .086;
+        const z = (Math.floor(i / REVERSI_SIZE) - 3.5) * .086;
+        return [
+          B([.083, .008, .083], [x, .052, z], '#628672', { r: 0 }),
+          ...(disc ? [C([.065, .026, .065], [x, .06, z], disc === 'white' ? PAL.cream : '#302e34')] : []),
+        ];
+      }),
+    ],
+  },
   {
     id: 'wordcel-writing-desk', name: 'The Neverending Draft', theme: 'keepsakes',
     desc: 'A walnut writing desk with an open book that turns its own pages.',

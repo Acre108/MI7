@@ -1,7 +1,7 @@
 import { bands, type QuizDef } from './definition';
 
 export const BAKERS_DOZEN: QuizDef = {
-  id: 'bakers-dozen', title: "Baker's Dozen", theme: 'cabin', draw: 8,
+  id: 'bakers-dozen', title: 'Baker’s Dozen', theme: 'cabin', draw: 8,
   blurb: 'Eight questions from Hearth Bakery, from flaky pastry to the science of a good crust.',
   rewardItem: 'hearth-bread-cart',
   bands: bands(60),

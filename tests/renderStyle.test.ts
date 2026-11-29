@@ -153,3 +153,27 @@ test('Kiki and Bouba avatars keep different meshes side by side in every room re
     else Reflect.deleteProperty(globalThis, 'document');
   }
 });
+
+test('in low-poly a squashed hard sphere becomes a disc of the same size, on any axis, and upholstery stays round', () => {
+  const originalMode = style.mode;
+  const material = new MeshBasicMaterial();
+  try {
+    for (const size of [[1, 1, 0.22], [0.22, 1, 1], [1, 0.22, 1]] as [number, number, number][]) {
+      style.mode = 'classic';
+      const round = buildPart(S(size, [0, 0, 0], '#ffffff', { role: 'wood' }), material);
+      style.mode = 'lowpoly';
+      const disc = buildPart(S(size, [0, 0, 0], '#ffffff', { role: 'wood' }), material);
+      const cushion = buildPart(S(size, [0, 0, 0], '#ffffff', { role: 'fabric' }), material);
+      const extent = (mesh: Mesh) => new Box3().setFromObject(mesh, true).getSize(new (round.position.constructor as any)()).toArray();
+      // The disc fills the part's box on every axis, as the sphere does (within a facet).
+      extent(disc).forEach((v: number, i: number) => assert.ok(Math.abs(v - size[i]) < 0.01, `disc ${size} axis ${i}: ${v}`));
+      // A disc has flat faces: many vertices share the thin axis's extreme.
+      const thin = size.indexOf(0.22), pos = disc.geometry.attributes.position;
+      const top = Array.from({ length: pos.count }, (_, k) => pos.getComponent(k, thin)).filter(v => Math.abs(v - 0.5) < 1e-6).length;
+      assert.ok(top >= 6, `disc ${size} has a flat face (${top} vertices on it)`);
+      assert.notEqual(cushion.geometry, disc.geometry, 'upholstery keeps its own soft sphere');
+    }
+  } finally {
+    style.mode = originalMode;
+  }
+});

@@ -3,6 +3,9 @@
 // limit or a winning threshold updates what players read too.
 
 import { FURNITURE } from './catalogue';
+import { REVERSI_PRIZE, REVERSI_RECONNECT_SECONDS, REVERSI_SIZE, REVERSI_WINS } from './reversi';
+import { GO_KOMI, GO_PRIZE, GO_SIZE, GO_WINS } from './go';
+import { TABLE_RECONNECT_SECONDS } from './boardGame';
 
 export interface MinigameCard {
   /** Short label above the title, e.g. "Minigame · 90 seconds". */
@@ -26,6 +29,9 @@ export interface MinigameDef<R extends Record<string, number> = Record<string, n
   card(rules: R, prizeName: string): MinigameCard;
 }
 
+/** "Win 1 game", "Win 3 games": board games' prize line, quoting the rule. */
+const winGames = (n: number) => `Win ${n} game${n === 1 ? '' : 's'}`;
+
 export const MEMORY_GAME = {
   id: 'memory',
   title: 'Tide Pool Pairs',
@@ -42,7 +48,7 @@ export const MEMORY_GAME = {
   winRule: 'perfectMoves',
   card: (r, prize) => ({
     kind: `Minigame · ${r.timeLimit} seconds`,
-    howTo: `Turn over shells two at a time and match all ${r.pairs} pairs before the tide comes in. Clear it in ${r.perfectMoves} moves or fewer to win the ${prize}.`,
+    howTo: `Flip two shells at a time and match all ${r.pairs} pairs before the tide comes in. Clear it in ${r.perfectMoves} moves or fewer for the ${prize}.`,
   }),
 } satisfies MinigameDef;
 
@@ -72,11 +78,37 @@ export const CHIMES_GAME = {
   garmentRule: 'maxLength' as const,
   card: (r, prize) => ({
     kind: `Minigame · listen and repeat`,
-    howTo: `Listen to the chimes, then play the tune back. It starts with ${r.startLength} notes and grows by one each round, and one wrong note ends it. Play back a ${r.prizeLength}-note tune to win the ${prize}, and all ${r.maxLength} notes to win an umbrella too.`,
+    howTo: `Listen, then play the tune back. It starts at ${r.startLength} notes and grows by one each round. One wrong note ends it. Reach ${r.prizeLength} notes for the ${prize}, and all ${r.maxLength} for an umbrella.`,
   }),
 } satisfies MinigameDef;
 
-export const MINIGAMES: MinigameDef[] = [MEMORY_GAME, CHIMES_GAME];
+export const REVERSI_GAME = {
+  id: 'reversi',
+  title: 'Reversi',
+  colour: '#628672',
+  prize: REVERSI_PRIZE,
+  rules: { seats: 2, size: REVERSI_SIZE, wins: REVERSI_WINS, reconnectSeconds: REVERSI_RECONNECT_SECONDS },
+  winRule: 'wins',
+  card: (r, prize) => ({
+    kind: `Board game · ${r.seats} players`,
+    howTo: `Trap a line of your opponent’s discs to flip them. No move? Your turn passes. When neither of you can move, most discs wins. ${winGames(r.wins)} for the ${prize}.`,
+  }),
+} satisfies MinigameDef;
+
+export const GO_GAME = {
+  id: 'go',
+  title: 'Go',
+  colour: '#c98d53',
+  prize: GO_PRIZE,
+  rules: { seats: 2, size: GO_SIZE, wins: GO_WINS, komi: GO_KOMI, reconnectSeconds: TABLE_RECONNECT_SECONDS },
+  winRule: 'wins',
+  card: (r, prize) => ({
+    kind: `Board game · ${r.seats} players`,
+    howTo: `Surround to capture: a group with no empty point beside it is taken. No self-capture, and no repeating a position. Two passes end the game. Mark the dead groups, then score stones plus surrounded points. White gets ${r.komi} extra. ${winGames(r.wins)} for the ${prize}.`,
+  }),
+} satisfies MinigameDef;
+
+export const MINIGAMES: MinigameDef[] = [MEMORY_GAME, CHIMES_GAME, REVERSI_GAME, GO_GAME];
 export const MINIGAME_BY_ID: Record<string, MinigameDef> = Object.fromEntries(MINIGAMES.map((g) => [g.id, g]));
 
 /** The Play card text for a game, from its current rules. */

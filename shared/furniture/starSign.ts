@@ -8,7 +8,7 @@ const metal = { role: 'metal' } as const;
 const hard = { role: 'hard' } as const;
 
 function reward(sign: StarSign, id: string, name: string, desc: string, size: FurnitureDef['size'], height: number,
-  parts: Part[], features: Pick<FurnitureDef, 'seat' | 'surface' | 'light'> = {}): FurnitureDef {
+  parts: Part[], features: Pick<FurnitureDef, 'seat' | 'surface' | 'light' | 'table'> = {}): FurnitureDef {
   return { id, name, desc, theme: 'keepsakes', kind: 'floor', size, height, price: null, parts, ...features,
     source: { type: 'persona', id: 'star-sign', outcome: sign, label: starSignLabel(sign) } };
 }
@@ -69,7 +69,7 @@ export const starSignFurniture: FurnitureDef[] = [
           C([.84, .09, .79], [x, .63, 0], tint, wood),
         ];
       }),
-    ], { surface: .72 }),
+    ], { surface: .72, table: true }),
   reward('cancer', 'crab-shell-seat', 'Crab-Shell Seat',
     'A scalloped shell back with a little claw on either side.', [1, 1], 1.04, [
       ...feet(.25, .24, .25, cancer.main),
@@ -192,5 +192,5 @@ export const starSignFurniture: FurnitureDef[] = [
         ...[-1, 1].map(face => S([.041, .042, .022], [side * .252, .63, side * .016 + face * .074], pisces.trim, wood)),
       ]),
       C([.84, .09, .77], [0, .72, 0], pisces.trim, wood),
-    ], { surface: .81 }),
+    ], { surface: .81, table: true }),
 ];

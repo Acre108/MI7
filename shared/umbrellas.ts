@@ -103,7 +103,7 @@ export const umbrellaGarments = [
   // ---------------------------------------------------------------- prizes
   {
     id: 'gingham-brolly', name: 'Gingham Brolly', slot: 'umbrella',
-    availability: { prize: 'quiz', id: 'bakers-dozen', label: "Perfect score in Baker's Dozen" },
+    availability: { prize: 'quiz', id: 'bakers-dozen', label: 'Perfect score in Baker’s Dozen' },
     desc: 'Red gingham, like a picnic blanket. Smells faintly of fresh bread.',
     canopy: [dome(PAL.tomato, { t: 'plaid', c2: PAL.white }), tip(PAL.white)],
   },

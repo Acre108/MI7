@@ -83,6 +83,29 @@ test('every ID and look in a save from before the content expansion still exists
   for (const look of [user.avatar, ...looks]) assert.ok(validLook(look) && ownsLook(look, []), JSON.stringify(look));
 });
 
+test('a personality retake previews keepsakes and only changes the save on adoption', withGame(async (store, game) => {
+  const { client, sent } = signIn(game, store, 'subject', testUser(0, { traits: { season: 'winter' } }));
+  const before = structuredClone(client.user.data);
+  const savedBefore = store.userById('subject')!.data;
+  const eventsBefore = sent.length;
+  const attempt = { quizId: 'season', answers: PERSONA_BY_ID.season.questions.map(q => q.options.findIndex(o => o.s.summer)) };
+  const preview = await game.handlers['persona.preview'](client, attempt);
+  assert.equal(preview.outcome, 'summer');
+  assert.deepEqual(preview.lost.items, keepsakesFor({ season: 'winter' }).items);
+  assert.deepEqual(preview.reward.items, keepsakesFor({ season: 'summer' }).items);
+  assert.ok(preview.lost.garments.length);
+  assert.deepEqual(preview.lost.garments, keepsakesFor({ season: 'winter' }).garments);
+  assert.deepEqual(preview.reward.garments, keepsakesFor({ season: 'summer' }).garments);
+  assert.deepEqual(client.user.data, before);
+  assert.deepEqual(store.userById('subject')!.data, savedBefore);
+  assert.equal(sent.length, eventsBefore);
+  await assert.rejects(async () => game.handlers['persona.submit'](client, { ...attempt, expected: '{}' }), /preview your result again/i);
+  assert.deepEqual(client.user.data, before);
+  assert.deepEqual(await game.handlers['persona.submit'](client, { ...attempt, expected: JSON.stringify(preview) }), preview);
+  assert.equal(store.userById('subject')!.data.traits?.season, 'summer');
+  await assert.rejects(async () => game.handlers['persona.preview'](client, attempt), /retake/i);
+}));
+
 test('an old save signs in with everything it had, plus the keepsakes its results earn', withGame(async (store, game) => {
   const { user, room } = legacySave();
   store.saveRoom({ ...room, ownerId: 'old' });

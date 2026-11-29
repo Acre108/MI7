@@ -3,7 +3,7 @@
 import { PETS } from '../../../shared/pets';
 import { QUIZ_COMBINATIONS } from '../../../shared/quizCombinations';
 import { FURNITURE, FURNITURE_SECTIONS, furnitureInSection, inSeason, MATERIALS, MATERIALS_LIST, nextSeasonLabel, THEMES } from '../../../shared/catalogue';
-import { seasonAt } from '../../../shared/weather';
+import { seasonAt, type Season } from '../../../shared/weather';
 import { GUESTBOOK_MAX, type QuizResult } from '../../../shared/protocol';
 import type { FurnitureSectionId, GuestbookPost, QuizMeta, Reward, ThemeDef, UserProfile } from '../../../shared/types';
 import { app } from '../app';
@@ -20,9 +20,12 @@ import { currentAlerts, knowledgeQuizzes } from './playAlerts';
 import { net } from '../net';
 import { observeThumbnails, swatch, thumbInto } from '../render/thumbs';
 import { state } from '../state';
-import { btn, confirmBox, h, icon, modal, NO_AUTOFILL, timeAgo, toast } from './dom';
+import { btn, h, icon, modal, NO_AUTOFILL, timeAgo, toast } from './dom';
 import { openReport } from './hud';
 import { finishSwatch } from './finishPicker';
+import { SHOP_BY_ROOM, shopForStock, stockKey, type Shop, type StockItem } from '../../../shared/shops';
+import { PUBLIC_PLACE } from '../../../shared/rooms';
+import { SETTLEMENT } from '../../../shared/settlements';
 
 // Visiting places and homes is on the map now (ui/settle.ts, from the dock's Map button).
 type PanelName = 'friends' | 'guestbook';
@@ -49,7 +52,7 @@ export function closePanel() {
   host?.classList.remove('open');
 }
 
-function openPanel(name: PanelName) {
+export function openPanel(name: PanelName) {
   cleanup?.(); cleanup = null;
   const el = ensureHost();
   current = name;
@@ -88,7 +91,7 @@ function renderFriends(body: HTMLElement) {
           h('div', { class: 'grow' }, h('b', null, f.username), h('small', { class: 'muted-text' }, f.online ? (f.roomName ? ` · in ${f.roomName}` : ' · online') : ' · away')),
           f.roomId && f.roomId !== state.room?.id ? btn('Join', async () => { if (await app.goTo(f.roomId!)) closePanel(); }, 'small primary') : null,
           btn(icon('close', 14), async () => { await net.request('friends.remove', { userId: f.userId }); load(); }, 'icon-btn ghost small', { title: 'Remove friend', 'aria-label': `Remove ${f.username}` })))
-          : [h('p', { class: 'muted-text' }, 'No friends yet. Say hello to someone and add them!')])));
+          : [h('p', { class: 'muted-text' }, 'No friends yet. Say hello to someone, then add them.')])));
       if (d.outgoing.length) sections.push(h('div', { class: 'section' }, h('h3', null, 'Waiting for a reply'), ...d.outgoing.map((r) => h('div', { class: 'list-row' }, h('span', { class: 'grow' }, r.username),
         btn('Cancel', async () => { await net.request('friends.remove', { userId: r.userId }); load(); }, 'small ghost')))));
       if (state.blocked.size) sections.push(h('div', { class: 'section' }, h('h3', null, 'Blocked'), h('p', { class: 'muted-text' }, `${state.blocked.size} player${state.blocked.size > 1 ? 's' : ''} blocked. Unblock from their player card.`)));
@@ -132,7 +135,7 @@ function renderGuestbook(body: HTMLElement) {
           canDelete ? h('button', { class: 'note-act', title: 'Remove note', 'aria-label': 'Remove note', onclick: async () => {
             try { await net.request('guestbook.delete', { postId: p.id }); } catch (e) { toast((e as Error).message, 'warn'); }
           } }, icon('trash', 14)) : null));
-    }) : [h('p', { class: 'empty' }, state.isOwner ? 'No notes yet. When friends visit, their notes appear here.' : 'No notes yet — be the first to say hello!')]));
+    }) : [h('p', { class: 'empty' }, state.isOwner ? 'No notes yet. When friends visit, their notes appear here.' : 'No notes yet. Practise good reply game and say hello.')]));
   };
   net.request('guestbook.list', { roomId: room.id }).then((p) => { posts = p; draw(); }).catch((e) => toast(e.message, 'warn'));
   body.append(
@@ -147,6 +150,10 @@ function renderGuestbook(body: HTMLElement) {
 }
 
 // ---------------------------------------------------------------- catalogue
+const SET_ICONS = {
+  cabin: 'home', seaside: 'sailboat', garden: 'tree', studio: 'music',
+} as const satisfies Record<ThemeDef['id'], Parameters<typeof icon>[0]>;
+
 function catalogueThumb(id: string, small = false) {
   return h('img', { class: small ? 'thumb small' : 'thumb', alt: FURNITURE[id]?.name ?? PETS.get(id)?.name ?? id, dataset: { furniture: id } });
 }
@@ -158,8 +165,8 @@ function setProgress(theme: ThemeDef, profile: UserProfile) {
   return h('div', { class: 'set-progress', style: { '--theme': theme.colour } },
     catalogueThumb(bonus.id, true),
     h('div', { class: 'grow' },
-      h('b', null, `${theme.name} set — ${have}/${theme.items.length} collected`),
-      h('small', { class: 'muted-text' }, claimed ? `Complete! You unlocked the ${bonus.name}.` : `${theme.blurb} Collect them all to unlock the ${bonus.name}.`),
+      h('b', { class: 'row tight' }, icon(SET_ICONS[theme.id], 18), `${theme.name} set · ${have}/${theme.items.length} collected`),
+      h('small', { class: 'muted-text' }, `Set reward · ${bonus.name}${claimed ? ' · Unlocked' : ''}`),
       h('div', { class: 'bar' }, h('span', { style: { width: `${(have / theme.items.length) * 100}%` } }))));
 }
 
@@ -179,41 +186,52 @@ export function openCatalogue(tab: FurnitureSectionId | 'pets' | 'materials' = '
     if (active === 'pets') {
       content = h('div', { class: 'grid shop-grid' }, ...Array.from(PETS.values(), pet =>
         h('div', { class: 'shop-card' }, catalogueThumb(pet.id), h('b', null, pet.name),
-          h('small', { class: 'muted-text' }, pet.desc), buyButton(pet.id, 'pet', pet.price))));
+          h('small', { class: 'muted-text' }, pet.desc), findStock({ id: pet.id, kind: 'pet' }, pet.price, m.close))));
     } else if (active === 'materials') {
       content = h('div', { class: 'grid shop-grid' }, ...MATERIALS_LIST.map((mat) => {
         const owned = p.materials.includes(mat.id);
         return h('div', { class: `shop-card ${owned ? 'owned' : ''}` },
           h('img', { class: 'swatch big', dataset: { material: mat.id }, alt: '' }),
           h('b', null, mat.name), h('small', { class: 'muted-text' }, `${mat.surface === 'floor' ? 'Floor' : 'Wall'} · ${THEMES.find((t) => t.id === mat.theme)!.name}`),
-          owned ? h('span', { class: 'chip small friend' }, 'Owned')
-            : mat.price === null ? h('span', { class: 'chip small earn' }, mat.source?.label ?? 'Earned')
-              : buyButton(mat.id, 'material', mat.price));
+          owned ? h('span', { class: 'chip small friend' }, 'Owned') : null,
+          mat.price === null ? (!owned && h('span', { class: 'chip small earn' }, mat.source?.label ?? 'Earned'))
+            : mat.price > 0 || !owned ? findStock({ id: mat.id, kind: 'material' }, mat.price, m.close) : null);
       }));
     } else {
       const section = FURNITURE_SECTIONS.find((s) => s.id === active)!;
       const furniture = furnitureInSection(section.id);
+      const set = section.set;
       // The block's season comes with the weather; the server checks it again on purchase.
       const season = state.weather?.season ?? seasonAt(Date.now());
-      content = h('div', { class: 'stack' },
-        section.set && setProgress(section.set, p),
-        section.id === 'weather' && h('small', { class: 'muted-text' }, `Weather pieces are sold in their own season. It's ${season} in the Court.`),
-        h('div', { class: 'grid shop-grid' }, ...furniture.map((f) => {
+      const furnitureGrid = (pieces: typeof furniture) => h('div', { class: 'grid shop-grid' }, ...pieces.map((f) => {
           const count = p.inventory[f.id] ?? 0;
           const everOwned = p.collection.includes(f.id);
           const source = f.source;
+          const membership = THEMES.find((theme) => theme.items.includes(f.id));
           const outfit = source?.type === 'persona' ? GARMENTS.filter(g => {
             const result = personaSource(g);
             return result?.quizId === source.id && result.outcome === source.outcome;
           }) : [];
           const action = f.price !== null
-            ? inSeason(f, season) ? buyButton(f.id, 'item', f.price) : h('span', { class: 'chip small earn' }, nextSeasonLabel(f, season))
-            : h('span', { class: `chip small earn ${everOwned ? 'got' : ''}` }, everOwned ? 'Collected' : f.source?.label ?? 'Earned');
+            ? findStock({ id: f.id, kind: 'item' }, f.price, m.close, inSeason(f, season) ? undefined : nextSeasonLabel(f, season))
+            : membership && everOwned ? null : h('span', { class: `chip small earn ${everOwned ? 'got' : ''}` }, everOwned ? 'Collected' : f.source?.label ?? 'Earned');
+          const thumb = catalogueThumb(f.id);
           return h('div', { class: `shop-card ${everOwned ? 'collected' : ''}`, title: f.desc },
-            catalogueThumb(f.id), h('b', null, f.name), h('small', { class: 'muted-text desc' }, f.desc),
+            membership ? h('div', { class: 'shop-set-thumb' }, thumb,
+              h('span', { class: 'shop-set-icon', style: { '--theme': membership.colour }, title: `${membership.name} set`, 'aria-hidden': 'true' }, icon(SET_ICONS[membership.id], 16))) : thumb,
+            h('b', null, f.name),
+            membership ? h('small', { class: `chip small ${everOwned ? 'friend' : ''}` }, membership === set ? '' : `${membership.name} set · `, everOwned ? 'Collected' : 'Missing') : null,
+            h('small', { class: 'muted-text desc' }, f.desc),
             outfit.length ? h('small', { class: 'muted-text' }, outfit.map(g => g.name).join(' · ')) : null,
-            h('div', { class: 'row tight between' }, h('small', { class: 'muted-text' }, count ? `You have ${count}` : f.kind === 'wall' ? 'Wall item' : `${f.size[0]}×${f.size[1]}${f.small ? ' · fits on tables' : ''}`), action));
-        })),
+            h('small', { class: 'muted-text' }, count ? `You have ${count}` : f.kind === 'wall' ? 'Wall item' : `${f.size[0]}×${f.size[1]}${f.small ? ' · fits on tables' : ''}`),
+            action);
+      }));
+      const extras = set ? furniture.filter((f) => f.id !== set.bonus && !set.items.includes(f.id)) : [];
+      content = h('div', { class: 'stack' },
+        set && setProgress(set, p),
+        section.id === 'weather' && h('small', { class: 'muted-text' }, `Weather pieces are sold in their own season. It’s ${season} in the Court.`),
+        ...(set ? [h('h3', null, 'Set pieces'), furnitureGrid(set.items.map((id) => FURNITURE[id])),
+          ...(extras.length ? [h('h3', null, `More from ${set.name}`), furnitureGrid(extras)] : [])] : [furnitureGrid(furniture)]),
         section.id === 'keepsakes' && h('h3', null, 'Wardrobe'),
         section.id === 'keepsakes' && h('div', { class: 'grid shop-grid' }, ...GARMENTS.flatMap(garment => {
           const result = personaSource(garment);
@@ -241,11 +259,11 @@ export function openCatalogue(tab: FurnitureSectionId | 'pets' | 'materials' = '
           const sale = shopSource(g);
           if (!sale) return [];
           const owned = (p.wardrobe ?? []).includes(g.id);
-          const action = owned ? h('span', { class: 'chip small friend' }, 'Owned')
-            : inSeason(sale, season) ? buyButton(g.id, 'garment', sale.shop) : h('span', { class: 'chip small earn' }, nextSeasonLabel(sale, season));
+          const action = findStock({ id: g.id, kind: 'garment' }, sale.shop, m.close,
+            inSeason(sale, season) ? undefined : nextSeasonLabel(sale, season));
           return [h('div', { class: `shop-card ${owned ? 'collected' : ''}`, title: g.desc },
             catalogueThumb(g.id), h('b', null, g.name), h('small', { class: 'muted-text desc' }, g.desc),
-            h('div', { class: 'row tight between' }, h('small', { class: 'muted-text' }, 'Umbrella · wear it in Your look'), action))];
+            h('small', { class: 'muted-text' }, owned ? 'Owned · wear it in Your look' : 'Umbrella · wear it in Your look'), action)];
         })));
     }
     body.replaceChildren(tabs, content);
@@ -255,33 +273,95 @@ export function openCatalogue(tab: FurnitureSectionId | 'pets' | 'materials' = '
   const off = state.on('profile', draw);
 }
 
-function buyButton(id: string, kind: 'item' | 'material' | 'pet' | 'garment', price: number) {
+function findStock(item: StockItem, price: number, close: () => void, seasonal?: string) {
+  const shop = shopForStock(item);
+  if (!shop) return h('span', { class: 'chip small earn' }, price === 0 ? 'Starter material' : 'Unavailable');
+  const place = SETTLEMENT[PUBLIC_PLACE[shop.street]];
+  return h('div', { class: 'stock-location' },
+    h('small', null, `Sold at ${shop.name} · ${place.name}`),
+    seasonal ? h('small', { class: 'muted-text' }, seasonal) : null,
+    h('div', { class: 'row tight between' }, h('span', { class: 'row tight', 'aria-label': `${price} pebbles` }, icon('pebble', 15), price),
+      btn(state.room?.id === shop.roomId ? 'Shop' : 'Visit shop', async () => {
+        close();
+        if (state.room?.id === shop.roomId) { openShop(item); return; }
+        if (state.room?.id !== shop.street && !await app.goTo(shop.street)) return;
+        state.setShopTrip({ shop, item });
+      }, 'small ghost')));
+}
+
+function buyButton(shop: Shop, item: StockItem, name: string, price: number) {
   const afford = (state.profile?.tokens ?? 0) >= price;
-  return btn([icon('pebble', 16), String(price)], async () => {
+  const button = btn(['Buy', icon('pebble', 16), String(price)], async () => {
+    if (button.disabled) return;
+    button.disabled = true;
     try {
-      await net.request('shop.buy', { id, kind });
+      await net.request('shop.buy', { ...item, shopId: shop.id });
       sfx.coin();
-      if (kind === 'garment') { toast(`${GARMENTS.find((g) => g.id === id)!.name} is yours — wear it in Your look`, 'good'); return; }
-      const name = kind === 'pet' ? PETS.get(id)!.name : kind === 'item' ? FURNITURE[id].name : MATERIALS[id].name;
-      toast(`${name} is yours — find it in Decorate`, 'good');
+      toast(`${name} is yours · ${item.kind === 'garment' ? 'Find it in Your look' : 'Find it in Decorate'}`, 'good');
     } catch (e) { toast((e as Error).message, 'warn'); }
-  }, `small ${afford ? 'primary' : 'ghost'}`, { title: afford ? 'Buy' : 'Not enough pebbles yet — try a quiz or a game' });
+    finally { button.disabled = !afford; }
+  }, 'small primary', { disabled: !afford, title: afford ? `Buy ${name}` : 'Not enough pebbles' });
+  return button;
+}
+
+function shopCard(shop: Shop, item: StockItem, profile: UserProfile, season: Season, selected: boolean) {
+  const { id, kind } = item;
+  const garment = kind === 'garment' ? GARMENTS.find(g => g.id === id) : undefined;
+  const sale = garment && shopSource(garment);
+  const material = kind === 'material' ? MATERIALS[id] : undefined;
+  const furniture = kind === 'item' ? FURNITURE[id] : undefined;
+  const pet = kind === 'pet' ? PETS.get(id) : undefined;
+  const def = furniture ?? pet ?? material ?? garment;
+  const price = furniture?.price ?? pet?.price ?? material?.price ?? (sale ? sale.shop : null);
+  if (!def || price == null) return null;
+  const owned = material ? profile.materials.includes(id) : garment ? (profile.wardrobe ?? []).includes(id) : false;
+  const seasonal = furniture ?? sale;
+  const action = owned ? h('span', { class: 'chip small friend' }, 'Owned')
+    : seasonal && !inSeason(seasonal, season) ? h('div', { class: 'stock-location' },
+      h('span', { class: 'chip small earn' }, nextSeasonLabel(seasonal, season)), h('small', null, `${price} pebbles`))
+    : buyButton(shop, item, def.name, price);
+  return h('div', { class: `shop-card${selected ? ' selected-stock' : ''}` },
+    material ? h('img', { class: 'swatch big', dataset: { material: id }, alt: '' }) : catalogueThumb(id),
+    h('b', null, def.name), 'desc' in def ? h('small', { class: 'muted-text desc' }, def.desc) : null, action);
+}
+
+let closeShop: (() => void) | undefined;
+export function openShop(chosen?: StockItem) {
+  const shop = SHOP_BY_ROOM.get(state.room?.id ?? '');
+  if (!shop || !state.profile) return;
+  const selected = chosen ?? (state.shopTrip?.shop === shop ? state.shopTrip.item : undefined);
+  const selection = selected && stockKey(selected);
+  closeShop?.();
+  const body = h('div', { class: 'catalogue stack' });
+  let stopThumbs: (() => void) | undefined;
+  const m = modal(shop.name, body, { wide: true, onClose: () => {
+    offRoom(); offProfile(); offWeather(); stopThumbs?.(); closeShop = undefined;
+  } });
+  closeShop = m.close;
+  const draw = () => {
+    stopThumbs?.();
+    const profile = state.profile!;
+    const season = state.weather?.season ?? seasonAt(Date.now());
+    body.replaceChildren(h('p', { class: 'muted' }, `${shop.keeper.name} · ${shop.keeper.role}`),
+      h('div', { class: 'row tight', role: 'status' }, icon('pebble', 17), `${profile.tokens.toLocaleString()} pebbles`),
+      h('div', { class: 'grid shop-grid' },
+        shop.stock.map(item => shopCard(shop, item, profile, season, stockKey(item) === selection))));
+    stopThumbs = observeThumbnails(m.el);
+  };
+  const offRoom = state.on('room', room => { if (room.id !== shop.roomId) m.close(); });
+  const offProfile = state.on('profile', draw);
+  const offWeather = state.on('weather', draw);
+  draw();
+  const card = body.querySelector('.selected-stock');
+  card?.scrollIntoView({ block: 'nearest' });
+  const firstAction = card?.querySelector<HTMLButtonElement>('button:not(:disabled)') ?? m.el.querySelector<HTMLButtonElement>('.modal-head button');
+  firstAction?.focus({ preventScroll: true });
 }
 
 // ---------------------------------------------------------------- play menu
 export type PlayTab = 'personality' | 'games' | 'results';
 
-/** Names of the keepsakes a player holds from one personality quiz. */
-function heldKeepsakes(quizId: string): string[] {
-  const p = state.profile!;
-  return [
-    ...Object.values(FURNITURE).filter((f) => f.source?.type === 'persona' && f.source.id === quizId && p.collection.includes(f.id)).map((f) => f.name),
-    ...GARMENTS.filter((g) => personaSource(g)?.quizId === quizId && (p.wardrobe ?? []).includes(g.id)).map((g) => g.name),
-    ...FINISH_LIST.filter((f) => f.source.quizId === quizId && (p.finishes ?? []).includes(f.id)).map((f) => f.name),
-  ];
-}
-
-const newChip = () => h('span', { class: 'chip small new-chip' }, 'New');
+const newChip = () => h('span', { class: 'chip small new-chip' }, icon('sparkle', 11), 'New');
 
 const quizPercent = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
 
@@ -345,14 +425,9 @@ export function openPlay(tab?: PlayTab) {
       const have = traits[id];
       const status = personaStatus(id, traits, takenAt, p.playSeen, now);
       const begin = () => { m.close(); openPersona(q); };
-      const retake = () => {
-        const held = heldKeepsakes(id);
-        if (!held.length) return begin();
-        confirmBox(`If you get a different result, your ${held.join(' and ')} will be taken back, and furniture leaves your apartment. That result's keepsake, if it has one, takes its place.`, 'Retake', begin);
-      };
       const action = status === 'locked'
         ? h('small', { class: 'muted-text' }, `Retake opens in ${daysUntil(personaRetakeAt(takenAt[id]), now)} day${daysUntil(personaRetakeAt(takenAt[id]), now) === 1 ? '' : 's'}`)
-        : have ? btn('Retake', retake, 'ghost small') : btn('Start', begin, 'primary');
+        : have ? btn('Retake', begin, 'ghost small') : btn('Start', begin, 'primary');
       return h('div', { class: 'play-card', style: { '--theme': q.colour } as any },
         h('div', { class: 'row between' },
           h('div', { class: 'play-kind' }, q.kind === 'birthday' ? 'Birthday · instant' : `Personality · ${q.questions.length} questions`),
@@ -467,18 +542,21 @@ export function openPlay(tab?: PlayTab) {
 }
 
 // ---------------------------------------------------------------- rewards
-export function showReward(r: Reward, onClose?: () => void) {
+export function showReward(r: Reward, onClose?: () => void, detail?: string) {
   const items = [...r.items, ...r.bonusItems];
   const body = h('div', { class: 'reward' },
     h('div', { class: 'confetti' }, ...Array.from({ length: 18 }, (_, i) => h('i', { style: { '--i': String(i) } as any }))),
-    h('p', { class: 'reward-label' }, r.label),
+    h('p', { class: 'reward-label' }, icon('sparkle', 16), r.label),
+    detail ? h('p', { class: 'muted-text' }, detail) : null,
     h('div', { class: 'reward-pebbles' }, icon('pebble', 34), `+${r.tokens}`),
     r.multiplier < 1 ? h('small', { class: 'muted-text' }, `Reduced to ${Math.round(r.multiplier * 100)}% for replaying quickly — try something different for full rewards.`) : null,
     ...items.map((id) => {
       const img = h('img', { class: 'thumb' }) as HTMLImageElement;
       thumbInto(img, id);
       const bonus = r.bonusItems.includes(id);
-      return h('div', { class: 'reward-item' }, img, h('div', null, h('b', null, FURNITURE[id]?.name), h('small', null, bonus ? 'Set complete! Bonus item unlocked.' : 'New item — it’s in your Decorate drawer.')));
+      // Minigame prizes are the rare keepsakes: gilded in the dusk palette.
+      const rare = FURNITURE[id]?.source?.type === 'minigame';
+      return h('div', { class: rare ? 'reward-item gilded' : 'reward-item' }, img, h('div', null, h('b', null, FURNITURE[id]?.name), h('small', null, bonus ? 'Set complete! Bonus item unlocked.' : 'New item — it’s in your Decorate drawer.')));
     }),
     ...r.materials.map((id) => h('div', { class: 'reward-item' }, h('img', { class: 'swatch big', src: swatch(id), alt: '' }), h('div', null, h('b', null, MATERIALS[id]?.name), h('small', null, 'New material unlocked.')))),
     // Garment prizes (such as umbrellas) go to the wardrobe.
@@ -491,7 +569,11 @@ export function showReward(r: Reward, onClose?: () => void) {
   const prizes = items.length + r.materials.length + (r.garments?.length ?? 0);
   if (prizes) sfx.chime(); else sfx.coin();
   const m = modal(r.tokens > 0 || prizes ? 'Nicely done' : 'Thanks for playing', body, { onClose });
+  const piece = items.length === 1 ? FURNITURE[items[0]] : undefined;
   body.append(h('div', { class: 'row end' },
-    items.length || r.materials.length ? btn('Decorate now', () => { m.close(); if (state.room?.id !== state.profile?.apartmentId) app.goHome().then(() => state.setMode('edit')); else state.setMode('edit'); }, 'ghost') : null,
+    items.length || r.materials.length ? btn(piece ? `Place ${piece.name}` : 'Decorate now', () => {
+      m.close();
+      void app.decorate(piece);
+    }, 'ghost') : null,
     btn('Lovely', () => m.close(), 'primary')));
 }

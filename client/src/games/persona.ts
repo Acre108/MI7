@@ -8,6 +8,9 @@ import { FINISHES } from '../../../shared/finishes';
 import { GARMENTS } from '../../../shared/clothing';
 import { sfx } from '../audio';
 import { net } from '../net';
+import { state } from '../state';
+import { app } from '../app';
+import type { Result } from '../../../shared/protocol';
 import { btn, h, icon, modal, toast } from '../ui/dom';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -15,7 +18,8 @@ const DAYS_IN = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 
 export function openPersona(quiz: PersonaQuiz, onDone?: () => void) {
   const body = h('div', { class: 'quiz persona', style: { '--theme': quiz.colour } as any });
-  const m = modal(quiz.title, body, { onClose: onDone });
+  let closed = false;
+  const m = modal(quiz.title, body, { onClose: () => { closed = true; onDone?.(); } });
   const answers: number[] = [];
   // One shuffle per question for this run, so Back shows the same order again. Answers are sent as original indices.
   const orders = quiz.questions.map(q => {
@@ -28,26 +32,50 @@ export function openPersona(quiz: PersonaQuiz, onDone?: () => void) {
     return order;
   });
 
-  const submit = async (p: { answers?: number[]; month?: number; day?: number }) => {
+  const submit = async (p: { answers?: number[]; month?: number; day?: number }, expected?: string) => {
     body.replaceChildren(h('p', { class: 'muted-text', style: { textAlign: 'center' } }, 'Working you out…'));
     try {
-      const res = await net.request('persona.submit', { quizId: quiz.id, ...p });
-      showResult(res.outcome, res.scores, res.reward, res.lost);
+      const attempt = { quizId: quiz.id, ...p };
+      if (expected === undefined && state.profile?.traits?.[quiz.id]) {
+        const preview = await net.request('persona.preview', attempt);
+        if (!closed) showPreview(preview, () => submit(p, JSON.stringify(preview)));
+      } else {
+        const res = await net.request('persona.submit', { ...attempt, expected });
+        if (!closed) showResult(res.outcome, res.scores, res.reward, res.lost);
+      }
     } catch (e) { toast((e as Error).message, 'warn'); m.close(); }
   };
 
-  const showResult = (outcome: string, scores: Record<string, number>, reward: Reward, lost: { items: string[]; garments: string[]; finishes: string[] }) => {
-    const lostNames = [
-      ...lost.items.map(id => FURNITURE[id]?.name),
-      ...GARMENTS.filter(g => lost.garments.includes(g.id)).map(g => g.name),
-      ...lost.finishes.map(id => FINISHES.get(id)?.name),
-    ].filter(Boolean);
+  const keepsakeNames = (changes: { items: string[]; garments?: string[]; finishes?: string[] }) => [
+    ...changes.items.map(id => FURNITURE[id]?.name ?? id),
+    ...GARMENTS.filter(g => changes.garments?.includes(g.id)).map(g => g.name),
+    ...(changes.finishes ?? []).map(id => FINISHES.get(id)?.name ?? id),
+  ];
+
+  const showPreview = ({ outcome, scores, reward, lost }: Result<'persona.preview'>, adopt: () => void) => {
+    const added = keepsakeNames({ ...reward, items: [...reward.items, ...reward.bonusItems] });
+    const removed = keepsakeNames(lost);
+    body.replaceChildren(h('div', { class: 'persona-result gilded' },
+      h('small', { class: 'muted-text' }, 'Your new result'),
+      h('h3', { class: 'persona-name' }, outcomeLabel(quiz.id, outcome)),
+      h('p', null, quiz.outcomes[outcome]?.blurb ?? ''),
+      quiz.showBars || quiz.kind === 'axes' ? drawBars(quiz, scores) : null,
+      added.length ? h('p', null, `You’ll gain ${added.join(', ')}.`) : null,
+      removed.length ? h('p', null, `You’ll give back ${removed.join(', ')}. Any of these pieces on display will come out of your rooms.`) : null,
+      !added.length && !removed.length ? h('p', null, 'You’ll keep your current keepsakes.') : null,
+      h('div', { class: 'row end wrap' }, btn('Keep current result', () => m.close(), 'ghost'), btn('Adopt result', adopt, 'primary'))));
+  };
+
+  const showResult = (outcome: string, scores: Record<string, number>, reward: Reward, lost: Result<'persona.submit'>['lost']) => {
+    const lostNames = keepsakeNames(lost);
+    const pieces = [...reward.items, ...reward.bonusItems];
+    const piece = pieces.length === 1 ? FURNITURE[pieces[0]] : undefined;
     const { tokens, label, garments = [], finishes = [] } = reward;
     sfx.chime();
     const o = quiz.outcomes[outcome];
     const bars = quiz.showBars || quiz.kind === 'axes' ? drawBars(quiz, scores) : null;
     body.replaceChildren(
-      h('div', { class: 'persona-result' },
+      h('div', { class: 'persona-result gilded' },
         h('div', { class: 'confetti' }, ...Array.from({ length: 14 }, (_, i) => h('i', { style: { '--i': String(i) } as any }))),
         h('small', { class: 'muted-text' }, quiz.resultIntro ?? 'You are…'),
         h('h3', { class: 'persona-name' }, outcomeLabel(quiz.id, outcome)),
@@ -62,7 +90,8 @@ export function openPersona(quiz: PersonaQuiz, onDone?: () => void) {
           : h('small', { class: 'muted-text' }, `${label}. Pebbles come with the first take only.`),
         h('small', { class: 'muted-text' }, `You can retake this quiz in ${PERSONA_RETAKE_DAYS} days.`),
         h('small', { class: 'muted-text' }, quiz.basedOn, '. Just for fun, not a diagnosis.')),
-      h('div', { class: 'row end' }, btn('Lovely', () => m.close(), 'primary')));
+      h('div', { class: 'row end' }, piece ? btn(`Place ${piece.name}`, () => { m.close(); void app.decorate(piece); }, 'ghost') : null,
+        btn('Lovely', () => m.close(), 'primary')));
   };
 
   const ask = (i: number) => {

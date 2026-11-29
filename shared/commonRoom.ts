@@ -11,6 +11,7 @@
 //   9 └──────────────┴────┘
 
 import type { PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot } from './types';
+import type { BoardGameId } from './boardGame';
 
 export const COMMON_ROOM_SHAPE_ID = 'common-room';
 const PREFIX = 'common:';
@@ -44,6 +45,34 @@ export const commonRoomIdFor = (place: string) => `${PREFIX}${place}`;
 /** The place of a Common Room, or null if `id` isn't one. */
 export const commonRoomPlace = (id: string) => (id.startsWith(PREFIX) ? id.slice(PREFIX.length) || null : null);
 
+export const GAME_TABLES = {
+  reversi: { x: 6, z: 3 },
+  go: { x: 6, z: 6 },
+} satisfies Record<BoardGameId, { x: number; z: number }>;
+export const BOARD_GAMES = ['reversi', 'go'] as const;
+
+export const gameTableUid = (game: BoardGameId) => {
+  const { x, z } = GAME_TABLES[game];
+  return `cr-games-table-${x}-${z}`;
+};
+
+export const gameChairTile = (game: BoardGameId, chair: number): [number, number] => {
+  const { x, z } = GAME_TABLES[game];
+  return [x + (chair === 0 ? -1 : 1), z];
+};
+
+/** These tables remain in existing rooms and anchor matches saved before tables could host either game. */
+export function gameTableFurniture(): PlacedItem[] {
+  return BOARD_GAMES.flatMap(game => {
+    const { x, z } = GAME_TABLES[game];
+    const table: PlacedItem = { uid: gameTableUid(game), def: 'games-table', x, z, rot: 0 };
+    return [table, ...([0, 1] as const).map(chair => {
+      const [x, z] = gameChairTile(game, chair);
+      return { uid: `cr-${game}-chair-${chair}`, def: 'spindle-chair', x, z, rot: (chair === 0 ? 1 : 3) as Rot };
+    })];
+  });
+}
+
 export function commonRoomLayout(): RoomLayout {
   const items: PlacedItem[] = [];
   const wallItems: PlacedWallItem[] = [];
@@ -62,7 +91,7 @@ export function commonRoomLayout(): RoomLayout {
   put('knit-rug', 2, 4);
   put('plaid-armchair', 1, 5, 1);
   put('plaid-armchair', 4, 5, 3);
-  put('brass-lantern', 6, 3, 0, put('stump-table', 6, 3));
+  items.push(...gameTableFurniture());
   put('potted-fern', 7, 8);
   hang('botanical-print', 'w', 1, 3);
   hang('abstract-print', 'w', 6, 3);

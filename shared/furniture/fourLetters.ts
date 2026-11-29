@@ -6,7 +6,7 @@ const cloth = { role: 'fabric', t: 'fabric' } as const;
 const metal = { role: 'metal' } as const;
 
 function floor(outcome: string, id: string, name: string, desc: string, size: FurnitureDef['size'], height: number,
-  parts: Part[], features: Pick<FurnitureDef, 'surface' | 'seat' | 'light'> = {}): FurnitureDef {
+  parts: Part[], features: Pick<FurnitureDef, 'surface' | 'seat' | 'light' | 'table'> = {}): FurnitureDef {
   return { id, name, desc, size, height, kind: 'floor', theme: 'keepsakes', price: null, parts, ...features,
     source: { type: 'persona', id: 'four-letters', outcome, label: `Get ${outcome} in Four Letters` } };
 }
@@ -67,7 +67,7 @@ export const fourLettersFurniture: FurnitureDef[] = [
       return [B([.31,.018,.28],[x,.585,z],color,{r:.015}), C([.11,.019,.11],[x+.145,.584,z-.035],color)];
     }),
     B([.29,.024,.21],[.54,.586,.47],P.coral,{rot:[0,28,0]}),
-  ]),
+  ], { surface: .61, table: true }),
   wall('ESTP', 'skateboard-rack', 'Skateboard Rack', 'Two coral-and-sky decks hung where they can be grabbed on the way out.', [2,2], .98, [
     B([1.39,.16,.15],[0,.44,.067],P.navy,wood),
     ...[-1,1].flatMap(x => [

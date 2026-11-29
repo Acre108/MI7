@@ -2,7 +2,8 @@
 // L-shaped flat is a new entry here (plus a RoomRecord with kind 'public').
 
 import type { Doorway, DoorTo, RoomLayout, RoomShape, Rot, Side, WallSegment } from './types';
-import { villageLayout, villageShape } from './village';
+import { VILLAGE_STREETS, villageLayout } from './village';
+import { VILLAGE_INTERIORS } from './villageInteriors';
 import { lanternHouseLayout, lanternHouseShape } from './lanternHouse';
 import { HOME_SHAPES, HOUSES } from './houses';
 import { rooftopLayout, rooftopShape } from './rooftop';
@@ -10,6 +11,7 @@ import { balconyShape } from './balcony';
 import { corridorShape } from './corridor';
 import { commonRoomShape } from './commonRoom';
 import { groundMask } from './ground';
+import { STARTER_PLACE, type Address } from './backdrops';
 
 export const WALL_ROW_HEIGHT = 0.5;
 export const DOOR_ROWS = 4; // door opening is 1 slot wide and 2.0 units tall
@@ -36,7 +38,8 @@ const COURT_GROUND = [
 export const COURT_ID = 'court';
 
 export const SHAPES: Record<string, RoomShape> = {
-  [villageShape.id]: villageShape,
+  ...Object.fromEntries(VILLAGE_STREETS.map(street => [street.shape.id, street.shape])),
+  ...Object.fromEntries(VILLAGE_INTERIORS.map(room => [room.id, room.shape])),
   [lanternHouseShape.id]: lanternHouseShape,
   [rooftopShape.id]: rooftopShape,
   [balconyShape.id]: balconyShape,
@@ -46,7 +49,7 @@ export const SHAPES: Record<string, RoomShape> = {
   ...Object.fromEntries(HOME_SHAPES.map((s) => [s.id, s])),
   apartment: {
     id: 'apartment',
-    name: 'Studio apartment',
+    name: 'Studio flat',
     width: 10,
     depth: 10,
     walls: [
@@ -59,8 +62,9 @@ export const SHAPES: Record<string, RoomShape> = {
     // One outside wall, the back: the front is the corridor, and neighbours either side.
     outside: ['s'],
   },
-  // The Court: a garden courtyard in the middle of the block, open to the sky.
-  // The north and west walls are the building's facade; the other edges are open.
+  // The Court: the garden in the middle of Pebble Court's block, open to the sky. The north
+  // and west walls are the ground floor of the block's wings, a storey high, with the rest of
+  // each wing rising behind in the backdrop; the other edges are open to the lawn.
   court: {
     id: 'court',
     name: 'The Court',
@@ -72,10 +76,11 @@ export const SHAPES: Record<string, RoomShape> = {
       { id: 'n', x: 0, z: 0, axis: 'x', length: 16 },
       { id: 'w', x: 0, z: 0, axis: 'z', length: 14 },
     ],
-    wallRows: 7,
-    door: { wall: 'w', u: 3, x: 0, z: 3 },
+    wallRows: 6,
+    door: { wall: 'w', u: 3, x: 0, z: 3, to: 'out' },
     capacity: 30,
     outdoor: true,
+    backdrop: 'court',
   },
   // Example of a future shared space; not used by the first version, but the
   // placement, pathfinding and renderer all accept it already.
@@ -190,6 +195,10 @@ export const inEdgeWall = (door: Doorway) => door.wall === 's' || door.wall === 
 /** Where a door is: the middle of its opening on the edge of the floor (x, z), and the way
  *  into the room from it (nx, nz). Works for doors in real walls and in the edge walls. */
 export function doorFrame(shape: RoomShape, door: Doorway): { x: number; z: number; nx: number; nz: number } {
+  if (door.facade) return { x: door.facade.x, z: door.facade.z, nx: 0, nz: 1 };
+  const side = door.threshold?.side;
+  if (side === 'w' || side === 'e') return { x: side === 'w' ? 0 : shape.width, z: door.z + .5, nx: side === 'w' ? 1 : -1, nz: 0 };
+  if (side === 'n' || side === 's') return { x: door.x + .5, z: side === 'n' ? 0 : shape.depth, nx: 0, nz: side === 'n' ? 1 : -1 };
   // Stairs: the edge between the tile you stand on and the steps (or, upstairs, the well),
   // facing away from them.
   if (door.wall === 'stairs' && shape.stairs) {
@@ -207,6 +216,8 @@ export function doorFrame(shape: RoomShape, door: Doorway): { x: number; z: numb
 
 /** The floor tile just in front of a door: the one at its slot, inside its side. */
 export function doorTile(shape: RoomShape, wall: string, u: number): [number, number] {
+  const opening = doorways(shape).find(door => (door.threshold || door.facade) && door.wall === wall && door.u === u);
+  if (opening) return [opening.x, opening.z];
   if (wall === 'stairs' && shape.stairs) return shape.stairs.down ? stairLanding(shape)! : [shape.stairs.x, shape.stairs.z];
   if (wall === 's') return [u, shape.depth - 1];
   if (wall === 'e') return [shape.width - 1, u];
@@ -254,8 +265,9 @@ export function courtLayout(): RoomLayout {
       // A pine by the pond and clipped box either side of the lobby door.
       it('pine', 'scots-pine', 15, 9), it('box1', 'box-bush', 1, 2), it('box2', 'box-bush', 1, 4),
     ],
-    wallItems: [1, 5, 9, 13].map((u) => ({ uid: `win-n${u}`, def: 'facade-window', wall: 'n', u, v: 4 }))
-      .concat([6, 10].map((u) => ({ uid: `win-w${u}`, def: 'facade-window', wall: 'w', u, v: 4 }))),
+    // The ground floor flats' windows, either side of the lobby door.
+    wallItems: [5, 9, 13].map((u) => ({ uid: `win-n${u}`, def: 'facade-window', wall: 'n', u, v: 1 }))
+      .concat([6, 10].map((u) => ({ uid: `win-w${u}`, def: 'facade-window', wall: 'w', u, v: 1 }))),
   };
 }
 
@@ -263,7 +275,8 @@ export function courtLayout(): RoomLayout {
  *  here is all it takes for the server to create it and the tests to check it. */
 export const PUBLIC_LAYOUTS: Record<string, () => RoomLayout> = {
   [COURT_ID]: courtLayout,
-  [villageShape.id]: villageLayout,
+  ...Object.fromEntries(VILLAGE_STREETS.map(street => [street.shape.id, () => villageLayout(street)])),
+  ...Object.fromEntries(VILLAGE_INTERIORS.map(room => [room.id, room.layout])),
   [lanternHouseShape.id]: lanternHouseLayout,
   [rooftopShape.id]: rooftopLayout,
 };
@@ -271,12 +284,23 @@ export const PUBLIC_LAYOUTS: Record<string, () => RoomLayout> = {
 /** Which settlement on the region map each shared space is in (shared/settlements.ts ids).
  *  The map is how players get about, so every shared space needs a place on it; the rooms
  *  test checks that. */
+/** Where the shared places stand that are part of a block of flats: the Court is the yard of
+ *  Pebble Court's block (its ground, floor 0) and the Roof Terrace is on the roof of its south
+ *  wing, building 2, on the quay (above the top floor). Their backdrops are built round these,
+ *  and their doors list the building's floors. */
+export const PUBLIC_ADDRESS: Record<string, Address> = {
+  [COURT_ID]: { place: STARTER_PLACE, building: 0, bay: 0, floor: 0 },
+  [rooftopShape.id]: { place: STARTER_PLACE, building: 2, bay: 0, floor: 5 },
+  ...Object.fromEntries(VILLAGE_STREETS.map(({ shape, place }) => [shape.id, { place, building: 0, bay: 0 }])),
+  ...Object.fromEntries(VILLAGE_INTERIORS.map(({ id, place }) => [id, { place, building: 0, bay: 0 }])),
+};
+
 export const PUBLIC_PLACE: Record<string, string> = {
   // Pebble Court is the city block: its courtyard and its roof.
   [COURT_ID]: 'marrowgate',
   [rooftopShape.id]: 'marrowgate',
-  // Willow Lane, with Hearth Bakery, is the market town's high street.
-  [villageShape.id]: 'fernhollow',
+  ...Object.fromEntries(VILLAGE_STREETS.map(({ shape, place }) => [shape.id, place])),
+  ...Object.fromEntries(VILLAGE_INTERIORS.map(({ id, place }) => [id, place])),
   [lanternHouseShape.id]: 'saltmere',
 };
 
@@ -284,7 +308,7 @@ export const PUBLIC_PLACE: Record<string, string> = {
 export const PUBLIC_BLURB: Record<string, string> = {
   [COURT_ID]: 'The shared garden · everyone welcome',
   [rooftopShape.id]: 'Deckchairs, a telescope and the whole sky',
-  [villageShape.id]: 'Shops, market square and pond walk',
+  ...Object.fromEntries(VILLAGE_STREETS.map(({ shape, blurb }) => [shape.id, blurb])),
   [lanternHouseShape.id]: 'Hall, café, library and music room',
 };
 

@@ -6,8 +6,7 @@ import type { Part } from './types';
 import { umbrellaGarments } from './umbrellas';
 import type { Season } from './weather';
 
-/** How a garment is unlocked. Every kind but 'free' carries the label the wardrobe shows
- *  while it's locked. */
+/** How a garment is unlocked. Every kind but 'free' carries a label explaining how to earn it. */
 export type Availability =
   | 'free'
   /** A personality result: given with the result, taken back if a retake changes it. */

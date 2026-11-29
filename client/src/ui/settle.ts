@@ -16,6 +16,7 @@ import { RegionMap } from '../render/regionMap';
 import { dayLook } from '../render/daylight';
 import { state } from '../state';
 import { btn, confirmBox, h, icon, toast } from './dom';
+import { openPanel } from './panels';
 
 const fmt = (n: number) => n.toLocaleString('en-GB');
 const free = (p: SettlementDef, counts: SettlementCounts) => Math.max(0, p.max - (counts[p.id] ?? 0));
@@ -69,7 +70,7 @@ export function showSettle(root: HTMLElement, opts: SettleOptions) {
   const pins = new Map<string, HTMLButtonElement>();
   for (const p of SETTLEMENTS) {
     const pin = h('button', { class: `settle-pin ${p.tier}`, type: 'button', onclick: () => pick(p.id) },
-      h('b', null, p.name), h('small')) as HTMLButtonElement;
+      icon('hex', 14), h('b', null, p.name), h('small')) as HTMLButtonElement;
     pins.set(p.id, pin);
     labels.append(pin);
   }
@@ -286,6 +287,25 @@ export function showSettle(root: HTMLElement, opts: SettleOptions) {
     const myHome = opts.current === p.id && state.profile ? state.profile.apartmentId : null;
     detail.className = 'settle-detail';
     const parts: HTMLElement[] = [h('div', null, h('p', { class: 'settle-eyebrow' }, p.kind), h('h2', null, p.name))];
+    const gathering = entries.filter((e) => !e.ownerId && e.occupants > Number(e.roomId === state.room?.id))
+      .sort((a, b) => b.occupants - a.occupants || Number(b.settlement === p.id) - Number(a.settlement === p.id))[0];
+    const canLeaveNote = (e: DirectoryEntry) => e.ownerId && e.ownerId !== state.you && !state.blocked.has(e.ownerId) && e.canVisit !== false
+      && (e.access === 'open' || e.access === 'friends' && e.isFriend);
+    const neighbour = [...homes, ...entries].find(canLeaveNote);
+    if (gathering) {
+      const here = state.room?.id === gathering.roomId;
+      parts.push(h('div', { class: 'stack tight' }, h('h3', null, 'Where people are'),
+        h('p', null, `${gathering.occupants} ${gathering.occupants === 1 ? 'person' : 'people'} in ${gathering.name}${gathering.settlement ? ` · ${SETTLEMENT[gathering.settlement]?.name ?? ''}` : ''}`),
+        here ? h('small', { class: 'muted-text' }, 'You’re here') : btn(`Go to ${gathering.name}`, () => go(gathering.roomId), 'primary')));
+    } else if (neighbour) {
+      parts.push(h('div', { class: 'stack tight' }, h('p', { class: 'muted-text' }, 'It’s quiet in the shared spaces. Leave a hello for a neighbour.'),
+        btn(`Leave ${neighbour.ownerName} a note`, async () => {
+          if (state.room?.id !== neighbour.roomId && !(await app.goTo(neighbour.roomId))) return;
+          if (closed) return;
+          close();
+          openPanel('guestbook');
+        }, 'ghost')));
+    }
     if (myHome && state.room?.id !== myHome) parts.push(btn([icon('home', 18), 'Go home'], () => go(myHome), 'primary'));
     if (shared.length) parts.push(h('div', { class: 'stack tight' }, h('h3', null, 'Places to go'), ...shared.map(row)));
     parts.push(h('div', { class: 'stack tight' }, h('h3', null, `Homes (${homes.length})`),
@@ -321,7 +341,7 @@ export function showSettle(root: HTMLElement, opts: SettleOptions) {
       counts = await net.request('settle.list', {});
       // Settled players also get where everyone is, for the map's places to go.
       if (opts.current) entries = await net.request('room.directory', {});
-      render();
+      if (!closed) render();
     } catch { /* keep the last numbers */ }
   }
 
@@ -343,7 +363,10 @@ export function showSettle(root: HTMLElement, opts: SettleOptions) {
   }
 
   /** Tear the page down: the map, the timer and the keys. */
+  let closed = false;
   function close() {
+    if (closed) return;
+    closed = true;
     clearInterval(timer);
     window.removeEventListener('keydown', onKey, true);
     map.dispose();

@@ -4,6 +4,8 @@
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { LineSegments, Points, PointsMaterial, Texture } from 'three';
+import { BackdropWeather } from '../client/src/render/backdropWeather';
 import {
   addressAt, addressIndex, BACKDROP_GROUND_HALF, BACKDROP_LIST, BACKDROPS, backdropFor, backdropReach,
   buildingTint, freeAddress, placeBackdrop, sameAddress, STARTER_PLACE, streetLife, sidesIn, floorsIn, floorOf, hasFlats, type Address } from '../shared/backdrops';
@@ -12,7 +14,36 @@ import { BACKDROP_MIN_ZOOM, MIN_ZOOM } from '../shared/camera';
 import { GROUND, isGroundKind } from '../shared/ground';
 import { SETTLEMENTS } from '../shared/settlements';
 import { SHAPES } from '../shared/rooms';
+import { WEATHER_FX } from '../shared/weather';
+import { VILLAGE_STREETS, WILLOW_LANE_PAVEMENT } from '../shared/village';
 import { assertUniqueIds } from './helpers';
+
+test('precipitation covers the scenery outside the room and follows weather detail', () => {
+  const weather = new BackdropWeather();
+  const [rain, snow] = weather.group.children;
+  assert.ok(rain instanceof LineSegments && snow instanceof Points && snow.material instanceof PointsMaterial);
+  // The renderer normally paints this texture onto a canvas. These checks need only the geometry.
+  snow.material.map = new Texture();
+  const { width, depth } = balconyShape;
+  const update = (kind: 'rain' | 'snow' | 'clear', detail: 'full' | 'light' | 'off') =>
+    weather.update(1, WEATHER_FX[kind], detail, width, depth, -6);
+  assert.equal(update('rain', 'full'), true);
+  const full = rain.geometry.drawRange.count;
+  const vertices = rain.geometry.getAttribute('position');
+  for (let i = 0; i < full; i += 2) {
+    const x = vertices.getX(i), y = vertices.getY(i), z = vertices.getZ(i);
+    assert.ok(y >= -6);
+    assert.ok(y < 0 || x < 0 || x > width || z < 0 || z > depth);
+  }
+  assert.equal(update('rain', 'light'), true);
+  assert.ok(rain.geometry.drawRange.count < full);
+  assert.equal(update('snow', 'full'), true);
+  assert.equal(rain.geometry.drawRange.count, 0);
+  assert.ok(snow.geometry.drawRange.count > 0);
+  assert.equal(update('snow', 'off'), false);
+  assert.equal(weather.group.visible, false);
+  assert.equal(update('clear', 'full'), false);
+});
 
 test('every place looks out on a backdrop, and every backdrop is somewhere', () => {
   assertUniqueIds('backdrop', BACKDROP_LIST);
@@ -20,6 +51,8 @@ test('every place looks out on a backdrop, and every backdrop is somewhere', () 
   // A backdrop is used by a place, or as the back of one where flats have backs.
   const used = new Set([...SETTLEMENTS.map((s) => s.backdrop), placeBackdrop(STARTER_PLACE).id]);
   for (const id of [...used]) for (const extra of [BACKDROPS[id].back, BACKDROPS[id].garden]) if (extra) used.add(extra);
+  // Or by a shared place that has its own (the Court, the Roof Terrace).
+  for (const shape of Object.values(SHAPES)) if (shape.backdrop && shape.backdrop !== 'home' && shape.backdrop !== 'garden') used.add(shape.backdrop);
   for (const def of BACKDROP_LIST) assert.ok(used.has(def.id), `${def.name} is used by some place`);
   assert.equal(placeBackdrop('nowhere').id, placeBackdrop(STARTER_PLACE).id, 'an unknown place falls back to the starter block');
 });
@@ -29,7 +62,7 @@ test('backdrop rows are well formed', () => {
   for (const def of BACKDROP_LIST) {
     // A balcony is on the second floor; a garden is at the foot of a house of two or more.
     if (def.level === 'ground') assert.ok(def.storeys >= 2, `${def.name}: the house behind has an upstairs`);
-    else assert.ok(def.storeys > 2, `${def.name}: there is a storey above the second floor's balcony`);
+    else if (def.level !== 'lane') assert.ok(def.storeys > 2, `${def.name}: there is a storey above the second floor's balcony`);
     assert.ok(def.baysPerBuilding >= 1 && def.buildingsPerBlock >= 1);
     for (const c of [...def.facade.tints, def.facade.trim, ...def.facade.doors, ...def.opposite.tints, ...def.opposite.awnings]) assert.match(c, hex, `${def.name}: colour ${c}`);
     assert.ok(def.facade.tints.length && def.facade.doors.length, `${def.name}: facade colours to pick from`);
@@ -43,6 +76,21 @@ test('backdrop rows are well formed', () => {
     }
     if (def.tram) assert.ok(def.bands.some((b) => b.use === 'road'), `${def.name}: trams need a road`);
     if (def.life.vehicle === 'boat') assert.ok(def.bands.some((b) => b.use === 'sea'), `${def.name}: boats need the sea`);
+  }
+});
+
+test('shopping streets continue their paving and roads through both edges of the backdrop', () => {
+  for (const { shape } of VILLAGE_STREETS) {
+    const view = backdropFor(shape);
+    assert.equal(view?.def.level, 'lane');
+    let z = WILLOW_LANE_PAVEMENT;
+    for (const band of view!.def.bands) {
+      for (let row = z; row < z + band.depth; row++) {
+        assert.equal(shape.ground![row][0], band.ground, shape.id);
+        assert.equal(shape.ground![row][shape.width - 1], band.ground, shape.id);
+      }
+      z += band.depth;
+    }
   }
 });
 

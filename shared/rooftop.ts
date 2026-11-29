@@ -41,11 +41,13 @@ export const rooftopShape: RoomShape = {
   mask: groundMask(ROOF_GROUND),
   walls: [{ id: 'n', x: 0, z: 0, axis: 'x', length: 14 }],
   wallRows: 7,
-  door: { wall: 'n', u: 2, x: 2, z: 0 },
+  door: { wall: 'n', u: 2, x: 2, z: 0, to: 'out' },
   capacity: 30,
   outdoor: true,
   edge: 'railing',
   wind: 1.6,
+  // The block's other roofs round it, the courtyard below and the harbour beyond.
+  backdrop: 'roof',
 };
 
 export function rooftopLayout(): RoomLayout {

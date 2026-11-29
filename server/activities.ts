@@ -27,6 +27,15 @@ function shuffle<T>(arr: T[]): T[] {
 
 interface QuizSession { id: string; userId: string; quizId: string; questions: QuizQuestion[]; index: number; score: number; startedAt: number }
 const quizSessions = new Map<string, QuizSession>();
+const QUIZ_SESSION_MS = 15 * 60 * 1000;
+
+export function releaseQuiz(userId: string) {
+  for (const [id, session] of quizSessions) if (session.userId === userId) quizSessions.delete(id);
+}
+
+export function sweepQuizzes(now: number) {
+  for (const [id, session] of quizSessions) if (now - session.startedAt > QUIZ_SESSION_MS) quizSessions.delete(id);
+}
 
 export function quizList(): QuizMeta[] {
   return QUIZZES.map(({ questions, draw, ...meta }) => ({ ...meta, questionCount: Math.min(draw, questions.length) }));
@@ -53,7 +62,7 @@ export function playerQuizResults(store: Store, userId: string) {
 export function startQuiz(userId: string, quizId: string): { sessionId: string; questions: QuizQuestionPublic[] } {
   const quiz = QUIZ_BY_ID[quizId];
   if (!quiz) throw new Error('Unknown quiz');
-  for (const [id, s] of quizSessions) if (s.userId === userId) quizSessions.delete(id);
+  releaseQuiz(userId);
   const questions = shuffle(quiz.questions).slice(0, quiz.draw).map((q) => {
     const order = shuffle(q.options.map((_, i) => i));
     return { q: q.q, options: order.map((i) => q.options[i]), answer: order.indexOf(q.answer) };
@@ -66,7 +75,7 @@ export function startQuiz(userId: string, quizId: string): { sessionId: string; 
 export function answerQuiz(user: UserData, userId: string, sessionId: string, index: number, choice: number) {
   const s = quizSessions.get(sessionId);
   if (!s || s.userId !== userId) throw new Error('That quiz has finished');
-  if (Date.now() - s.startedAt > 15 * 60 * 1000) { quizSessions.delete(sessionId); throw new Error('That quiz timed out'); }
+  if (Date.now() - s.startedAt > QUIZ_SESSION_MS) { quizSessions.delete(sessionId); throw new Error('That quiz timed out'); }
   if (index !== s.index) throw new Error('Answer the questions in order');
   const q = s.questions[index];
   if (!Number.isInteger(choice) || choice < 0 || choice >= q.options.length) throw new Error('Choose one of the answers');
@@ -213,6 +222,10 @@ export function submitPersona(user: UserData, quizId: string, answers?: number[]
   (user.personaTakenAt ??= {})[quizId] = now;
   const { reward, lost } = settleRewards(user, first ? PERSONA_FIRST_REWARD : 0, first ? 'Result added to your player card' : 'Result updated');
   return { ...result, reward, lost };
+}
+
+export function previewPersona(user: UserData, quizId: string, answers?: number[], month?: number, day?: number, now = Date.now()) {
+  return submitPersona(structuredClone(user), quizId, answers, month, day, now);
 }
 
 // Minigames (Tide Pool Pairs, Wind Chimes) live in server/minigames/, one module per game.

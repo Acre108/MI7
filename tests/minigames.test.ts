@@ -28,7 +28,9 @@ test('every listed game has a prize, server handlers, and a Play card written fr
     assert.ok(minigameCard(g).howTo.includes(threshold), `${g.id}: the card quotes the winning threshold`);
     // Changing the rule changes the instructions.
     assert.ok(g.card({ ...g.rules, [g.winRule]: 97 }, prize.name).howTo.includes('97'), `${g.id}: the card follows the rule`);
-    for (const action of ['start', 'end']) assert.ok(GAME_OPS.includes(`${g.id}.${action}` as never), `${g.id}: no ${action} handler`);
+    if (g.id !== 'reversi' && g.id !== 'go') {
+      for (const action of ['start', 'end']) assert.ok(GAME_OPS.includes(`${g.id}.${action}` as never), `${g.id}: no ${action} handler`);
+    }
   }
   for (const op of GAME_OPS) assert.ok(MINIGAMES.some((g) => op.startsWith(`${g.id}.`)), `${op}: handler for a game that isn't listed`);
   for (const d of FURNITURE_LIST) {
@@ -43,25 +45,28 @@ test('memory game: server deals the cards and pays out on completion', () => {
   const s = startMemory('u2');
   // Learn every face by flipping cards in pairs (each pair counts as a move).
   const faces: number[] = [];
+  let result: ReturnType<typeof flipMemory> | undefined;
   for (let i = 0; i < s.cards; i += 2) {
     faces[i] = flipMemory(u, 'u2', s.sessionId, i).face;
     const b = flipMemory(u, 'u2', s.sessionId, i + 1);
     faces[i + 1] = b.face;
-    if (b.done) break;
+    if (b.done) { result = b; break; }
   }
   assert.equal(faces.filter((f) => f !== undefined).length, s.cards);
   // Now match the remaining pairs.
   const byFace = new Map<number, number[]>();
   faces.forEach((f, i) => byFace.set(f, [...(byFace.get(f) ?? []), i]));
-  let reward;
   for (const [, [i, j]] of byFace) {
     try {
       flipMemory(u, 'u2', s.sessionId, i);
       const r = flipMemory(u, 'u2', s.sessionId, j);
-      if (r.reward) reward = r.reward;
+      if (r.done) result = r;
     } catch { /* pair already matched in the first sweep */ }
   }
-  assert.ok(reward, 'finishing pays out');
+  assert.ok(result?.reward, 'finishing pays out');
+  assert.equal(result.newBest, true);
+  assert.equal(result.bestMoves, result.moves);
+  assert.equal(u.memoryBest, result.moves);
   assert.ok(u.tokens > 0);
   // Finishing twice pays once.
   const paid = u.tokens;
@@ -75,6 +80,7 @@ test('memory game: a flip after the time limit settles the game instead', () => 
   const s = startMemory('late', 0);
   const res = flipMemory(u, 'late', s.sessionId, 0, MEMORY.timeLimit * 1000 + 5000);
   assert.ok(res.done && res.reward && /tide came in/.test(res.reward.label));
+  assert.equal(u.memoryBest, undefined);
 });
 
 // ---------------------------------------------------------------- Wind Chimes
@@ -194,11 +200,13 @@ test('the server composes every game: requests work, rewards persist, and a disc
   const store = new Store(':memory:');
   const game = new Game(store);
   try {
-    const { client: c, ws } = signIn(game, store, 'p', user(0));
+    const previousBest = MEMORY.perfectMoves + 1;
+    const { client: c, ws } = signIn(game, store, 'p', user(0, { memoryBest: previousBest }));
     const h = game.handlers;
     // The original memory messages still work for older clients.
     const mem = await h['memory.start'](c, {});
     assert.equal(mem.cards, MEMORY.pairs * 2);
+    assert.equal(mem.bestMoves, previousBest);
     const chimes = await h['chimes.start'](c, {});
     await h['chimes.play'](c, { sessionId: chimes.sessionId, notes: chimes.tune });
     const { reward } = await h['chimes.end'](c, { sessionId: chimes.sessionId });

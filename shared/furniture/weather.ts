@@ -42,7 +42,7 @@ export const weatherFurniture: FurnitureDef[] = [
     ],
   },
   {
-    id: 'balcony-parasol', name: 'Balcony Parasol Table', theme: 'weather', kind: 'floor', size: [1, 1], height: 2.15, surface: 0.66, canopy: [3, 3],
+    id: 'balcony-parasol', name: 'Balcony Parasol Table', theme: 'weather', kind: 'floor', size: [1, 1], height: 2.15, surface: 0.66, table: true, canopy: [3, 3],
     price: 85, seasons: ['spring', 'summer'],
     desc: 'A little round table under a sage parasol, sized for a balcony. Outdoors it keeps the rain off the tiles around it. Sold in spring and summer.',
     parts: [

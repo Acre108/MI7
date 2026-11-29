@@ -3,6 +3,9 @@
 import '@fontsource/nunito/600.css';
 import '@fontsource/nunito/700.css';
 import '@fontsource/nunito/800.css';
+// The Lamplight & Plum palette's names and counts (docs/plan-palette.md).
+import '@fontsource/fraunces/600.css';
+import '@fontsource/ibm-plex-mono/500.css';
 import './styles.css';
 import type { ServerEvent } from '../../shared/protocol';
 import { ambience } from './ambience';
@@ -14,11 +17,13 @@ import { backdropFor, outlook } from '../../shared/backdrops';
 import { setShapeTraits } from './render/style';
 import { state } from './state';
 import { openAvatarEditor } from './ui/avatarEditor';
-import { h, toast } from './ui/dom';
+import { btn, h, modal, toast } from './ui/dom';
 import { buildHud } from './ui/hud';
 import { installDebugMenu } from './ui/debugMenu';
 import { showLogin } from './ui/login';
 import { showReward } from './ui/panels';
+import { openReversi } from './games/reversi';
+import { openGo } from './games/go';
 
 const root = document.getElementById('app')!;
 const TOKEN_KEY = 'pc.token';
@@ -40,6 +45,9 @@ function handle(ev: ServerEvent) {
     case 'room.layout':
       if (state.room?.id === ev.roomId) { state.room.layout = ev.layout; state.emit('layout', ev.layout); app.world?.pets.sync(ev.pets); }
       break;
+    case 'boardGames':
+      if (state.room?.id === ev.roomId) state.setBoardGames(ev.boards);
+      break;
     case 'pet.move': case 'pet.idle':
       if (ev.roomId === state.room?.id) app.world?.pets.update(ev.motion);
       break;
@@ -48,6 +56,12 @@ function handle(ev: ServerEvent) {
       break;
     case 'room.meta':
       if (state.room?.id === ev.room.id) { state.room = { ...ev.room }; state.emit('meta', state.room); }
+      break;
+    case 'room.links':
+      if (state.room?.id === ev.roomId) {
+        state.links = ev.links;
+        app.world?.setDoorLabels(corridorLabels());
+      }
       break;
     case 'presence.join':
       state.occupants.set(ev.occupant.userId, ev.occupant);
@@ -63,7 +77,12 @@ function handle(ev: ServerEvent) {
       state.emit('move', { userId: ev.userId, from: ev.from, path: ev.path, startedAgo: 0, sit: ev.sit });
       break;
     }
-    case 'avatar.emote': state.emit('emote', { userId: ev.userId, kind: ev.kind }); break;
+    case 'avatar.emote': {
+      const o = state.occupants.get(ev.userId);
+      if (o && ev.kind !== 'wave') o.state = ev.kind;
+      state.emit('emote', { userId: ev.userId, kind: ev.kind });
+      break;
+    }
     case 'avatar.look': {
       const o = state.occupants.get(ev.userId);
       if (o) o.avatar = ev.avatar;
@@ -91,6 +110,7 @@ function handle(ev: ServerEvent) {
       toast(ev.text);
       app.goHome();
       break;
+    case 'work.changed': state.emit('work', ev.roomId); break;
     case 'notice': toast(ev.text, ev.tone ?? 'info'); break;
     case 'reward': showReward(ev.reward); break;
     case 'weather': state.setWeather(ev.weather); break;
@@ -103,6 +123,10 @@ function handle(ev: ServerEvent) {
       break;
     }
   }
+}
+
+function corridorLabels() {
+  return Object.fromEntries(state.links.flatMap((l) => (l.kind === 'flat' && l.door ? [[`${l.door.wall}:${l.door.u}`, l.label]] : [])));
 }
 
 function startGame() {
@@ -124,11 +148,13 @@ function startGame() {
     // A balcony looks out from its home's address (shared/backdrops.ts).
     // Its windows show what each side of the home looks onto, from its address.
     // A corridor's flat doors carry their homes' names.
-    const labels = Object.fromEntries(state.links.flatMap((l) => (l.kind === 'flat' && l.door ? [[`${l.door.wall}:${l.door.u}`, l.label]] : [])));
-    world.setRoom(state.shape!, room.layout, state.you, backdropFor(state.shape!, room), outlook(state.shape!, room.address), labels);
+    // The Court's backdrop shows the neighbours' balconies round it.
+    const view = backdropFor(state.shape!, room);
+    world.setRoom(state.shape!, room.layout, state.you, view && { ...view, neighbours: state.neighbours }, outlook(state.shape!, room.address), corridorLabels());
     for (const o of state.occupants.values()) world.addAvatar(o, app.serverOffset);
   });
   state.on('layout', (l) => world.setLayout(l));
+  state.on('boardGames', boards => world.setBoardGames(boards));
   state.on('join', (o) => world.addAvatar(o, app.serverOffset));
   state.on('leave', (id) => world.removeAvatar(id));
   state.on('move', (m) => world.moveAvatar(m.userId, m.from, m.path, m.startedAgo, m.sit));
@@ -142,7 +168,7 @@ function startGame() {
   world.onFrame.push((dt) => ambience.update(world.weather.fx, world.weather.isOutdoor, world.sheltered(state.you), dt));
 
   buildHud(hud, logout);
-  installDebugMenu(hud);
+  installDebugMenu(hud, true);
 }
 
 async function connect(token: string) {
@@ -150,7 +176,7 @@ async function connect(token: string) {
     await net.connect(token);
   } catch {
     setToken(null);
-    showLogin(root, onToken, 'Your session has ended — please sign in again.');
+    showLogin(root, onToken, 'Your session has ended. Sign in again to pick up where you left off.');
     return;
   }
   setToken(token);
@@ -163,8 +189,42 @@ async function connect(token: string) {
     await new Promise<void>((resolve) => showSettle(root, { current: null, onDone: () => resolve() }));
   }
   if (!started) { started = true; startGame(); }
-  await app.goTo(state.room?.id ?? state.profile!.apartmentId) || await app.goHome();
-  if (state.profile?.isNew) openAvatarEditor(true);
+  const [reversiRoom, goRoom] = await Promise.all([
+    net.request('reversi.resume', {}).catch(() => null),
+    net.request('go.resume', {}).catch(() => null),
+  ]);
+  const resume = reversiRoom ?? goRoom;
+  await app.goTo(resume?.roomId ?? state.room?.id ?? state.profile!.apartmentId) || await app.goHome();
+  if (resume && state.room?.id === resume.roomId) void (goRoom ? openGo(resume.tableId) : openReversi(resume.tableId));
+  if (state.profile?.isNew) {
+    let prompted = false;
+    openAvatarEditor(true, () => {
+      if (prompted) return;
+      prompted = true;
+      offerFirstDecoration();
+    });
+  }
+}
+
+function offerFirstDecoration() {
+  const room = state.room;
+  if (!state.isOwner || !room) return;
+  const inDrawer = (state.profile?.inventory.succulent ?? 0) > 0;
+  const plant = room.layout.items.find((item) => item.def === 'succulent');
+  if (!inDrawer && !plant) return;
+  const actions = h('div', { class: 'row end' });
+  const prompt = modal('Find a spot for your succulent', h('div', { class: 'stack' },
+    h('p', null, 'Pick a spot that turns green. Press Q or E, or use the side arrows, to see your room from another angle.'), actions));
+  actions.append(btn('Maybe later', () => prompt.close(), 'ghost'), btn(inDrawer ? 'Place succulent' : 'Move succulent', () => {
+    prompt.close();
+    if (state.room?.id !== room.id) return;
+    if (inDrawer) app.ctrl.startPlacing('succulent');
+    else if (plant) {
+      state.setMode('edit');
+      app.ctrl.select({ uid: plant.uid, wall: false });
+      app.ctrl.startMoving();
+    }
+  }, 'primary'));
 }
 
 function onToken(token: string) { connect(token); }

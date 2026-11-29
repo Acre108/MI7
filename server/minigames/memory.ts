@@ -3,6 +3,7 @@
 
 import { MEMORY_GAME } from '../../shared/minigames';
 import type { Reward } from '../../shared/types';
+import type { Result } from '../../shared/protocol';
 import { diminishing, grant } from '../economy';
 import type { UserData } from '../store';
 import { SessionStore, shuffle, type GameHandler, type GameSession } from './sessions';
@@ -49,7 +50,7 @@ function memoryReward(user: UserData, s: MemorySession, now: number): Reward {
   });
 }
 
-export function flipMemory(user: UserData, userId: string, sessionId: string, index: number, now = Date.now()) {
+export function flipMemory(user: UserData, userId: string, sessionId: string, index: number, now = Date.now()): Result<'memory.flip'> {
   const s = sessions.live(sessionId, userId);
   if (!Number.isInteger(index) || index < 0 || index >= s.faces.length) throw new Error('No card there');
   if (now > s.expiresAt) {
@@ -68,9 +69,12 @@ export function flipMemory(user: UserData, userId: string, sessionId: string, in
   const match = s.faces[other] === face;
   if (match) { s.matched[other] = s.matched[index] = true; s.pairs++; }
   const done = s.pairs === R.pairs;
+  const newBest = done && (user.memoryBest === undefined || s.moves < user.memoryBest);
+  if (newBest) user.memoryBest = s.moves;
   return {
     index, face, pair: { other, otherFace: s.faces[other], match }, moves: s.moves, pairs: s.pairs, done,
     reward: done ? memoryReward(user, s, now) : undefined,
+    ...(done ? { bestMoves: user.memoryBest, newBest } : {}),
   };
 }
 
@@ -79,7 +83,7 @@ export function endMemory(user: UserData, userId: string, sessionId: string, now
 }
 
 export const memoryHandlers: { [O in 'memory.start' | 'memory.flip' | 'memory.end']: GameHandler<O> } = {
-  'memory.start': (p, _params, now) => startMemory(p.userId, now),
+  'memory.start': (p, _params, now) => ({ ...startMemory(p.userId, now), bestMoves: p.data.memoryBest }),
   'memory.flip': (p, { sessionId, index }, now) => {
     const res = flipMemory(p.data, p.userId, String(sessionId), Number(index), now);
     if (res.done) p.save();

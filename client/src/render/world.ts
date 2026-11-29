@@ -3,9 +3,14 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { FURNITURE, MATERIALS } from '../../../shared/catalogue';
+import type { RoomBoards } from '../../../shared/boardGame';
+import { GO_PRIZE, GO_SIZE } from '../../../shared/go';
+import { REVERSI_PRIZE, REVERSI_SIZE } from '../../../shared/reversi';
+import { C, PAL } from '../../../shared/furniture/parts';
 import { positionAlong } from '../../../shared/pathfinding';
 import type { AvatarShape } from '../../../shared/quizCombinations';
-import { footprintCentre, dims, seatAt } from '../../../shared/placement';
+import { footprintCentre, dims, seatAt, workStandSlot } from '../../../shared/placement';
+import { attachPixelArt, hiddenArt } from './pixelArt';
 import { WALK_SPEED } from '../../../shared/protocol';
 import { stepSoak, umbrellaWeather } from '../../../shared/weather';
 import { SNOW_WHITE, snowballs, snowmanDone, snowmanLook, type SnowmanState } from '../../../shared/snowman';
@@ -20,8 +25,8 @@ import { LampLights } from './lamps';
 import { fitWindowLight } from './windows';
 import { facet } from './lowpoly';
 import { borderTexture } from './lowpolyTextures';
-import { buildFurniture, ghostMaterial, materialFor } from './models';
-import { illustrative, lightBalance, lowPoly, styleKey, styleRadius, tone } from './style';
+import { buildFurniture, disposeFurniture, ghostMaterial, materialFor } from './models';
+import { dusk, groundTint, illustrative, lightBalance, lowPoly, styleKey, styleRadius, tone } from './style';
 import { illustrativeMaterial } from './illustrative';
 import { edgeTexture, facadeTexture, groundTexture, materialTexture } from './textures';
 import { outdoorMaterial, WeatherView } from './weather';
@@ -31,7 +36,9 @@ import { Grass } from './grass';
 import { Pond } from './pond';
 import { AirDoodads } from './airDoodads';
 import { Backdrop, renderTexture } from './backdrop';
-import { backdropFor, floorOf, type Address, type BackdropDef } from '../../../shared/backdrops';
+import { AmbientPeople } from './ambientPeople';
+import { backdropFor, floorOf, GARDEN_LANE_DROP, type Address, type BackdropDef, type NeighbourBalcony } from '../../../shared/backdrops';
+import { WILLOW_LANE_ROAD } from '../../../shared/village';
 import { BACKDROP_MIN_ZOOM, ELEVATION, FOLLOW_MIN_ZOOM, MAX_ZOOM, MIN_ZOOM, PORTRAIT_STRETCH, VIEW_HEIGHT, panLimit } from '../../../shared/camera';
 
 const WALL_T = 0.22;
@@ -42,7 +49,12 @@ const STRIDE = 0.3;
 const BREATH_COLD = 0.55;
 
 /** What a room looks out on (shared/backdrops.ts). */
-export type RoomView = { def: BackdropDef; address: Address } | null;
+/** What a room looks out on: its backdrop row and address, and in the Court the neighbours' balconies. */
+export type RoomView = { def: BackdropDef; address: Address; neighbours?: NeighbourBalcony[] } | null;
+
+/** Skirting board and frieze on the walls (addWallTrim): in the classic and low-poly looks,
+ *  not the illustrative one, which paints its walls its own way. */
+const wallTrim = () => !illustrative();
 
 /** A bevelled box for the room's own pieces: rounded in the classic style, a single flat
  *  chamfer in the low-poly one. */
@@ -52,11 +64,14 @@ function roomBox(w: number, h: number, d: number, r: number, segments = 2) {
 }
 
 export interface PickResult {
+  shopkeeper?: string;
+  workStand?: boolean;
   tile: [number, number] | null;
   item: PlacedItem | null;
   itemPoint: THREE.Vector3 | null;
   wallItem: PlacedWallItem | null;
   wall: { id: string; along: number; y: number } | null;
+  threshold?: Doorway;
   pet?: string;
   avatar: string | null;
 }
@@ -83,6 +98,9 @@ interface AvatarView {
   through?: { x0: number; z0: number; x1: number; z1: number; t: number };
 }
 
+/** Wall tops: cream, or plum in the dusk palette so every room's outline reads as one piece. */
+const capColour = (outdoor?: boolean) => (dusk() && !outdoor ? '#5d3a66' : '#f3e6d2');
+
 export class World {
   renderer: THREE.WebGLRenderer;
   pets = new PetView();
@@ -94,7 +112,10 @@ export class World {
   /** Butterflies, bees, dragonflies, moths and fireflies, by season and time of day. */
   private insects: AirDoodads | null = null;
   private itemGroup = new THREE.Group();
+  private boardGames: RoomBoards = [];
+  private gameBoards = new Map<string, THREE.Group>();
   private avatarGroup = new THREE.Group();
+  private ambientPeople = new AmbientPeople();
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
   private sunTmp = new THREE.Vector3();
@@ -119,6 +140,10 @@ export class World {
   private wallItems = new Map<string, THREE.Group>();
   private avatars = new Map<string, AvatarView>();
   private raycaster = new THREE.Raycaster();
+  private shopWaypoint = new THREE.Mesh(
+    new THREE.RingGeometry(.31, .43, 32),
+    new THREE.MeshBasicMaterial({ color: '#ffdd85', transparent: true, opacity: .92, depthWrite: false }),
+  );
   private target = new THREE.Vector3();
   /** The ground point the camera is looking at this frame (target plus pan). */
   private focus = new THREE.Vector3();
@@ -155,14 +180,19 @@ export class World {
   private doorLeaves = new Map<string, { leaf: THREE.Group; open: number; want: number; glow: { mat: THREE.Material; max: number }[]; slide?: [THREE.Object3D, THREE.Object3D] }>();
   /** Names over doors, by "wall:slot": a corridor's flat doors carry their home's name. */
   private doorLabels: Record<string, string> = {};
+  private doorPlates = new Map<string, THREE.Mesh<THREE.PlaneGeometry, THREE.MeshStandardMaterial>>();
+  private roomFixtures: THREE.Group[] = [];
+  private groundMaterials = new Set<THREE.Material>();
   /** Arriving through a door: the camera starts close on it and draws back (World.arriveThrough). */
   private intro: { pan: THREE.Vector2; zoom: number; t: number } | null = null;
   /** Interior walls, each with how far up it stands (1 full, stub when cut) and a short hold. */
-  private partitionViews: { p: Partition; g: THREE.Group; cut: number; hold: number }[] = [];
+  private partitionViews: { p: Partition; wall: THREE.Group; jambs: THREE.Group; lintels: THREE.Group; cut: number; hold: number }[] = [];
   private partitionFaceMat = new THREE.MeshStandardMaterial({ roughness: 0.92, side: THREE.DoubleSide });
-  /** Low-poly wall border pieces (see addWallTrim). */
+  /** Wall border pieces, skirting and frieze (see addWallTrim). */
   private skirtMat = new THREE.MeshStandardMaterial({ color: '#dca46a', roughness: 0.8 });
   private friezeMat = new THREE.MeshStandardMaterial({ roughness: 0.9 });
+  /** Interior walls' frieze: the same band, double-sided like their faces. */
+  private partitionFriezeMat = new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide });
   private hiddenUid: string | null = null;
   onFrame: ((dt: number) => void)[] = [];
   /** Real light from lamps and windows (low-poly look only). */
@@ -180,7 +210,7 @@ export class World {
     container.appendChild(this.renderer.domElement);
 
     this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 200);
-    this.scene.add(this.pets.group, this.roomGroup, this.itemGroup, this.avatarGroup);
+    this.scene.add(this.pets.group, this.roomGroup, this.itemGroup, this.avatarGroup, this.ambientPeople.group);
 
     // Soft sky-and-floor fill plus one warm low sun for gentle floor shadows.
     this.hemi = new THREE.HemisphereLight('#fff6e8', '#d9bfa3', 1.9);
@@ -201,6 +231,10 @@ export class World {
     this.marker.visible = false;
     this.marker.renderOrder = 2;
     this.scene.add(this.marker);
+    this.shopWaypoint.rotation.x = -Math.PI / 2;
+    this.shopWaypoint.visible = false;
+    this.shopWaypoint.renderOrder = 3;
+    this.scene.add(this.shopWaypoint);
     this.selection = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: '#ffd36b', transparent: true, opacity: 0.4, depthWrite: false }));
     this.selection.rotation.x = -Math.PI / 2;
     this.selection.visible = false;
@@ -273,7 +307,7 @@ export class World {
     const unitsPerPx = (this.camera.top - this.camera.bottom) / h;
     this.pan.x -= dxPx * unitsPerPx;
     this.pan.y -= (dyPx * unitsPerPx) / Math.sin(ELEVATION) * 0.6;
-    const lim = this.shape?.followPlayer ? Math.hypot(this.shape.width, this.shape.depth) : panLimit(this.zoom, !!this.view, this.view && !this.view.def.level ? floorOf(this.view.address) : undefined);
+    const lim = this.shape?.followPlayer ? Math.hypot(this.shape.width, this.shape.depth) : panLimit(this.zoom, !!this.view, !this.view || this.view.def.level === 'ground' ? undefined : this.view.def.level === 'roof' ? this.view.def.storeys : floorOf(this.view.address));
     this.pan.clampScalar(-lim, lim);
   }
 
@@ -283,6 +317,8 @@ export class World {
   /** `view` is what the room looks out on; leave it out to take the shape's own (a balcony
    *  with no address previews the starter block). Pass the room record's via `backdropFor`. */
   setRoom(shape: RoomShape, layout: RoomLayout, localAvatar = '', view: RoomView = backdropFor(shape), outlook: Partial<Record<Side, WindowView>> = {}, labels: Record<string, string> = {}) {
+    this.setShopWaypoint();
+    this.setBoardGames([]);
     this.doorLabels = labels;
     this.localAvatar = localAvatar;
     this.shape = shape;
@@ -294,6 +330,7 @@ export class World {
     this.pan.set(0, 0);
     this.buildGrid(shape);
     this.buildRoom(shape, layout);
+    this.ambientPeople.setRoom(shape, layout);
   }
 
   refreshRenderStyle() {
@@ -302,16 +339,38 @@ export class World {
       this.setItemHidden(this.hiddenUid);
     }
     for (const { model } of this.avatars.values()) model.rebuildAppearance();
+    this.ambientPeople.refreshStyle();
   }
 
   private buildRoom(shape: RoomShape, layout: RoomLayout) {
     for (const material of [this.floorMat, this.wallFaceMat, this.partitionFaceMat]) illustrativeMaterial(material);
+    this.grass?.mesh.removeFromParent();
     this.grass?.dispose();
     this.grass = null;
+    this.insects?.group.removeFromParent();
     this.insects?.dispose();
     this.insects = null;
+    this.pond?.mesh.removeFromParent();
     this.pond?.dispose();
     this.pond = null;
+    for (const obj of this.roomFixtures) disposeFurniture(obj);
+    this.roomFixtures = [];
+    for (const plate of this.doorPlates.values()) plate.material.map?.dispose();
+    this.doorPlates.clear();
+    const shared = new Set<THREE.Material>([this.floorMat, this.wallFaceMat, this.partitionFaceMat, this.skirtMat, this.friezeMat, this.partitionFriezeMat, this.seenGlass]);
+    const geometries = new Set<THREE.BufferGeometry>();
+    const materials = new Set<THREE.Material>(this.groundMaterials);
+    this.roomGroup.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      geometries.add(obj.geometry);
+      for (const mat of Array.isArray(obj.material) ? obj.material : [obj.material]) {
+        // Outdoor finishes on hedges, frames and rails are shared with other models.
+        if (!shared.has(mat) && !mat.userData.outdoor) materials.add(mat);
+      }
+    });
+    for (const geo of geometries) geo.dispose();
+    for (const mat of materials) mat.dispose();
+    this.groundMaterials.clear();
     this.roomGroup.clear();
     this.wallFaces = [];
     this.wallGroups.clear();
@@ -331,14 +390,16 @@ export class World {
     // With a backdrop the base is a real balcony slab, the same concrete as the neighbours'
     // (render/backdrop.ts), hanging off the building instead of floating.
     // A garden's is the ground itself, barely above the lane; a balcony's a real slab.
-    const slab = shape.backdrop === 'garden' ? 0.12 : this.view ? 0.4 : 0.5;
+    const earthenBase = this.view?.def.level === 'ground' || this.view?.def.level === 'lane';
+    const slab = shape.backdrop === 'garden' ? GARDEN_LANE_DROP + 0.02 : earthenBase ? 0.12 : this.view ? 0.4 : 0.5;
     const base = new THREE.Mesh(roomBox(W + WALL_T + 0.3 + ex + exW, slab, D + WALL_T + 0.3 + ex, this.view ? 0.05 : 0.12, 3),
       // A garden's is earth; a balcony's the building's concrete.
-      new THREE.MeshStandardMaterial({ color: shape.backdrop === 'garden' ? '#9c7d5a' : this.view ? '#cbc3b8' : shape.outdoor ? '#cdb594' : lowPoly() ? '#e3c69d' : '#ead6bb', roughness: 0.9 }));
+      // Dusk sets indoor rooms on a plum plinth, like a piece on a stage (docs/plan-palette.md).
+      new THREE.MeshStandardMaterial({ color: earthenBase ? '#9c7d5a' : this.view ? '#cbc3b8' : shape.outdoor ? '#cdb594' : dusk() ? '#5d3a66' : lowPoly() ? '#e3c69d' : '#ead6bb', roughness: 0.9 }));
     base.position.set(W / 2 - WALL_T / 2 + 0.075 + (ex - exW) / 2, -slab / 2 - 0.001, D / 2 - WALL_T / 2 + 0.075 + ex / 2);
     base.receiveShadow = true;
     this.roomGroup.add(base);
-    if (this.view) this.backdrop.build(this.view.def, this.view.address, { width: W, depth: D, height: H, base: new THREE.Box3().setFromObject(base) });
+    if (this.view) this.backdrop.build(this.view.def, this.view.address, { width: W, depth: D, height: H, base: new THREE.Box3().setFromObject(base) }, this.view.neighbours ?? []);
     else this.backdrop.clear();
 
     // Floor tiles (supports masked shapes): one textured plane per row run.
@@ -359,7 +420,8 @@ export class World {
           return !!surface && isGroundKind(surface) && drawnAs(surface) === kind;
         });
         // Ground that grows (grass, meadow) turns with the seasons.
-        const mat = outdoorMaterial(illustrativeMaterial(new THREE.MeshStandardMaterial({ map: groundTexture(kind), roughness: 0.95 })), false, GROUND[kind].grows ? 'grass' : undefined);
+        const mat = outdoorMaterial(illustrativeMaterial(new THREE.MeshStandardMaterial({ map: groundTexture(kind), color: groundTint(), roughness: 0.95 })), false, GROUND[kind].grows ? 'grass' : undefined);
+        this.groundMaterials.add(mat);
         const mesh = new THREE.Mesh(geo, mat);
         mesh.position.y = GROUND[kind].raised ?? 0;
         mesh.receiveShadow = true;
@@ -377,8 +439,15 @@ export class World {
       this.floorMesh = null;
       // A low hedge or railing along the open edges: south and east always, and west too
       // when there's no west wall (the Roof Terrace). Low enough to see over from any view.
-      const sides: [number, number, number, number][] = [[W + 0.5, 0.42, W / 2 + 0.25, D + 0.27], [0.42, D, W + 0.27, D / 2]];
-      if (openWest) sides.push([0.42, D + 0.5, -0.27, D / 2 + 0.25]);
+      const sides: [number, number, number, number][] = [[W + 0.5, 0.42, W / 2 + 0.25, D + 0.27]];
+      if (this.view?.def.level === 'lane') {
+        const roadEnd = WILLOW_LANE_ROAD + 3;
+        sides.push([0.42, WILLOW_LANE_ROAD, W + 0.27, WILLOW_LANE_ROAD / 2], [0.42, D - roadEnd, W + 0.27, (D + roadEnd) / 2]);
+        if (openWest) sides.push([0.42, WILLOW_LANE_ROAD, -0.27, WILLOW_LANE_ROAD / 2], [0.42, D - roadEnd + .5, -0.27, (D + roadEnd + .5) / 2]);
+      } else {
+        sides.push([0.42, D, W + 0.27, D / 2]);
+        if (openWest) sides.push([0.42, D + 0.5, -0.27, D / 2 + 0.25]);
+      }
       if (shape.edge === 'railing') this.buildRailings(sides);
       else {
         const hedgeMat = outdoorMaterial(materialFor({ c: '#80aa66', t: 'leaf' }), true, 'evergreen');
@@ -408,14 +477,16 @@ export class World {
     this.buildStairs(shape, H);
 
     // Walls, each in its own group so it can be cut away when it faces the camera.
-    const capMat = new THREE.MeshStandardMaterial({ color: '#f3e6d2', roughness: 0.9 });
+    const capMat = new THREE.MeshStandardMaterial({ color: capColour(shape.outdoor), roughness: 0.9 });
     const aoMat = new THREE.MeshBasicMaterial({ color: '#6b4a32', transparent: true, opacity: 0.2, alphaMap: edgeTexture(), depthWrite: false });
     for (const wall of shape.walls) {
       const g = new THREE.Group();
       const faces: THREE.Mesh[] = [];
       // Every door on this wall: the front door, and a home's glazed door out to its balcony.
       const doors = doorways(shape).filter((d) => d.wall === wall.id).sort((a, b) => a.u - b.u);
-      const startExt = wall.axis === 'x' ? WALL_T : 0;
+      const joinedFacade = shape.backdrop === 'garden' || shape.backdrop === 'court' || shape.backdrop === 'roof';
+      // The Court's west wall still needs the north wall's overlap at the inside corner.
+      const startExt = wall.axis === 'x' && (!joinedFacade || shape.backdrop === 'court') ? WALL_T : 0;
       const pieces: [number, number, number, number][] = []; // along0, along1, y0, y1
       let from = -startExt;
       for (const d of doors) {
@@ -425,7 +496,7 @@ export class World {
       pieces.push([from, wall.length, 0, H]);
       for (const [a0, a1, y0, y1] of pieces) {
         const len = a1 - a0, hh = y1 - y0;
-        const box = new THREE.Mesh(roomBox(len, hh, WALL_T, 0.04), capMat);
+        const box = new THREE.Mesh(joinedFacade ? new THREE.BoxGeometry(len, hh, WALL_T) : roomBox(len, hh, WALL_T, 0.04), capMat);
         this.placeOnWall(box, wall, a0 + len / 2, y0 + hh / 2, -WALL_T / 2);
         box.castShadow = true; box.receiveShadow = true;
         g.add(box);
@@ -436,7 +507,7 @@ export class World {
         face.receiveShadow = true;
         g.add(face);
         faces.push(face);
-        if (lowPoly()) this.addWallTrim(g, wall, fa0, a1, y0, y1, H);
+        if (wallTrim() && !joinedFacade) this.addWallTrim(g, wall, fa0, a1, y0, y1, H);
       }
       for (const d of doors) g.add(this.buildDoor(wall, d.u, `${d.wall}:${d.u}`, doorStyle(shape, d)));
       // AO strip where the wall meets the floor.
@@ -472,6 +543,18 @@ export class World {
     sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 1; sc.far = 60;
     sc.updateProjectionMatrix();
 
+    for (const door of doorways(shape)) {
+      if (!door.threshold) continue;
+      const { x, z, nx, nz } = doorFrame(shape, door);
+      const span = door.threshold.width - .12;
+      const line = new THREE.Mesh(
+        new THREE.PlaneGeometry(nx ? .085 : span, nz ? .085 : span),
+        new THREE.MeshBasicMaterial({ color: '#fff0cf', transparent: true, opacity: .57, depthWrite: false }),
+      );
+      line.rotation.x = -Math.PI / 2;
+      line.position.set(x + nx * .15, .018, z + nz * .15);
+      this.roomGroup.add(line);
+    }
     this.buildingRoom = true;
     this.setLayout(layout);
     this.buildingRoom = false;
@@ -553,7 +636,7 @@ export class World {
         this.placeOnWall(face, local, 0, 0, 0.002);
         face.receiveShadow = true;
         g.add(face);
-        if (lowPoly()) this.addWallTrim(g, local, a0, a1, y0, y1, H);
+        if (wallTrim()) this.addWallTrim(g, local, a0, a1, y0, y1, H);
       }
       g.traverse((o) => { o.userData.noPick = true; });
       // The doors, and a plane over each so it can be clicked like a door in a real wall.
@@ -582,13 +665,14 @@ export class World {
       const auto = FURNITURE[windowDef(shape)];
       const wins = listed.length
         ? listed.map((w) => ({ def: FURNITURE[windowDef(shape, w)], u: w.u, v: w.v }))
-        : auto?.window && shape.outside?.includes(side as Side)
+        : !shape.explicitWindows && auto?.window && shape.outside?.includes(side as Side)
           ? backWindowSlots(shape, axis, line, i0, i1, auto.size[0], doors.map((d) => d.u)).map((u) => ({ def: auto, u, v: Math.max(1, Math.min(2, shape.wallRows - auto.size[1])) }))
           : [];
       for (const { def, u, v } of wins) {
         if (!def?.window) continue;
         {
           const obj = buildFurniture(def, { view: this.outlook[side as Side] });
+          this.roomFixtures.push(obj);
           obj.name = def.id;
           // The slot in the wall's own frame, which runs from `start`.
           const lu = start === i0 ? u - i0 : i1 - (u + def.size[0]);
@@ -607,7 +691,10 @@ export class World {
    *  are the outsides of the windows: a painted frame and sill round dark glass, lit warm
    *  from inside after dark, mirrored to match the room where the wall needs it. */
   setSeenWindows(list: SeenWindow[]) {
-    for (const s of this.seenWindows) s.obj.removeFromParent();
+    for (const s of this.seenWindows) {
+      s.obj.traverse((obj) => { if (obj instanceof THREE.Mesh) obj.geometry.dispose(); });
+      s.obj.removeFromParent();
+    }
     this.seenWindows = [];
     const shape = this.shape;
     if (!shape || !list.length) return;
@@ -722,13 +809,17 @@ export class World {
     this.stairs = along && shape.walls.some((w) => w.id === along) && !s.down ? { g, wall: along } : null;
   }
 
-  /** Low-poly wall border: a wooden skirting board where the piece meets the floor and a
-   *  triangle frieze under the top. Both live in the wall's group, so they cut away with it. */
-  private addWallTrim(g: THREE.Group, wall: WallSegment, a0: number, a1: number, y0: number, y1: number, H: number) {
+  /** Wall border: a wooden skirting board where the piece meets the floor and a
+   *  frieze under the top (triangles in low-poly, waves in classic). Both live in the
+   *  wall's group, so they cut away with it. */
+  /** `face` is where the papered face sits out from the wall line (0 for an outer wall, ±half
+   *  the thickness for each side of an interior wall); the trim stands proud of it. */
+  private addWallTrim(g: THREE.Group, wall: WallSegment, a0: number, a1: number, y0: number, y1: number, H: number, face = 0, friezeMat = this.friezeMat) {
     const len = a1 - a0;
+    const out = face < 0 ? -1 : 1;
     if (y0 === 0) {
       const skirt = new THREE.Mesh(roomBox(len, 0.16, 0.05, 0.012), this.skirtMat);
-      this.placeOnWall(skirt, wall, a0 + len / 2, 0.08, 0.025);
+      this.placeOnWall(skirt, wall, a0 + len / 2, 0.08, face + out * 0.025);
       skirt.castShadow = true; skirt.receiveShadow = true;
       g.add(skirt);
     }
@@ -738,8 +829,8 @@ export class World {
       // The frieze texture repeats once per unit along the wall and spans the band's height.
       const uv = frieze.geometry.getAttribute('uv') as THREE.BufferAttribute;
       for (let i = 0; i < uv.count; i++) uv.setY(i, uv.getY(i) === fy0 ? 0 : 1);
-      frieze.material = this.friezeMat;
-      this.placeOnWall(frieze, wall, 0, 0, 0.004);
+      frieze.material = friezeMat;
+      this.placeOnWall(frieze, wall, 0, 0, face + out * 0.004);
       frieze.userData.frieze = true;
       g.add(frieze);
     }
@@ -808,16 +899,19 @@ export class World {
     this.roomGroup.add(g);
   }
 
-  /** Interior walls: wallpaper on both faces, a lintel over each doorway, one group each
-   *  so it can drop to a stub while it hides someone (see updatePartitions). */
+  /** Interior walls with separately cut doorway trim and lintels (see updatePartitions). */
   private buildPartitions(shape: RoomShape, H: number) {
     this.partitionViews = [];
     const T = WALL_T * 0.8;
-    const capMat = new THREE.MeshStandardMaterial({ color: '#f3e6d2', roughness: 0.9 });
-    const trim = new THREE.MeshStandardMaterial({ color: '#dca46a', roughness: 0.8 });
+    const capMat = new THREE.MeshStandardMaterial({ color: capColour(shape.outdoor), roughness: 0.9 });
+    const trim = new THREE.MeshStandardMaterial({ color: tone('#dca46a'), roughness: 0.8 });
     const doorTop = DOOR_ROWS * WALL_ROW_HEIGHT;
     for (const p of shape.partitions ?? []) {
       const g = new THREE.Group();
+      const wall = new THREE.Group();
+      const jambs = new THREE.Group();
+      const lintels = new THREE.Group();
+      g.add(wall, jambs, lintels);
       const pieces: [number, number, number, number][] = []; // along0, along1, y0, y1
       let start = 0;
       for (let i = 0; i <= p.length; i++) {
@@ -827,17 +921,21 @@ export class World {
         start = i + 1;
       }
       for (const [a0, a1, y0, y1] of pieces) {
+        const group = y0 === 0 ? wall : lintels;
         const len = a1 - a0, hh = y1 - y0;
         const box = new THREE.Mesh(roomBox(len, hh, T, 0.03), capMat);
         this.placeOnWall(box, p, a0 + len / 2, y0 + hh / 2, 0);
         box.castShadow = true; box.receiveShadow = true;
-        g.add(box);
+        group.add(box);
         for (const side of [1, -1]) {
           const face = this.wallFace(a0, a1, y0, y1);
           face.material = this.partitionFaceMat;
           this.placeOnWall(face, p, 0, 0, side * (T / 2 + 0.003));
           face.receiveShadow = true;
-          g.add(face);
+          group.add(face);
+          // Skirting and frieze on both faces, like the outer walls. They sit in the same
+          // group, so they drop with the wall when it cuts away.
+          if (wallTrim()) this.addWallTrim(group, p, a0, a1, y0, y1, H, side * (T / 2 + 0.003), this.partitionFriezeMat);
         }
       }
       // A wooden frame round each doorway.
@@ -846,11 +944,11 @@ export class World {
           const post = new THREE.Mesh(roomBox(w, h, T + 0.06, 0.02), trim);
           this.placeOnWall(post, p, along, y, 0);
           post.castShadow = true;
-          g.add(post);
+          (y === doorTop ? lintels : jambs).add(post);
         }
       }
       this.roomGroup.add(g);
-      this.partitionViews.push({ p, g, cut: 1, hold: 0 });
+      this.partitionViews.push({ p, wall, jambs, lintels, cut: 1, hold: 0 });
     }
   }
 
@@ -907,7 +1005,7 @@ export class World {
     const { glazed, beyond, lift } = style;
     const g = new THREE.Group();
     const h = DOOR_ROWS * WALL_ROW_HEIGHT;
-    const trim = new THREE.MeshStandardMaterial({ color: lift ? '#a7afb3' : '#dca46a', roughness: lift ? 0.45 : 0.8, metalness: lift ? 0.4 : 0 });
+    const trim = new THREE.MeshStandardMaterial({ color: lift ? '#a7afb3' : tone('#dca46a'), roughness: lift ? 0.45 : 0.8, metalness: lift ? 0.4 : 0 });
     const panel = new THREE.MeshStandardMaterial({ color: glazed ? '#f1ece2' : '#9cc7b4', roughness: 0.75 });
     let slide: [THREE.Object3D, THREE.Object3D] | undefined;
     const add = (m: THREE.Mesh, along: number, y: number, out: number) => { this.placeOnWall(m, wall, along, y, out); m.castShadow = true; g.add(m); };
@@ -949,8 +1047,10 @@ export class World {
     this.doorLeaves.set(key, { leaf, open: 0, want: 0, glow, slide });
     // A brass name plate over a corridor's flat doors: the home's name.
     const label = this.doorLabels[key];
-    if (label) {
-      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.17), new THREE.MeshStandardMaterial({ map: namePlate(label), roughness: 0.5, metalness: 0.2 }));
+    if (label || this.shape?.id === 'corridor' && !lift) {
+      const plate = new THREE.Mesh(new THREE.PlaneGeometry(0.66, 0.17), new THREE.MeshStandardMaterial({ map: label ? namePlate(label) : null, roughness: 0.5, metalness: 0.2 }));
+      plate.visible = !!label;
+      this.doorPlates.set(key, plate);
       this.placeOnWall(plate, wall, u + 0.5, h + 0.3, 0.012);
       plate.userData.noPick = true;
       g.add(plate);
@@ -964,6 +1064,18 @@ export class World {
     mat.receiveShadow = true;
     g.add(mat);
     return g;
+  }
+
+  setDoorLabels(labels: Record<string, string>) {
+    for (const [key, plate] of this.doorPlates) {
+      const label = labels[key];
+      if (label === this.doorLabels[key]) continue;
+      plate.material.map?.dispose();
+      plate.material.map = label ? namePlate(label) : null;
+      plate.material.needsUpdate = true;
+      plate.visible = !!label;
+    }
+    this.doorLabels = labels;
   }
 
   /** What shows through an open glazed door: a short lit passage behind the opening (warm
@@ -1016,7 +1128,11 @@ export class World {
   }
 
   private buildGrid(shape: RoomShape) {
-    if (this.grid) this.scene.remove(this.grid);
+    if (this.grid) {
+      this.grid.removeFromParent();
+      this.grid.geometry.dispose();
+      (this.grid.material as THREE.Material).dispose();
+    }
     const pts: number[] = [];
     for (let z = 0; z < shape.depth; z++) for (let x = 0; x < shape.width; x++) {
       if (!isFloorTile(shape, x, z)) continue;
@@ -1033,6 +1149,49 @@ export class World {
 
   setGrid(on: boolean) { if (this.grid) this.grid.visible = on; }
 
+  setBoardGames(boards: RoomBoards) {
+    this.boardGames = boards;
+    const seen = new Set<string>();
+    for (const { game, tableId, tile, board } of boards) {
+      const table = this.layout?.items.find(item => item.uid === tableId);
+      if (!table) continue;
+      const tableDef = FURNITURE[table.def];
+      if (!tableDef?.surface || !tableDef.table) continue;
+      const [w, d] = dims(tableDef, table.rot);
+      if (tile[0] < table.x || tile[0] >= table.x + w || tile[1] < table.z || tile[1] >= table.z + d) continue;
+      seen.add(tableId);
+      const previous = this.gameBoards.get(tableId);
+      const key = `${game}|${tile}|${table.def}|${table.rot}|${board.join(',')}|${styleKey()}`;
+      if (previous?.userData.key === key) continue;
+      if (previous) disposeFurniture(previous);
+      const go = game === 'go';
+      const size = go ? GO_SIZE : REVERSI_SIZE;
+      const spacing = go ? .068 : .086;
+      const base = FURNITURE[go ? GO_PRIZE : REVERSI_PRIZE];
+      const parts = go ? [...base.parts] : base.parts.filter(part => part.s !== 'cyl');
+      board.forEach((disc, i) => {
+        if (!disc) return;
+        const x = (i % size - (size - 1) / 2) * spacing - (go ? .09 : 0);
+        const z = (Math.floor(i / size) - (size - 1) / 2) * spacing;
+        const diameter = go ? .055 : .065;
+        parts.push(C([diameter, .022, diameter], [x, go ? .075 : .06, z], disc === 'black' ? '#302e34' : PAL.cream));
+      });
+      const def = { ...base, parts, small: false };
+      const model = buildFurniture(def, { shadows: true, contact: false });
+      Object.assign(model.userData, { key, uid: table.uid });
+      this.placeFloorObject(model, def, ...tile, table.rot, tableDef.surface);
+      model.scale.setScalar(tableDef.canopy ? .40 : table.def === 'games-table' ? 1 : .70);
+      if (tableDef.canopy) model.position.x += .19;
+      this.gameBoards.set(tableId, model);
+      this.itemGroup.add(model);
+    }
+    for (const [tableId, model] of this.gameBoards) {
+      if (seen.has(tableId)) continue;
+      disposeFurniture(model);
+      this.gameBoards.delete(tableId);
+    }
+  }
+
   setLayout(layout: RoomLayout) {
     this.layout = layout;
     this.grass?.setLayout(layout);
@@ -1047,23 +1206,30 @@ export class World {
     if (this.wallFaceMat.map !== wt) { this.wallFaceMat.map = wt; this.wallFaceMat.needsUpdate = true; }
     this.wallFaceMat.color.set(look?.tint ?? '#ffffff');
     if (this.partitionFaceMat.map !== wt) { this.partitionFaceMat.map = wt; this.partitionFaceMat.needsUpdate = true; }
-    if (lowPoly()) {
+    if (wallTrim()) {
+      // Triangles in the low-poly look, waves in the classic one.
+      // Dusk: a plum skirting and frieze with gold motifs in every room (docs/plan-palette.md).
       const wallColour = MATERIALS[layout.wall]?.colors[0] ?? '#f6e9cf';
-      const ft2 = borderTexture(wallColour, tone('#dca46a'), '#d98f98');
-      if (this.friezeMat.map !== ft2) { this.friezeMat.map = ft2; this.friezeMat.needsUpdate = true; }
+      const indoorDusk = dusk() && !this.shape?.outdoor;
+      const ft2 = indoorDusk
+        ? borderTexture('#6a4474', '#e8a83e', '#c4923c', lowPoly() ? 'triangles' : 'waves')
+        : borderTexture(wallColour, tone('#dca46a'), '#d98f98', lowPoly() ? 'triangles' : 'waves');
+      this.skirtMat.color.set(indoorDusk ? '#5d3a66' : '#dca46a');
+      for (const mat of [this.friezeMat, this.partitionFriezeMat]) if (mat.map !== ft2) { mat.map = ft2; mat.needsUpdate = true; }
     }
 
     // Floor items: rebuild only what changed.
     const seen = new Set<string>();
     for (const it of layout.items) {
       seen.add(it.uid);
-      const key = `${it.def}|${it.x}|${it.z}|${it.rot}|${it.parent ?? ''}|${it.finish ?? ''}|${styleKey()}`;
+      const art = it.art && !hiddenArt.has(it.art.revision) ? it.art : undefined;
+      const key = `${it.def}|${it.x}|${it.z}|${it.rot}|${it.parent ?? ''}|${it.finish ?? ''}|${styleKey()}|${art?.revision ?? ''}`;
       let obj = this.items.get(it.uid);
       if (obj && obj.userData.key === key) continue;
       const def = FURNITURE[it.def];
       if (!def) continue;
       if (!obj || obj.userData.def !== it.def || obj.userData.finish !== it.finish || obj.userData.style !== styleKey()) {
-        if (obj) this.itemGroup.remove(obj);
+        if (obj) disposeFurniture(obj);
         obj = buildFurniture(def, { shadows: true, contact: !it.parent, finish: it.finish });
         obj.userData.finish = it.finish;
         obj.userData.def = it.def;
@@ -1073,16 +1239,21 @@ export class World {
         this.items.set(it.uid, obj);
       }
       if (obj.userData.key) obj.userData.pop = 0.7;
+      if (obj.userData.artRevision !== art?.revision) {
+        attachPixelArt(obj, art);
+        obj.userData.artRevision = art?.revision;
+      }
       obj.userData.key = key;
       obj.userData.uid = it.uid;
       this.placeFloorObject(obj, def, it.x, it.z, it.rot, it.parent ? this.surfaceHeight(it.parent, layout) : 0);
-      if (illustrative() && this.shape?.outdoor && def.height >= 1.8) {
+      if (this.shape?.outdoor && (illustrative() || this.view?.def.level === 'lane') && def.height >= 1.8) {
         // Use the body so the bounds include overhanging roofs but exclude halos and contact shadows.
         obj.updateWorldMatrix(true, false);
         this.occluderBounds.set(obj, new THREE.Box3().setFromObject(obj.children[0]));
       }
     }
-    for (const [uid, obj] of this.items) if (!seen.has(uid)) { this.itemGroup.remove(obj); this.items.delete(uid); }
+    for (const [uid, obj] of this.items) if (!seen.has(uid)) { disposeFurniture(obj); this.items.delete(uid); }
+    this.setBoardGames(this.boardGames);
 
     // Wall items
     const seenW = new Set<string>();
@@ -1092,18 +1263,22 @@ export class World {
     // (Those in the south and east edge walls are built with the wall: buildBackWalls.)
     const built: (PlacedWallItem & { fixed?: boolean })[] = (shape?.windows ?? []).filter((w) => shape!.walls.some((x) => x.id === w.wall)).map((w) =>
       ({ uid: `window:${shape!.id}:${w.wall}:${w.u}:${w.v}`, def: windowDef(shape!, w), wall: w.wall, u: w.u, v: w.v, fixed: true }));
+    const stand = shape && workStandSlot(shape);
+    if (stand) built.push({ ...stand, uid: 'fixture:work-stand', def: layout.standBrass ? 'work-stand-brass' : 'work-stand' });
     for (const it of [...layout.wallItems, ...built]) {
       seenW.add(it.uid);
       // A built-in window shows what its side of the home looks onto.
       const view = 'fixed' in it ? this.outlook[it.wall as Side] : undefined;
-      const key = `${it.def}|${it.wall}|${it.u}|${it.v}|${it.finish ?? ''}|${view ?? ''}|${styleKey()}`;
+      const art = it.art && !hiddenArt.has(it.art.revision) ? it.art : undefined;
+      const key = `${it.def}|${it.wall}|${it.u}|${it.v}|${it.finish ?? ''}|${view ?? ''}|${styleKey()}|${art?.revision ?? ''}`;
       let obj = this.wallItems.get(it.uid);
       if (obj && obj.userData.key === key) continue;
       const def = FURNITURE[it.def];
       const wall = this.shape?.walls.find((w) => w.id === it.wall);
       if (!def || !wall) continue;
-      if (obj) this.itemGroup.remove(obj);
+      if (obj) disposeFurniture(obj);
       obj = buildFurniture(def, { shadows: true, finish: it.finish, view });
+      attachPixelArt(obj, art);
       // Merge, so what buildFurniture set (a window's light, animations) survives.
       Object.assign(obj.userData, { key, uid: it.uid, wallItem: true, wall: it.wall, pop: 'fixed' in it ? 0 : 1 });
       if ('fixed' in it) obj.traverse((o) => { o.userData.noPick = true; });
@@ -1111,7 +1286,7 @@ export class World {
       this.itemGroup.add(obj);
       this.wallItems.set(it.uid, obj);
     }
-    for (const [uid, obj] of this.wallItems) if (!seenW.has(uid)) { this.itemGroup.remove(obj); this.wallItems.delete(uid); }
+    for (const [uid, obj] of this.wallItems) if (!seenW.has(uid)) { disposeFurniture(obj); this.wallItems.delete(uid); }
     // During setRoom the weather view still has the previous room; it catches up there.
     this.lamps.setItems(this.allItems(), !!this.shape?.outdoor);
     if (!this.buildingRoom) this.weather.setLayout(layout, this.allItems());
@@ -1194,6 +1369,11 @@ export class World {
     } else this.selection.visible = false;
   }
 
+  setShopWaypoint(tile?: [number, number]) {
+    this.shopWaypoint.visible = !!tile;
+    if (tile) this.shopWaypoint.position.set(tile[0] + .5, .035, tile[1] + .5);
+  }
+
   showMarker(tile: [number, number] | null, colour = '#ffffff') {
     if (!tile) { this.marker.visible = false; return; }
     this.marker.visible = true;
@@ -1221,7 +1401,7 @@ export class World {
 
   removeAvatar(id: string) {
     const av = this.avatars.get(id);
-    if (av) { this.avatarGroup.remove(av.model.root); this.avatars.delete(id); }
+    if (av) { av.model.dispose(); this.avatars.delete(id); }
   }
 
   clearAvatars() { for (const id of [...this.avatars.keys()]) this.removeAvatar(id); }
@@ -1360,7 +1540,7 @@ export class World {
   }
 
   // ------------------------------------------------------------ picking
-  pick(clientX: number, clientY: number, opts: { items?: boolean; walls?: boolean; avatars?: boolean } = {}): PickResult {
+  pick(clientX: number, clientY: number, opts: { items?: boolean; walls?: boolean; avatars?: boolean; thresholds?: boolean } = {}): PickResult {
     const r = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
@@ -1370,16 +1550,31 @@ export class World {
     if (this.raycaster.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), floorHit) && this.shape) {
       const tx = Math.floor(floorHit.x), tz = Math.floor(floorHit.z);
       if (isFloorTile(this.shape, tx, tz)) out.tile = [tx, tz];
+      if (opts.thresholds || opts.walls) for (const door of doorways(this.shape)) {
+        if (!door.threshold) continue;
+        const { x, z, nx, nz } = doorFrame(this.shape, door);
+        const inward = (floorHit.x - x) * nx + (floorHit.z - z) * nz;
+        const along = (floorHit.x - x) * nz - (floorHit.z - z) * nx;
+        if (inward >= 0 && inward < .8 && Math.abs(along) < door.threshold.width / 2) {
+          out.threshold = door;
+          break;
+        }
+      }
     }
     if (opts.avatars) {
       out.pet = this.raycaster.intersectObjects(this.pets.group.children, true)[0]?.object.userData.pet;
       const boxes = [...this.avatars.entries()].map(([id, av]) => { av.model.hitbox.userData.avatar = id; return av.model.hitbox; });
+      const keeper = this.ambientPeople.keeperHitbox;
+      if (keeper) boxes.push(keeper);
       const hit = this.raycaster.intersectObjects(boxes, false)[0];
-      if (hit) out.avatar = hit.object.userData.avatar;
+      if (hit) {
+        out.avatar = hit.object.userData.avatar;
+        out.shopkeeper = hit.object.userData.shopkeeper;
+      }
     }
     if (opts.items || opts.walls) {
       const targets: THREE.Object3D[] = [];
-      if (opts.items) for (const obj of [...this.items.values(), ...this.wallItems.values()]) if (obj.visible && this.objectShown(obj)) targets.push(obj);
+      if (opts.items) for (const obj of [...this.items.values(), ...this.wallItems.values(), ...this.gameBoards.values()]) if (obj.visible && this.objectShown(obj)) targets.push(obj);
       if (opts.walls) for (const [id, m] of this.wallPick) if ((this.wallCut.get(id) ?? 1) > 0.5) targets.push(m);
       const hits = this.raycaster.intersectObjects(targets, true).filter((h) => !h.object.userData.noPick && !(h.object as THREE.Sprite).isSprite);
       for (const h of hits) {
@@ -1391,6 +1586,7 @@ export class World {
           continue;
         }
         if (out.item || out.wallItem) continue;
+        if (o.userData.uid === 'fixture:work-stand') { out.workStand = true; break; }
         if (o.userData.wallItem) out.wallItem = this.layout?.wallItems.find((w) => w.uid === o!.userData.uid) ?? null;
         else { out.item = this.layout?.items.find((i) => i.uid === o!.userData.uid) ?? null; out.itemPoint = h.point.clone(); }
         if (!opts.walls) break;
@@ -1493,7 +1689,17 @@ export class World {
       v.hold = hides ? 0.5 : Math.max(0, v.hold - dt);
       const want = v.hold > 0 ? 0 : 1;
       v.cut += (want - v.cut) * Math.min(1, dt * 10);
-      v.g.scale.y = Math.max(0.12 / H, v.cut);
+      const height = Math.max(0.12, H * v.cut);
+      v.wall.scale.y = height / H;
+      v.jambs.scale.y = Math.min(1, height / doorTop);
+      // Collapse the lintel towards its own base. Scaling it from the floor
+      // would pull it down into the gap and make the stub look like a solid wall.
+      v.lintels.visible = height > doorTop;
+      if (v.lintels.visible) {
+        const scale = (height - doorTop) / (H - doorTop);
+        v.lintels.scale.y = scale;
+        v.lintels.position.y = doorTop * (1 - scale);
+      }
     }
   }
 
@@ -1503,7 +1709,8 @@ export class World {
   private updateOccluders() {
     const outdoor = !!this.shape?.outdoor;
     const dx = Math.sin(this.az), dz = Math.cos(this.az); // ground direction towards the camera
-    const avatar = outdoor && illustrative() ? this.avatars.get(this.localAvatar) : undefined;
+    const lane = this.view?.def.level === 'lane';
+    const avatar = outdoor && (illustrative() || lane) ? this.avatars.get(this.localAvatar) : undefined;
     if (avatar) {
       this.avatarSightline.origin.set(avatar.x + 0.5, 0.85, avatar.z + 0.5);
       this.avatarSightline.direction.set(dx * Math.cos(ELEVATION), Math.sin(ELEVATION), dz * Math.cos(ELEVATION));
@@ -1511,7 +1718,7 @@ export class World {
     for (const obj of this.items.values()) {
       const def = FURNITURE[obj.userData.def];
       let want = false;
-      if (outdoor && def && !def.rug && def.height >= 1.8) {
+      if (outdoor && !lane && def && !def.rug && def.height >= 1.8) {
         const front = (obj.position.x - this.focus.x) * dx + (obj.position.z - this.focus.z) * dz;
         want = front > 1 + Math.max(def.size[0], def.size[1]) / 2;
       }
@@ -1652,6 +1859,8 @@ export class World {
     }
     this.pets.frame(Date.now() + this.serverOffset);
     this.weather.update(dt, Date.now() + this.serverOffset, now, t);
+    const umbrellas = this.weather.isOutdoor && umbrellaWeather(this.weather.fx);
+    this.ambientPeople.update(dt, t, (x, z) => umbrellas && !this.weather.isCovered(x, z));
     this.pond?.update(dt, this.weather.fx, this.weather.ground.ice, this.weather.ground.snow);
     this.grass?.update(dt, this.weather.ground.snow);
     this.insects?.update(dt, day.day, this.weather.fx, this.weather.ground.snow, this.weather.seasonWeights);
@@ -1698,8 +1907,14 @@ export class World {
     if (!av || !this.shape) return;
     av.path = [];
     const f = doorFrame(this.shape, door);
-    const x1 = door.x - f.nx * 0.75, z1 = door.z - f.nz * 0.75;
+    const x1 = door.facade ? f.x - .5 : door.x - f.nx * 0.75;
+    const z1 = door.facade ? f.z - .5 + .12 : door.z - f.nz * 0.75;
     av.through = { x0: av.x, z0: av.z, x1, z1, t: 0 };
+  }
+
+  stepBack(id: string, door: Doorway) {
+    const av = this.avatars.get(id);
+    if (av) av.through = { x0: av.x, z0: av.z, x1: door.x, z1: door.z, t: 0 };
   }
 
   /** Is this avatar standing still on this tile? */
@@ -1721,6 +1936,11 @@ export class World {
   /** Just arrived through `door`: start the camera close on it, then draw back to the room. */
   arriveThrough(door: Doorway) {
     if (!this.shape) return;
+    const av = this.avatars.get(this.localAvatar);
+    if (door.facade && av) {
+      this.target.x = av.x + .5;
+      this.target.z = av.z + .5;
+    }
     const f = doorFrame(this.shape, door);
     const at = new THREE.Vector3(f.x + f.nx * 0.5, 0, f.z + f.nz * 0.5);
     const delta = at.sub(this.target);

@@ -16,11 +16,13 @@ import type { AvatarLook, AvatarState, Part } from '../../../shared/types';
 import { blobTexture } from './textures';
 import { facet } from './lowpoly';
 import { buildPart, finishMaterial, materialFor } from './models';
-import { boubaCurves, illustrative, kikiEdges, lowPoly, styleRadius, withAvatarStyle } from './style';
+import { boubaCurves, illustrative, kikiEdges, lowPoly, paletteTone, styleRadius, withAvatarStyle } from './style';
 import { illustrativeMaterial } from './illustrative';
 
 const mats = new Map<string, THREE.MeshStandardMaterial>();
-function mat(colour: string, rough = 0.8, metal = 0) {
+function mat(saved: string, rough = 0.8, metal = 0) {
+  // Drawn through the display palette (skin is never remapped); saved colours stay as they are.
+  const colour = paletteTone(saved);
   const key = `${colour}|${rough}|${metal}|${illustrative()}`;
   let m = mats.get(key);
   if (!m) {
@@ -30,7 +32,8 @@ function mat(colour: string, rough = 0.8, metal = 0) {
   return m;
 }
 /** A self-lit material for robot eyes and lights. */
-function glow(colour: string) {
+function glow(saved: string) {
+  const colour = paletteTone(saved);
   const key = `glow|${colour}`;
   let m = mats.get(key);
   if (!m) { m = new THREE.MeshStandardMaterial({ color: colour, emissive: colour, emissiveIntensity: 0.9, roughness: 0.4 }); mats.set(key, m); }
@@ -60,6 +63,7 @@ const G = {
 
 let pointedBody: Map<THREE.BufferGeometry, THREE.BufferGeometry> | undefined;
 let roundedBody: Map<THREE.BufferGeometry, THREE.BufferGeometry> | undefined;
+let lowBody: Map<THREE.BufferGeometry, THREE.BufferGeometry> | undefined;
 function bodyGeometry(geo: THREE.BufferGeometry) {
   if (kikiEdges()) {
     pointedBody ??= new Map<THREE.BufferGeometry, THREE.BufferGeometry>([
@@ -81,6 +85,23 @@ function bodyGeometry(geo: THREE.BufferGeometry) {
       [G.sphere, new THREE.SphereGeometry(1, 32, 20)],
     ]);
     return roundedBody.get(geo) ?? geo;
+  }
+  if (lowPoly()) {
+    // Low-poly: the outline drops to ten sides or fewer, like the head, but the normals stay
+    // smooth so skin and cloth turn gently into shadow. Kiki's set above is the faceted one.
+    // Torso and stripe share ten sides from the same start angle, so the stripe sits flush.
+    lowBody ??= new Map<THREE.BufferGeometry, THREE.BufferGeometry>([
+      [G.torso, new THREE.CapsuleGeometry(0.15, 0.1, 3, 10)],
+      [G.stripe, new THREE.CylinderGeometry(0.152, 0.152, 0.025, 10)],
+      [G.limb, new THREE.CapsuleGeometry(0.055, 0.14, 2, 8)],
+      [G.arm, new THREE.CapsuleGeometry(0.048, 0.13, 2, 8)],
+      [G.hand, new THREE.SphereGeometry(0.055, 8, 6)],
+      [G.foot, new THREE.SphereGeometry(0.07, 10, 6)],
+      [G.sphere, new THREE.SphereGeometry(1, 10, 7, Math.PI / 2 - Math.PI / 10)],
+      [G.skirt, facet(new THREE.CylinderGeometry(0.14, 0.22, 0.16, 10))],
+      [G.hood, new THREE.TorusGeometry(0.12, 0.05, 6, 10)],
+    ]);
+    return lowBody.get(geo) ?? geo;
   }
   return geo;
 }
@@ -154,6 +175,10 @@ function shade(hex: string, amt: number) {
 type Add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, s?: [number, number, number]) => THREE.Mesh;
 
 const blobMat = new THREE.MeshBasicMaterial({ color: '#4a3020', transparent: true, opacity: 0.25, depthWrite: false });
+const shadowGeo = new THREE.PlaneGeometry(0.6, 0.6);
+const hitGeo = new THREE.CylinderGeometry(0.3, 0.3, 1.1, 8);
+const hitMat = new THREE.MeshBasicMaterial({ visible: false });
+const cheekMat = new THREE.MeshBasicMaterial({ color: '#f29a9a', transparent: true, opacity: 0.45, depthWrite: false });
 
 // ---------------------------------------------------------------- umbrella
 // The look's umbrella slot (shared/umbrellas.ts). It opens by itself out in rain or snow
@@ -216,12 +241,12 @@ export class AvatarModel {
     this.bob.add(this.body);
     withAvatarStyle(this.shape, () => this.build(look));
     if (!blobMat.alphaMap) blobMat.alphaMap = blobTexture();
-    const shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.6, 0.6), blobMat);
+    const shadow = new THREE.Mesh(shadowGeo, blobMat);
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.015;
     shadow.userData.noPick = true;
     this.root.add(shadow);
-    this.hitbox = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 1.1, 8), new THREE.MeshBasicMaterial({ visible: false }));
+    this.hitbox = new THREE.Mesh(hitGeo, hitMat);
     this.hitbox.position.y = 0.55;
     this.root.add(this.hitbox);
     this.popT = 1;
@@ -240,11 +265,22 @@ export class AvatarModel {
   }
 
   rebuildAppearance() {
+    this.disposeWetMaterials();
     this.body.clear();
     this.head = new THREE.Group();
     this.legL = new THREE.Group(); this.legR = new THREE.Group();
     this.armL = new THREE.Group(); this.armR = new THREE.Group();
     withAvatarStyle(this.shape, () => this.build(this.look));
+  }
+
+  dispose() {
+    this.disposeWetMaterials();
+    this.root.removeFromParent();
+  }
+
+  private disposeWetMaterials() {
+    for (const entry of this.wet ?? []) entry.m.dispose();
+    this.wet = null;
   }
 
   private build(l: AvatarLook) {
@@ -399,7 +435,6 @@ export class AvatarModel {
     const h = this.head;
     const eyeMat = mat('#3a2f33', 0.4);
     const cheeks = () => {
-      const cheekMat = new THREE.MeshBasicMaterial({ color: '#f29a9a', transparent: true, opacity: 0.45, depthWrite: false });
       for (const side of [-1, 1]) {
         const ch = new THREE.Mesh(G.cheek, cheekMat);
         ch.position.set(side * 0.15, -0.06, onFace(side * 0.15, -0.06, 0.215));

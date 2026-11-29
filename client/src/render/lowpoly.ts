@@ -40,6 +40,21 @@ function chamferedCylinder(rb: number, rt: number, h: number, bevel: number, seg
   return g;
 }
 
+/** A unit disc (diameter 1, thickness 1, axis y) for a squashed sphere: straight sides
+ *  between a chamfer at each face, set in by a fifth of the radius and a third of the
+ *  thickness, so it keeps the sphere's rounded edge in two planes. Scaled to the part. */
+function chamferedDisc(seg: number) {
+  const pts = [[0, 0], [0.4, 0], [0.5, 0.3], [0.5, 0.7], [0.4, 1], [0, 1]].map(([x, y]) => new THREE.Vector2(x, y));
+  const g = new THREE.LatheGeometry(pts, seg, Math.PI / seg);
+  g.translate(0, -0.5, 0);
+  // A polygon is narrower across its flats than its corners; stretch each way to fill the
+  // unit box exactly, so the disc covers the part's footprint as the sphere did.
+  g.computeBoundingBox();
+  const box = g.boundingBox!;
+  g.scale(1 / (box.max.x - box.min.x), 1, 1 / (box.max.z - box.min.z));
+  return g;
+}
+
 /** Low-poly geometry for a part, using the caller's cache. Same contract as the classic
  *  geometryFor: the mesh is scaled by `scale` and centred on the part's middle. */
 export function lowPolyGeometry(p: Part, cache: Map<string, THREE.BufferGeometry>): { geo: THREE.BufferGeometry; scale: THREE.Vector3 } {
@@ -84,6 +99,22 @@ export function lowPolyGeometry(p: Part, cache: Map<string, THREE.BufferGeometry
     }
     case 'sphere': {
       if (kikiEdges()) return { geo: get('pointed', () => new THREE.OctahedronGeometry(0.5)), scale: unit() };
+      // A hard sphere squashed flat one way (a fan back, a basin, a dish) is really a disc.
+      // Faceted as a sphere it splits into uneven slivers, so build a chamfered disc on its
+      // thin axis instead: a clean polygon outline with one bevel. Upholstery keeps the
+      // soft sphere.
+      const thin = [w, h, d].indexOf(Math.min(w, h, d));
+      const others = [w, h, d].filter((_, i) => i !== thin);
+      if (!smooth && [w, h, d][thin] < 0.4 * Math.min(...others)) {
+        const seg = p.seg && p.seg <= 6 ? p.seg : sidesFor(Math.max(...others));
+        const geo = get(`disc|${thin}|${seg}`, () => {
+          const g = chamferedDisc(seg);
+          if (thin === 0) g.rotateZ(Math.PI / 2);
+          if (thin === 2) g.rotateX(Math.PI / 2);
+          return g;
+        });
+        return { geo, scale: unit() };
+      }
       const seg = p.seg && p.seg <= 6 ? p.seg : sidesFor(Math.max(w, d));
       const rings = Math.max(4, Math.round(seg * 0.6));
       // Facets sit inside the sphere through their vertices; nudge out so the part keeps its size.

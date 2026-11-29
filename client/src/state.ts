@@ -6,11 +6,19 @@ import type { WeatherState } from '../../shared/weather';
 import type { SnowmanState } from '../../shared/snowman';
 import type { SeenWindow } from '../../shared/balcony';
 import type { Link } from '../../shared/links';
+import type { NeighbourBalcony } from '../../shared/backdrops';
+import type { KudosAllowance } from '../../shared/creative';
+import type { RoomBoards } from '../../shared/boardGame';
+import type { Shop, StockItem } from '../../shared/shops';
 import type { ChatMessage, GuestbookPost, Occupant, Reward, RoomLayout, RoomRecord, RoomShape, UserProfile, AvatarLook } from '../../shared/types';
 
 type Events = {
+  work: string;
+  kudos: KudosAllowance;
   profile: UserProfile;
   room: RoomRecord;
+  boardGames: RoomBoards;
+  shopTrip: { shop: Shop; item: StockItem } | null;
   meta: RoomRecord;
   layout: RoomLayout;
   join: Occupant;
@@ -60,6 +68,10 @@ export class GameState extends Emitter<Events> {
   weather: WeatherState | null = null;
 
   setWeather(w: WeatherState) { this.weather = w; this.emit('weather', w); }
+  boardGames: RoomBoards = [];
+  setBoardGames(boards: RoomBoards) { this.boardGames = boards; this.emit('boardGames', boards); }
+  shopTrip: Events['shopTrip'] = null;
+  setShopTrip(trip: Events['shopTrip']) { this.shopTrip = trip; this.emit('shopTrip', trip); }
   /** The current room's snowman, if one is standing. */
   snowman: SnowmanState | null = null;
   setSnowman(s: SnowmanState | null) { this.snowman = s; this.emit('snowman', s); }
@@ -67,9 +79,16 @@ export class GameState extends Emitter<Events> {
   windows: SeenWindow[] = [];
   /** Where this room's doors lead (shared/links.ts), set on entry. */
   links: Link[] = [];
+  /** In the Court, the balconies round it (shared/backdrops.ts: NeighbourBalcony). */
+  neighbours: NeighbourBalcony[] = [];
   setWindows(w: SeenWindow[]) { this.windows = w; this.emit('windows', w); }
+  /** Your own Kudos left to give this week; null until the server has said. */
+  kudos: KudosAllowance | null = null;
+  setKudos(k: KudosAllowance) { this.kudos = k; this.emit('kudos', k); }
 
   get isOwner() { return !!this.room && this.room.ownerId === this.you; }
+  editingLocation = false;
+  get canDecorate() { return this.isOwner || this.editingLocation; }
 
   setProfile(p: UserProfile) { this.profile = p; this.you = p.id; this.emit('profile', p); }
 
@@ -78,12 +97,13 @@ export class GameState extends Emitter<Events> {
     this.shape = SHAPES[room.shape];
     this.occupants = new Map(occupants.map((o) => [o.userId, o]));
     this.mode = 'walk';
+    if (this.shopTrip && room.id !== this.shopTrip.shop.street && room.id !== this.shopTrip.shop.roomId) this.setShopTrip(null);
     this.emit('room', room);
     this.emit('mode', 'walk');
   }
 
   setMode(m: 'walk' | 'edit') {
-    if (m === 'edit' && !this.isOwner) return;
+    if (m === 'edit' && !this.canDecorate) return;
     this.mode = m;
     this.emit('mode', m);
   }

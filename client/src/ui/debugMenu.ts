@@ -3,11 +3,13 @@
 // It shows on the Vite dev server, or anywhere with ?debug in the URL (remembered in this
 // browser until ?debug=off). Open it with the Debug button or the ` key, in the game or on
 // a house preview; ?debug=menu opens it straight away.
-// Previews open in a new tab and run without the server, so nothing here can change the game.
+// Previews run without the server. Acre can also open the in-game location editor.
 
 import { HOUSES } from '../../../shared/houses';
 import { SETTLEMENTS } from '../../../shared/settlements';
-import { h } from './dom';
+import { app } from '../app';
+import { net } from '../net';
+import { h, NO_AUTOFILL, toast } from './dom';
 import { formatClock, minuteOfDay } from '../../../shared/daytime';
 import { setTimeOverride, timeOverride } from '../render/daylight';
 import { live, weatherDebug } from '../render/weatherDebug';
@@ -34,16 +36,41 @@ let panel: HTMLElement | null = null;
 
 /** Open the menu, or close it if it's open. It's a side panel, not a modal, so the game
  *  underneath keeps working: you can walk about with it open. */
-export function toggleDebugMenu(root: HTMLElement) {
+export function toggleDebugMenu(root: HTMLElement, inGame = false) {
   if (panel) { panel.remove(); panel = null; return; }
   panel = h('aside', { class: 'card debug-panel', role: 'dialog', 'aria-label': 'Debug' },
     h('div', { class: 'row between' }, h('h2', null, 'Debug'),
-      h('button', { class: 'btn icon-btn ghost', type: 'button', 'aria-label': 'Close', onclick: () => toggleDebugMenu(root) }, '✕')),
-    menuBody());
+      h('button', { class: 'btn icon-btn ghost', type: 'button', 'aria-label': 'Close', onclick: () => toggleDebugMenu(root, inGame) }, '✕')),
+    menuBody(inGame ? locationEditor(() => toggleDebugMenu(root, inGame)) : null));
   root.append(panel);
 }
 
-function menuBody() {
+function locationEditor(close: () => void) {
+  const section = h('section', { class: 'debug-house stack', hidden: true });
+  void net.request('debug.locations', {}).then(locations => {
+    if (!locations) return;
+    const search = h('input', { ...NO_AUTOFILL, type: 'search', placeholder: 'Find a location', 'aria-label': 'Find a location' });
+    const list = h('div', { class: 'stack debug-locations' });
+    const draw = () => {
+      const query = search.value.trim().toLowerCase();
+      const matches = locations.filter(room => `${room.name} ${room.place}`.toLowerCase().includes(query))
+        .sort((a, b) => a.place.localeCompare(b.place) || a.name.localeCompare(b.name));
+      list.replaceChildren(...matches.map(room => h('button', { class: 'debug-chip', type: 'button', onclick: async () => {
+        if (await app.goTo(room.id, undefined, true) && section.isConnected) close();
+      } }, room.name, room.place ? ` · ${room.place}` : '')));
+      if (!matches.length) list.textContent = 'No matching locations';
+    };
+    search.addEventListener('input', draw);
+    draw();
+    section.append(h('h3', null, 'Edit a location'), search, list);
+    section.hidden = false;
+  }).catch(error => {
+    if (section.isConnected) toast((error as Error).message, 'warn');
+  });
+  return section;
+}
+
+function menuBody(editor: HTMLElement | null) {
   const houses = Object.values(HOUSES).map((house) => {
     const { shape } = house;
     const rooms = (shape.areas ?? []).map((a) => a.name).join(' · ');
@@ -55,6 +82,7 @@ function menuBody() {
       h('div', { class: 'row tight wrap' }, ...places.map((s) => link(`${s.name} · ${s.home}`, `/?showroom&house=${s.id}`))));
   });
   return h('div', { class: 'stack debug-menu' },
+    editor,
     h('p', { class: 'muted-text' }, 'Previews open in a new tab and don’t need the server. Q/E turns them; add &turn=1 to 3 to the address to start turned.'),
     timeOfDay(),
     seasonSection(),
@@ -177,15 +205,15 @@ function temperatureSection() {
 }
 
 /** Adds the Debug button and the ` shortcut. Does nothing unless debugging is on. */
-export function installDebugMenu(root: HTMLElement) {
+export function installDebugMenu(root: HTMLElement, inGame = false) {
   if (!debugEnabled()) return;
-  root.append(h('button', { class: 'debug-fab', type: 'button', title: 'Debug menu (`)', onclick: () => toggleDebugMenu(root) }, 'Debug'));
+  root.append(h('button', { class: 'debug-fab', type: 'button', title: 'Debug menu (`)', onclick: () => toggleDebugMenu(root, inGame) }, 'Debug'));
   // ?debug=menu opens it straight away, so a link can go right to it.
-  if (new URLSearchParams(location.search).get('debug') === 'menu') toggleDebugMenu(root);
+  if (new URLSearchParams(location.search).get('debug') === 'menu') toggleDebugMenu(root, inGame);
   window.addEventListener('keydown', (e) => {
     if ((e.target as HTMLElement)?.closest('input, textarea')) return;
-    if (e.key === '`') { e.preventDefault(); toggleDebugMenu(root); }
-    else if (e.key === 'Escape' && panel) toggleDebugMenu(root);
+    if (e.key === '`') { e.preventDefault(); toggleDebugMenu(root, inGame); }
+    else if (e.key === 'Escape' && panel) toggleDebugMenu(root, inGame);
   });
 }
 

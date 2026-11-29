@@ -17,6 +17,7 @@ export const PANEL = '';
 export const LINK_LABEL: Record<DoorTo, string> = {
   out: 'Go out', lift: 'Lift', corridor: 'Corridor', flat: 'Flat', balcony: 'Balcony', garden: 'Garden', home: 'Back inside',
   upstairs: 'Upstairs', downstairs: 'Downstairs',
+  building: 'Go inside', street: 'Back to the street',
 };
 
 /** The door to arrive through, coming from `from`: the one that leads back there, or the front door. */

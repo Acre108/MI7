@@ -4,7 +4,7 @@ import type { PetDef } from '../pets';
 const fur = '#cf966d', cream = '#ffe6cd';
 export const rabbit: PetDef = {
   id: 'clover-rabbit', name: 'Clover Rabbit', price: 65, speed: 1.45,
-  desc: 'A little lop-eared rabbit that hops around your apartment and pauses to sniff the floor.',
+  desc: 'A little lop-eared rabbit that hops around your home and pauses to sniff the floor.',
   likedFurniture: 'knit-rug',
   idle: ['sniff', 'rest'],
   parts: {

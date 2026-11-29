@@ -4,6 +4,7 @@
 import { FURNITURE } from './catalogue';
 import { windowDef } from './windows';
 import { DOOR_ROWS, doorways, isFloorTile, stairTiles, wallBetween, wallById } from './rooms';
+import { SHOP_BY_ROOM, SHOP_COUNTER, SHOPKEEPER_TILE } from './shops';
 import type { FurnitureDef, PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot } from './types';
 
 export type Check = { ok: true } | { ok: false; reason: string };
@@ -14,6 +15,11 @@ const OK: Check = { ok: true };
  *  weather pieces; most rooms take anything.) */
 export function allowedHere(shape: RoomShape, def: FurnitureDef): boolean {
   return !shape.decorThemes || shape.decorThemes.includes(def.theme);
+}
+
+export function fixedLocationItem(shape: RoomShape, uid: string) {
+  return (SHOP_BY_ROOM.has(shape.id) && uid === SHOP_COUNTER) ||
+    doorways(shape).some(door => door.facade?.item === uid);
 }
 const notHere = (shape: RoomShape) => fail(`Only ${shape.decorThemes!.join(' and ')} pieces fit here`);
 
@@ -112,7 +118,7 @@ export function checkFloor(shape: RoomShape, layout: RoomLayout, c: FloorCandida
   if (c.parent) {
     if (!def.small) return fail('Only small items fit on a surface');
     const parent = layout.items.find((i) => i.uid === c.parent);
-    if (!parent || ignore.has(parent.uid)) return fail('Surface not found');
+    if (!parent || ignore.has(parent.uid)) return fail('There’s nothing there to stand it on');
     if (parent.parent) return fail('Only one level of stacking');
     const pdef = FURNITURE[parent.def];
     if (!pdef?.surface) return fail('Nothing can stand on that');
@@ -127,6 +133,14 @@ export function checkFloor(shape: RoomShape, layout: RoomLayout, c: FloorCandida
   const doors = doorways(shape);
   const footprint = cells(def, c.x, c.z, c.rot);
   const inFootprint = new Set(footprint.map(([x, z]) => `${x},${z}`));
+  if (!def.rug) for (const partition of shape.partitions ?? []) {
+    for (const slot of partition.doors) {
+      const x = partition.x + (partition.axis === 'x' ? slot : 0);
+      const z = partition.z + (partition.axis === 'z' ? slot : 0);
+      const other = partition.axis === 'x' ? `${x},${z - 1}` : `${x - 1},${z}`;
+      if (inFootprint.has(`${x},${z}`) || inFootprint.has(other)) return fail('Keep the doorway clear');
+    }
+  }
   for (const [x, z] of footprint) {
     // Nothing straddles an interior wall.
     if ((inFootprint.has(`${x + 1},${z}`) && wallBetween(shape, x, z, x + 1, z)) ||
@@ -135,6 +149,7 @@ export function checkFloor(shape: RoomShape, layout: RoomLayout, c: FloorCandida
   const stairs = stairTiles(shape);
   for (const [x, z] of footprint) {
     if (!isFloorTile(shape, x, z)) return fail('Outside the room');
+    if (SHOP_BY_ROOM.has(shape.id) && x === SHOPKEEPER_TILE.x && z === SHOPKEEPER_TILE.z) return fail('Keep the shopkeeper’s spot clear');
     if (doors.some((d) => x === d.x && z === d.z)) return fail('Keep the doorway clear');
     if (stairs.some(([sx, sz]) => sx === x && sz === z)) return fail('Keep the stairs clear');
     for (const other of itemsAt(layout, x, z, ignore)) {
@@ -155,11 +170,23 @@ export interface WallCandidate {
 }
 
 /** A part of a wall nothing can hang over: a door, or a window. */
-export interface WallFixture { wall: string; u: number; v: number; w: number; h: number; what: 'door' | 'window' }
+export interface WallFixture { wall: string; u: number; v: number; w: number; h: number; what: 'door' | 'window' | 'stand' }
+
+export function workStandSlot(shape: RoomShape, fixtures: WallFixture[] = wallFixtures(shape, [], false)): WallFixture | undefined {
+  if (!shape.id.startsWith('home-')) return;
+  for (const wall of shape.walls) {
+    for (let u = 1; u < wall.length; u++) {
+      const v = 1;
+      if (!fixtures.some(f => f.wall === wall.id && overlaps(u, v, 1, 1, f.u, f.v, f.w, f.h))) {
+        return { wall: wall.id, u, v, w: 1, h: 1, what: 'stand' };
+      }
+    }
+  }
+}
 
 /** The room's doors and built-in windows, as slots on its walls. A balcony adds its home's
  *  windows in the wall behind it, which the server and client pass in as extra. */
-export function wallFixtures(shape: RoomShape, extra: { def: string; u: number; v: number }[] = []): WallFixture[] {
+export function wallFixtures(shape: RoomShape, extra: { def: string; u: number; v: number }[] = [], includeStand = true): WallFixture[] {
   const out: WallFixture[] = doorways(shape).map((d) => ({ wall: d.wall, u: d.u, v: 0, w: 1, h: DOOR_ROWS, what: 'door' }));
   const add = (wall: string, def: string, u: number, v: number) => {
     const size = FURNITURE[def]?.size;
@@ -167,6 +194,8 @@ export function wallFixtures(shape: RoomShape, extra: { def: string; u: number; 
   };
   for (const w of shape.windows ?? []) add(w.wall, windowDef(shape, w), w.u, w.v);
   for (const s of extra) add(shape.door.wall, s.def, s.u, s.v);
+  const stand = includeStand ? workStandSlot(shape, out) : undefined;
+  if (stand) out.push(stand);
   return out;
 }
 
@@ -179,7 +208,7 @@ export function checkWall(shape: RoomShape, layout: RoomLayout, c: WallCandidate
   const def = FURNITURE[c.def];
   if (!def) return fail('Unknown item');
   if (def.kind !== 'wall') return fail('That goes on the floor');
-  if (def.window) return fail('Windows are part of the building');
+  if (def.window || c.def === 'work-stand' || c.def === 'work-stand-brass') return fail('That fixture is part of the building');
   if (!allowedHere(shape, def)) return notHere(shape);
   const wall = wallById(shape, c.wall);
   if (!wall) return fail('No wall there');
@@ -187,7 +216,7 @@ export function checkWall(shape: RoomShape, layout: RoomLayout, c: WallCandidate
   const [w, h] = def.size;
   if (c.u < 0 || c.v < 0 || c.u + w > wall.length || c.v + h > shape.wallRows) return fail('Off the wall');
   const fixture = onFixture(wallFixtures(shape, extra), c.wall, def, c.u, c.v);
-  if (fixture) return fail(fixture.what === 'door' ? 'Keep the doorway clear' : 'Keep the window clear');
+  if (fixture) return fail(fixture.what === 'door' ? 'Keep the doorway clear' : fixture.what === 'stand' ? 'Keep the work stand clear' : 'Keep the window clear');
   for (const other of layout.wallItems) {
     if (other.uid === moving || other.wall !== c.wall) continue;
     const odef = FURNITURE[other.def];
@@ -217,6 +246,7 @@ export function relocateChildren(layout: RoomLayout, parent: PlacedItem, next: {
 export function blockedTiles(shape: RoomShape, layout: RoomLayout): Set<string> {
   // Nobody stands on the stairs: you go up them through their doorway (World.stepThrough).
   const out = new Set<string>(stairTiles(shape).map(([x, z]) => `${x},${z}`));
+  if (SHOP_BY_ROOM.has(shape.id)) out.add(`${SHOPKEEPER_TILE.x},${SHOPKEEPER_TILE.z}`);
   for (const it of layout.items) {
     if (it.parent) continue;
     const def = FURNITURE[it.def];
@@ -256,6 +286,22 @@ export function seatAt(layout: RoomLayout, x: number, z: number): { item: Placed
     if (def?.seat) return { item: it, y: def.seat, facing: facingOf(it.rot) };
   }
   return null;
+}
+
+/** The playing tile on the table next to this seat, respecting the table's rotated footprint. */
+export function boardTableTile(shape: RoomShape, layout: RoomLayout, table: PlacedItem, chair: [number, number]): [number, number] | undefined {
+  const def = FURNITURE[table.def];
+  if (!def?.table || !def.surface || table.parent) return undefined;
+  const footprint = cells(def, table.x, table.z, table.rot);
+  const nearby = footprint.filter(([x, z]) => Math.abs(x - chair[0]) + Math.abs(z - chair[1]) === 1
+    && !wallBetween(shape, ...chair, x, z));
+  if (!nearby.length) return undefined;
+  return [...nearby, ...footprint].find(([x, z]) =>
+    !layout.items.some(item => item.parent === table.uid && item.x === x && item.z === z)) ?? nearby[0];
+}
+
+export function adjacentBoardTables(shape: RoomShape, layout: RoomLayout, chair: [number, number]) {
+  return layout.items.filter(table => boardTableTile(shape, layout, table, chair));
 }
 
 export function wallItemsOn(layout: RoomLayout, wall: string): PlacedWallItem[] {

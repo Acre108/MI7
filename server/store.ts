@@ -8,11 +8,13 @@ import { dirname } from 'node:path';
 import type { AvatarLook, GuestbookPost, RoomRecord } from '../shared/types';
 import type { Address } from '../shared/backdrops';
 import type { QuizResult } from '../shared/protocol';
+import { CreativeStore } from './creative';
 
 type QuizComparison = Omit<Extract<QuizResult, { kind: 'personality' }>, 'title'>
   | Omit<Extract<QuizResult, { kind: 'trivia' }>, 'title'>;
 
 export interface UserData {
+  paintSupplies?: boolean;
   finishes?: string[];
   wardrobe?: string[];
   avatar: AvatarLook;
@@ -25,6 +27,8 @@ export interface UserData {
   isNew: boolean;
   /** Recent reward timestamps per activity, for diminishing returns. */
   activity: Record<string, number[]>;
+  /** Fewest moves in a completed Tide Pool Pairs round. */
+  memoryBest?: number;
   /** When each personality quiz was last taken (quiz id → ms), for the weekly retake. */
   personaTakenAt?: Record<string, number>;
   /** When each Play card (quiz or game id) was last seen in the menu. Seeded on first connection. */
@@ -51,10 +55,12 @@ export interface UserRow {
 
 export class Store {
   db: DatabaseSync;
+  creative: CreativeStore;
 
   constructor(file: string) {
     if (file !== ':memory:') mkdirSync(dirname(file), { recursive: true });
     this.db = new DatabaseSync(file);
+    this.creative = new CreativeStore(this.db);
     this.db.exec(`
       PRAGMA journal_mode = WAL;
       CREATE TABLE IF NOT EXISTS users (
@@ -93,6 +99,19 @@ export class Store {
   createUser(row: UserRow) {
     this.db.prepare('INSERT INTO users (id, username, pass_hash, salt, created_at, data) VALUES (?, ?, ?, ?, ?, ?)')
       .run(row.id, row.username, row.passHash, row.salt, row.createdAt, JSON.stringify(row.data));
+  }
+
+  createUserWithHome(row: UserRow, room: RoomRecord) {
+    this.db.exec('BEGIN');
+    try {
+      this.createUser(row);
+      this.db.prepare('INSERT INTO rooms (id, owner_id, kind, data) VALUES (?, ?, ?, ?)')
+        .run(room.id, room.ownerId, room.kind, JSON.stringify(room));
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   private toUser(r: any): UserRow | null {
@@ -183,10 +202,15 @@ export class Store {
 
   /** Save a player and their home together, so neither is saved without the other. */
   saveUserWithRoom(id: string, data: UserData, room: RoomRecord, ...more: RoomRecord[]) {
+    this.saveHomeChange(id, data, [room, ...more], []);
+  }
+
+  saveHomeChange(id: string, data: UserData, rooms: RoomRecord[], removed: string[]) {
     this.db.exec('BEGIN');
     try {
       this.saveUserData(id, data);
-      for (const r of [room, ...more]) this.saveRoom(r);
+      for (const r of rooms) this.saveRoom(r);
+      for (const id of removed) this.db.prepare('DELETE FROM rooms WHERE id = ?').run(id);
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');
@@ -262,6 +286,9 @@ export class Store {
   // ------------------------------------------------------------ safety
   blocked(userId: string): string[] {
     return (this.db.prepare('SELECT blocked_id FROM blocks WHERE user_id = ?').all(userId) as { blocked_id: string }[]).map((r) => r.blocked_id);
+  }
+  blockedBy(userId: string): string[] {
+    return (this.db.prepare('SELECT user_id FROM blocks WHERE blocked_id = ?').all(userId) as { user_id: string }[]).map((r) => r.user_id);
   }
   block(userId: string, target: string) { this.db.prepare('INSERT OR IGNORE INTO blocks (user_id, blocked_id) VALUES (?, ?)').run(userId, target); }
   unblock(userId: string, target: string) { this.db.prepare('DELETE FROM blocks WHERE user_id = ? AND blocked_id = ?').run(userId, target); }

@@ -3,7 +3,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from 'node:crypto';
 import { createReadStream, existsSync, statSync } from 'node:fs';
-import { extname, join, normalize, resolve } from 'node:path';
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { WebSocketServer } from 'ws';
 import { STARTER_INVENTORY, STARTER_MATERIALS, STARTER_TOKENS } from '../shared/catalogue';
 import { isCleanName, USERNAME_RE } from '../shared/filter';
@@ -17,7 +17,7 @@ import { Store, type UserRow } from './store';
 const PORT = Number(process.env.PORT ?? 8787);
 const DB_FILE = process.env.DB_FILE ?? resolve('data/pebble-court.db');
 const DIST = resolve('dist');
-const PROD = process.env.NODE_ENV === 'production';
+const PROD = process.env.NODE_ENV === 'production' || process.argv.includes('--production');
 
 const store = new Store(DB_FILE);
 // WEATHER_SEED gives a deployment its own sky; WEATHER_HEMISPHERE=south flips the seasons.
@@ -33,7 +33,7 @@ function hash(password: string, salt: string) {
 
 function createAccount(username: string, password: string): UserRow {
   const id = randomUUID();
-  const apartmentId = `apt-${id.slice(0, 8)}`;
+  const apartmentId = `apt-${id}`;
   const layout = defaultApartmentLayout();
   const used = layoutItemCounts(layout);
   const inventory: Record<string, number> = {};
@@ -49,8 +49,7 @@ function createAccount(username: string, password: string): UserRow {
       collection: Object.keys(STARTER_INVENTORY), bonuses: [], apartmentId, isNew: true, activity: {},
     },
   };
-  store.createUser(row);
-  store.saveRoom({
+  store.createUserWithHome(row, {
     id: apartmentId, kind: 'apartment', ownerId: id, ownerName: username, name: `${username}'s flat`,
     // A city flat in Pebble Court's block, until they choose a place. Its address, and so its
     // floor and side of the block, comes when the home first loads (Game.settleAddress).
@@ -91,7 +90,7 @@ async function api(req: IncomingMessage, res: ServerResponse) {
     const password = String(body.password ?? '');
     if (req.url === '/api/register') {
       if (!USERNAME_RE.test(username)) return json(res, 400, { error: 'Names are 3–16 letters, numbers or underscores, starting with a letter' });
-      if (!isCleanName(username)) return json(res, 400, { error: 'Please choose a different name' });
+      if (!isCleanName(username)) return json(res, 400, { error: 'That name isn’t allowed. Try another.' });
       if (password.length < 6) return json(res, 400, { error: 'Passwords need at least 6 characters' });
       if (store.userByName(username)) return json(res, 409, { error: 'That name is taken' });
       const row = createAccount(username, password);
@@ -123,23 +122,32 @@ function serveStatic(req: IncomingMessage, res: ServerResponse) {
     res.writeHead(200, { 'content-type': 'text/plain' });
     return res.end('Pebble Court server is running. In development, open the Vite URL (http://localhost:5173). For production, run `npm run build` first.');
   }
-  const url = decodeURIComponent((req.url ?? '/').split('?')[0]);
-  let file = normalize(join(DIST, url));
-  if (!file.startsWith(DIST) || !existsSync(file) || statSync(file).isDirectory()) file = join(DIST, 'index.html');
+  let url: string;
+  try { url = decodeURIComponent((req.url ?? '/').split('?')[0]); }
+  catch { return json(res, 400, { error: 'Invalid path' }); }
+  if (url.includes('\0')) return json(res, 400, { error: 'Invalid path' });
+  let file = join(DIST, url);
+  const path = relative(DIST, file);
+  if (path === '..' || path.startsWith(`..${sep}`) || isAbsolute(path) || !existsSync(file) || statSync(file).isDirectory()) file = join(DIST, 'index.html');
   res.writeHead(200, {
     'content-type': MIME[extname(file)] ?? 'application/octet-stream',
-    'cache-control': file.includes('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+    'cache-control': relative(DIST, file).startsWith(`assets${sep}`) ? 'public, max-age=31536000, immutable' : 'no-cache',
   });
-  createReadStream(file).pipe(res);
+  createReadStream(file).on('error', (error) => res.destroy(error)).pipe(res);
 }
 
 // ---------------------------------------------------------------- servers
 const http = createServer((req, res) => {
   if (req.url?.startsWith('/api/')) {
-    api(req, res).catch((e) => { console.error(e); json(res, 500, { error: 'Server error' }); });
+    api(req, res).catch((e) => { console.error(e); json(res, 500, { error: 'The server hit a snag. Try again in a moment.' }); });
     return;
   }
-  serveStatic(req, res);
+  try { serveStatic(req, res); }
+  catch (error) {
+    console.error(error);
+    if (res.headersSent) res.destroy();
+    else json(res, 500, { error: 'The server hit a snag. Try again in a moment.' });
+  }
 });
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 });

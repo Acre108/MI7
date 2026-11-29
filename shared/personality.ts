@@ -16,6 +16,7 @@ import { HOUSEPLANT } from './personas/houseplant';
 import { GUEST } from './personas/guest';
 import { SEASON } from './personas/season';
 import { MARKET_DAY } from './personas/market-day';
+import { KEGAN } from './personas/kegan';
 
 /** A quiz pays out once: pebbles and that result's keepsake, the first time it's taken. */
 export const PERSONA_FIRST_REWARD = 30;
@@ -29,7 +30,7 @@ export const daysUntil = (opensAt: number, now: number) => Math.ceil((opensAt - 
 
 export const PERSONA_QUIZZES: PersonaQuiz[] = [
   FOUR_LETTERS, NINE_POINTS, BIG_FIVE, TEMPERAMENTS, FOUR_STYLES, WORK_COMPASS, CONFLICT,
-  LARK_OWL, SOCIAL_BATTERY, STAR_SIGN, ELEMENT, COURT_SET, HOUSEPLANT, GUEST, SEASON, MARKET_DAY,
+  LARK_OWL, SOCIAL_BATTERY, STAR_SIGN, ELEMENT, COURT_SET, HOUSEPLANT, GUEST, SEASON, MARKET_DAY, KEGAN,
 ];
 export const PERSONA_BY_ID: Record<string, PersonaQuiz> = Object.fromEntries(PERSONA_QUIZZES.map((q) => [q.id, q]));
 

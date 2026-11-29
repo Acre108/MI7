@@ -12,8 +12,14 @@ import type { SnowmanSlot, SnowmanState } from './snowman';
 import type { AvatarShape } from './quizCombinations';
 import type { SeenWindow } from './balcony';
 import type { Link } from './links';
+import type { NeighbourBalcony } from './backdrops';
+import type { ReversiAction, ReversiMatch } from './reversi';
+import type { GoAction, GoView } from './go';
+import type { BoardLocation, RoomBoards } from './boardGame';
+import type { ArtKind, ArtRevision, CardId, KudosAllowance, PixelArt, Provider, WorkStand } from './creative';
 
 export interface RoomSnapshot {
+  boardGames?: RoomBoards;
   room: RoomRecord;
   occupants: Occupant[];
   pets: PetMotion[];
@@ -27,6 +33,8 @@ export interface RoomSnapshot {
   windows?: SeenWindow[];
   /** Where the room's doors lead, for you (shared/links.ts). */
   links?: Link[];
+  /** The Court: the balconies of the back flats round it, as their owners have them. */
+  neighbours?: NeighbourBalcony[];
 }
 
 export type QuizResult = {
@@ -42,7 +50,33 @@ export type QuizResult = {
 
 /** op name → [params, result] */
 export interface Requests {
-  'room.enter': [{ roomId: string }, RoomSnapshot];
+  'work.read': [{ roomId: string }, WorkStand];
+  /** Your own Kudos left to give this week, for the top bar. */
+  'work.kudos': [{}, KudosAllowance];
+  'work.link': [{ roomId: string; provider: Provider; input: string; caption: string }, WorkStand];
+  'work.feature': [{ roomId: string; id: string | null; revision?: string }, WorkStand];
+  'work.give': [{ roomId: string; card: CardId; revision: string; requestId: string }, WorkStand];
+  'work.redeem': [{ roomId: string }, WorkStand];
+  'work.report': [{ roomId: string; card: CardId; revision: string }, { ok: true }];
+  'work.moderate': [{ roomId: string; card: CardId; revision: string; suspend?: boolean }, WorkStand];
+  'paint.list': [{}, PixelArt[]];
+  'paint.canModerate': [{}, boolean];
+  'paint.save': [{ id?: string; expected?: string; kind: ArtKind; title: string; pixels: string }, PixelArt];
+  'paint.delete': [{ id: string; revision: string }, { ok: true }];
+  'paint.supplies': [{}, UserProfile];
+  'paint.display': [{ roomId: string; uid: string; id: string | null; revision?: string }, { ok: true }];
+  'paint.report': [{ roomId: string; uid: string; revision: string }, { ok: true }];
+  'paint.moderate': [{ roomId: string; uid: string; revision: string }, { ok: true }];
+  'reversi.resume': [{}, BoardLocation | null];
+  'reversi.table': [BoardLocation, ReversiMatch | null];
+  'reversi.action': [BoardLocation & { action: ReversiAction }, ReversiMatch | null];
+  'go.resume': [{}, BoardLocation | null];
+  'go.table': [BoardLocation, GoView | null];
+  'go.action': [BoardLocation & { action: GoAction }, GoView | null];
+  'room.enter': [{ roomId: string; via?: { from: string; wall: string; u: number } }, RoomSnapshot];
+  'debug.locations': [{}, { id: string; name: string; place: string }[] | null];
+  'debug.editLocation': [{ roomId: string }, RoomSnapshot];
+  'debug.saveLocation': [{ roomId: string }, { path: string }];
   'room.directory': [{}, DirectoryEntry[]];
   'room.settings': [{ name?: string; access?: Access }, RoomRecord];
   'move': [{ x: number; z: number; sit?: boolean }, { ok: true }];
@@ -58,10 +92,10 @@ export interface Requests {
   /** Move to a settlement. Fails if it's full. */
   'settle.choose': [{ id: string }, { profile: UserProfile; counts: SettlementCounts }];
 
-  'edit.place': [{ finish?: string; def: string; x: number; z: number; rot: Rot; parent?: string }, PlacedItem];
+  'edit.place': [{ finish?: string; art?: ArtRevision; def: string; x: number; z: number; rot: Rot; parent?: string }, PlacedItem];
   'edit.move': [{ uid: string; x: number; z: number; rot: Rot; parent?: string }, PlacedItem];
   'edit.pickup': [{ uid: string }, { ok: true }];
-  'edit.wallPlace': [{ finish?: string; def: string; wall: string; u: number; v: number }, PlacedWallItem];
+  'edit.wallPlace': [{ finish?: string; art?: ArtRevision; def: string; wall: string; u: number; v: number }, PlacedWallItem];
   'edit.wallMove': [{ uid: string; wall: string; u: number; v: number }, PlacedWallItem];
   'edit.wallPickup': [{ uid: string }, { ok: true }];
   'edit.finish': [{ uid: string; finish: string | null }, { ok: true }];
@@ -70,7 +104,7 @@ export interface Requests {
   'pet.place': [{ def: string; x: number; z: number }, PlacedPet];
   'pet.pickup': [{ uid: string }, { ok: true }];
   'pet.greet': [{ uid: string }, { ok: true }];
-  'shop.buy': [{ id: string; kind: 'item' | 'material' | 'pet' | 'garment' }, UserProfile];
+  'shop.buy': [import('./shops').StockItem & { shopId: string }, UserProfile];
 
   'quiz.list': [{}, QuizMeta[]];
   'quiz.results': [{}, QuizResult[]];
@@ -78,7 +112,8 @@ export interface Requests {
   'quiz.answer': [{ sessionId: string; index: number; choice: number },
     { correct: boolean; correctIndex: number; score: number; done: boolean; reward?: Reward }];
 
-  'persona.submit': [{ quizId: string; answers?: number[]; month?: number; day?: number },
+  'persona.preview': [Omit<Requests['persona.submit'][0], 'expected'>, Requests['persona.submit'][1]];
+  'persona.submit': [{ quizId: string; answers?: number[]; month?: number; day?: number; expected?: string },
     { outcome: string; scores: Record<string, number>; reward: Reward;
       /** Keepsakes from an earlier result, taken back (and cleared from the apartment). */
       lost: { items: string[]; garments: string[]; finishes: string[] } }];
@@ -86,10 +121,10 @@ export interface Requests {
   /** Mark Play cards (quiz or game ids) as seen now. */
   'play.seen': [{ ids: string[] }, { ok: true }];
 
-  'memory.start': [{}, { sessionId: string; cards: number; cols: number; timeLimit: number; serverTime: number }];
+  'memory.start': [{}, { sessionId: string; cards: number; cols: number; timeLimit: number; serverTime: number; bestMoves?: number }];
   'memory.flip': [{ sessionId: string; index: number },
     { index: number; face: number; pair?: { other: number; otherFace: number; match: boolean };
-      moves: number; pairs: number; done: boolean; reward?: Reward }];
+      moves: number; pairs: number; done: boolean; reward?: Reward; bestMoves?: number; newBest?: boolean }];
   'memory.end': [{ sessionId: string }, { reward: Reward }];
 
   // Wind Chimes: the server sends each round's tune; the client plays it back in one go.
@@ -126,12 +161,16 @@ export type ServerMessage =
   | ServerEvent;
 
 export type ServerEvent =
+  | { t: 'work.changed'; roomId: string }
+  | { t: 'reversi.changed' | 'go.changed'; roomId: string }
+  | { t: 'boardGames'; roomId: string; boards: RoomBoards }
   | { t: 'welcome'; profile: UserProfile; blocked: string[]; serverTime: number }
   | { t: 'profile'; profile: UserProfile }
   | { t: 'room.layout'; roomId: string; layout: RoomRecord['layout']; pets: PetMotion[] }
   | { t: 'pet.move' | 'pet.idle'; roomId: string; motion: PetMotion }
   | { t: 'pet.greet'; roomId: string; uid: string }
   | { t: 'room.meta'; room: RoomRecord }
+  | { t: 'room.links'; roomId: string; links: Link[] }
   | { t: 'presence.join'; occupant: Occupant }
   | { t: 'presence.leave'; userId: string }
   | { t: 'avatar.move'; userId: string; from: [number, number]; path: [number, number][]; start: number; sit?: { y: number; facing: number } }
@@ -156,3 +195,5 @@ export type ServerEvent =
 export const WALK_SPEED = 3.2; // tiles per second
 export const CHAT_MAX = 120;
 export const GUESTBOOK_MAX = 160;
+/** How long someone asked to leave a home stays out of it, in minutes. */
+export const KICK_BAN_MINUTES = 10;

@@ -2,16 +2,20 @@
 // editing and the social features. Every request is validated here.
 
 import type { WebSocket } from 'ws';
+import { randomUUID } from 'node:crypto';
+import { ART_DISPLAY, validPixels, workUrl, type ArtRevision, type PixelArt } from '../shared/creative';
 import { FURNITURE, MATERIALS } from '../shared/catalogue';
 import { filterText } from '../shared/filter';
 import { findPath, positionAlong } from '../shared/pathfinding';
 import {
-  blockedTiles, cells, checkFloor, checkWall, childrenOf, coveredTiles, newUid, onFixture, relocateChildren, seatAt, wallFixtures,
+  adjacentBoardTables, blockedTiles, boardTableTile, cells, checkFloor, checkWall, childrenOf, coveredTiles, fixedLocationItem, newUid, onFixture, relocateChildren, seatAt, wallFixtures,
 } from '../shared/placement';
-import { CHAT_MAX, GUESTBOOK_MAX, WALK_SPEED, type Op, type Requests, type RoomSnapshot, type ServerEvent } from '../shared/protocol';
+import { CHAT_MAX, GUESTBOOK_MAX, KICK_BAN_MINUTES, WALK_SPEED, type Op, type Requests, type RoomSnapshot, type ServerEvent } from '../shared/protocol';
 import { PETS, PET_LIMIT } from '../shared/pets';
 import { petObstacles, RoomPets } from './pets';
-import { DOOR_ROWS, doorFor, doorFrame, doorways, isFloorTile, layoutItemCounts, PUBLIC_LAYOUTS, PUBLIC_PLACE, SHAPES } from '../shared/rooms';
+import { DOOR_ROWS, doorFor, doorFrame, doorways, PUBLIC_ADDRESS, isFloorTile, layoutItemCounts, PUBLIC_LAYOUTS, PUBLIC_PLACE, SHAPES } from '../shared/rooms';
+import { VILLAGE_INTERIOR_IDS } from '../shared/villageInteriors';
+import { SHOP_BY_ID, SHOP_BY_ROOM, SHOP_COUNTER_TILE, shopForStock } from '../shared/shops';
 import { groundAt, NO_GROUND, seasonAt, weatherAt, weatherMix, weatherSlotAt, type GroundState, type WeatherOptions } from '../shared/weather';
 import { dress, dressError, SNOWMAN, snowmanDone, snowmanInTheWay, type SnowmanSlot, type SnowmanState } from '../shared/snowman';
 import { FINISHES, fitsFurniture, validGarmentFinishes } from '../shared/finishes';
@@ -21,15 +25,17 @@ import { SETTLEMENT, SETTLEMENTS, settleError, type SettlementDef } from '../sha
 import { homeDesign, houseOfShape, HOUSES, shapeForSide } from '../shared/houses';
 import { arrivalDoor, LINK_LABEL, PANEL, type Link } from '../shared/links';
 import { CORRIDOR_SHAPE_ID, corridorAddress, corridorIdFor, corridorLayout } from '../shared/corridor';
-import { COMMON_ROOM_SHAPE_ID, commonRoomIdFor, commonRoomLayout, commonRoomPlace } from '../shared/commonRoom';
+import { BOARD_GAMES, COMMON_ROOM_SHAPE_ID, commonRoomIdFor, commonRoomLayout, commonRoomPlace, commonRoomShape, gameTableFurniture } from '../shared/commonRoom';
 import { ANNEX_KINDS, annexIdFor, annexOf, balconyHome, balconyIdFor, balconyLayout, balconyShape, windowsSeenFrom, type AnnexKind, type SeenWindow } from '../shared/balcony';
-import { floorOf, floorsIn, freeAddress, hasFlats, sameAddress, STARTER_PLACE, type Address } from '../shared/backdrops';
+import { BACKDROPS, floorOf, floorsIn, freeAddress, hasFlats, sameAddress, STARTER_PLACE, type Address, type BackdropId, type NeighbourBalcony } from '../shared/backdrops';
 import type { Access, ChatMessage, DirectoryEntry, Occupant, PlacedItem, RoomLayout, RoomRecord, RoomShape, Rot } from '../shared/types';
-import { answerQuiz, markPlaySeen, playerQuizResults, quizList, seedPlaySeen, settleRewards, startQuiz, stripKeepsakes, submitPersona, type LostKeepsakes } from './activities';
-import { GAME_HANDLERS, GAME_OPS, releasePlayer, sweepSessions, type GameOp, type Player } from './minigames';
+import { answerQuiz, markPlaySeen, playerQuizResults, previewPersona, quizList, releaseQuiz, seedPlaySeen, settleRewards, startQuiz, stripKeepsakes, submitPersona, sweepQuizzes, type LostKeepsakes } from './activities';
+import { BoardGameError, GAME_HANDLERS, GAME_OPS, goTables, goView, releasePlayer, reversiTables, sweepSessions, type GameOp, type Player } from './minigames';
+import type { BoardGameId, BoardLocation, RoomBoards } from '../shared/boardGame';
 import { buy, takeItem, addItem, toProfile, giveBack, buyBack } from './economy';
 import { limits } from './ratelimit';
 import type { Store, UserRow } from './store';
+import { defaultLocationFolder, readLocationLayout, writeLocationLayout } from './locationLayouts';
 
 class GameError extends Error {}
 const err = (msg: string): never => { throw new GameError(msg); };
@@ -39,6 +45,8 @@ interface Client {
   user: UserRow;
   roomId: string | null;
   blocked: Set<string>;
+  corridorLinks?: string;
+  locationDraft?: LiveRoom;
 }
 
 interface LiveOccupant {
@@ -71,6 +79,8 @@ export class Game {
   /** Hooks run once a second with the live (occupied) rooms. Weather uses it; pets can too. */
   readonly onTick: ((now: number, rooms: Map<string, LiveRoom>) => void)[] = [];
   private ticker: ReturnType<typeof setInterval>;
+  private reversi: ReturnType<typeof reversiTables>;
+  private go: ReturnType<typeof goTables>;
   private weatherSince = 0;
   private nextStrike = 0;
   /** One snowman per outdoor room while the snow lasts (shared/snowman.ts). Not saved. */
@@ -84,13 +94,43 @@ export class Game {
     return this.groundCache.ground;
   };
 
-  constructor(private store: Store, private weather: WeatherOptions = { seed: 'pebble-court' }) {
+  constructor(private store: Store, private weather: WeatherOptions = { seed: 'pebble-court' },
+    private locationFolder = defaultLocationFolder) {
+    const changed = (game: 'Reversi' | 'Go', event: 'reversi.changed' | 'go.changed') => (roomId: string, winner?: UserRow) => {
+      if (winner) {
+        const player = this.clients.get(winner.id);
+        if (player) {
+          this.send(player, { t: 'profile', profile: toProfile(winner) });
+          this.send(player, { t: 'notice', text: `You earned a ${game} Board for your first win!`, tone: 'good' });
+        }
+      }
+      const room = this.rooms.get(roomId);
+      if (room) {
+        this.broadcast(room, { t: event, roomId });
+        this.pushBoards(room);
+      }
+    };
+    this.reversi = reversiTables(store, changed('Reversi', 'reversi.changed'));
+    this.go = goTables(store, changed('Go', 'go.changed'));
+    this.onTick.push(now => { this.reversi.sweep(now); this.go.sweep(now); });
     for (const [id, layout] of Object.entries(PUBLIC_LAYOUTS)) this.ensurePublicRoom(id, layout);
     for (const s of SETTLEMENTS) this.ensureCommonRoom(s);
     this.assignAddresses();
     this.onTick.push((now) => this.weatherTick(now));
     this.onTick.push((now) => sweepSessions(now)); // release minigames whose player went quiet
+    this.onTick.push(sweepQuizzes);
     this.onTick.push((now) => this.snowmanTick(now));
+    this.onTick.push(() => {
+      for (const c of this.clients.values()) {
+        const room = c.roomId ? this.rooms.get(c.roomId) : undefined;
+        if (room?.record.kind !== 'corridor') continue;
+        const links = this.linksFor(c, room);
+        const key = JSON.stringify(links);
+        if (c.corridorLinks === key) continue;
+        c.corridorLinks = key;
+        this.send(c, { t: 'room.links', roomId: room.record.id, links });
+      }
+    });
     this.onTick.push((now, rooms) => {
       for (const r of rooms.values()) if (r.occupants.size) r.pets.update(r.shape, r.record.layout, now, false, motion =>
         this.broadcast(r, { t: motion.path.length ? 'pet.move' : 'pet.idle', roomId: r.record.id, motion }));
@@ -109,19 +149,47 @@ export class Game {
   /** Every place's Common Room, the social space its residents share (shared/commonRoom.ts). */
   private ensureCommonRoom(place: SettlementDef) {
     const id = commonRoomIdFor(place.id);
-    if (this.store.room(id)) return;
+    const saved = this.store.room(id);
+    const designed = readLocationLayout(this.locationFolder, id);
+    if (saved) {
+      if (designed) {
+        this.store.saveRoom({ ...saved, layout: { ...designed, pets: saved.layout.pets } });
+        return;
+      }
+      const retired = new Set(['cr-brass-lantern-6-3', 'cr-reversi-board-6-3', 'cr-go-board-6-6', 'cr-stump-table-6-3', 'cr-stump-table-6-6']);
+      const items = saved.layout.items.filter(item => !retired.has(item.uid));
+      let changed = items.length !== saved.layout.items.length;
+      saved.layout.items = items;
+      for (const item of gameTableFurniture()) {
+        if (saved.layout.items.some(existing => existing.uid === item.uid)) continue;
+        if (!checkFloor(commonRoomShape, saved.layout, item).ok) continue;
+        saved.layout.items.push(item);
+        changed = true;
+      }
+      if (changed) this.store.saveRoom(saved);
+      return;
+    }
     this.store.saveRoom({
       id, kind: 'public', ownerId: null, ownerName: 'Everyone', name: `${place.name} Common Room`,
-      shape: COMMON_ROOM_SHAPE_ID, access: 'open', layout: commonRoomLayout(), createdAt: Date.now(),
+      shape: COMMON_ROOM_SHAPE_ID, access: 'open', layout: designed ?? commonRoomLayout(), createdAt: Date.now(),
       address: { place: place.id, building: 0, bay: 0 },
     });
   }
 
   private ensurePublicRoom(id: string, layout: () => RoomRecord['layout']) {
-    if (this.store.room(id)) return;
+    // Nobody owns a shared place, so its layout and address come from the code each start:
+    // a redesign reaches every server.
+    const was = this.store.room(id);
+    const designed = readLocationLayout(this.locationFolder, id) ?? layout();
+    if (was) {
+      const fresh = { ...was, layout: { ...designed, pets: was.layout.pets }, ...(PUBLIC_ADDRESS[id] ? { address: PUBLIC_ADDRESS[id] } : {}) };
+      if (JSON.stringify(fresh) !== JSON.stringify(was)) this.store.saveRoom(fresh);
+      return;
+    }
     this.store.saveRoom({
       id, kind: 'public', ownerId: null, ownerName: 'Everyone', name: SHAPES[id].name,
-      shape: id, access: 'open', layout: layout(), createdAt: Date.now(),
+      shape: id, access: 'open', layout: designed, createdAt: Date.now(),
+      ...(PUBLIC_ADDRESS[id] ? { address: PUBLIC_ADDRESS[id] } : {}),
     });
   }
 
@@ -153,7 +221,9 @@ export class Game {
   connect(ws: WebSocket, user: UserRow) {
     const old = this.clients.get(user.id);
     if (old) {
-      this.leaveRoom(old);
+      this.leaveRoom(old, true);
+      releasePlayer(user.id);
+      releaseQuiz(user.id);
       old.ws.close(4000, 'Signed in elsewhere');
     }
     const c: Client = { ws, user, roomId: null, blocked: new Set(this.store.blocked(user.id)) };
@@ -175,6 +245,7 @@ export class Game {
       try {
         const msg = JSON.parse(String(raw));
         id = Number(msg.id) || 0;
+        if (this.clients.get(user.id) !== c) err('Signed in elsewhere');
         if (!limits.any.take(`any:${user.id}`)) err('Slow down a little');
         const op = String(msg.op);
         // Own properties only, so names like "constructor" can't reach inherited functions.
@@ -183,15 +254,16 @@ export class Game {
         const data = await handler(c, msg.p ?? {});
         ws.send(JSON.stringify({ t: 'res', id, ok: true, data }));
       } catch (e) {
-        const message = e instanceof GameError ? e.message : 'Something went wrong';
-        if (!(e instanceof GameError)) console.error('[game]', e);
-        ws.send(JSON.stringify({ t: 'res', id, ok: false, error: message }));
+        const expected = e instanceof GameError || e instanceof BoardGameError;
+        if (!expected) console.error('[game]', e);
+        if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: 'res', id, ok: false, error: expected ? e.message : 'Something went wrong' }));
       }
     });
     ws.on('close', () => {
       if (this.clients.get(user.id) !== c) return;
       releasePlayer(user.id); // games in progress are abandoned, unpaid
-      this.leaveRoom(c);
+      releaseQuiz(user.id);
+      this.leaveRoom(c, true);
       this.clients.delete(user.id);
     });
   }
@@ -228,6 +300,7 @@ export class Game {
 
   // ------------------------------------------------------------ rooms
   private loadRoom(id: string): LiveRoom | null {
+    if (!this.supportsRoom(id)) return null;
     let room = this.rooms.get(id);
     if (room) return room;
     const record = this.store.room(id) ?? this.newAnnex(id) ?? this.newCorridor(id);
@@ -236,11 +309,19 @@ export class Game {
     const shape = SHAPES[record.shape];
     if (!shape) return null;
     this.fitLayout(record, shape);
+    if (record.kind === 'apartment' && record.ownerId && this.store.creative.brass(record.ownerId)) record.layout.standBrass = true;
     this.retireBalcony(record);
     room = { record, shape, occupants: new Map(), pets: new RoomPets() };
     room.pets.update(shape, record.layout, Date.now(), true, () => {});
     this.rooms.set(id, room);
     return room;
+  }
+
+  private supportsRoom(id: string): boolean {
+    const annex = annexOf(id);
+    if (!annex) return true;
+    const home = this.rooms.get(annex.home)?.record ?? this.store.room(annex.home);
+    return !!home && home.kind === 'apartment' && !!this.annexShape(home, annex.kind);
   }
 
   // ------------------------------------------------------------ addresses
@@ -365,12 +446,7 @@ export class Game {
 
   /** May this player go into a home? The same rules as accessError, short of loading it. */
   private homeOpenTo(c: Client, r: RoomRecord): boolean {
-    if (r.ownerId === c.user.id) return true;
-    if (r.ownerId && this.store.blocked(r.ownerId).includes(c.user.id)) return false;
-    if ((this.bans.get(`${r.id}:${c.user.id}`) ?? 0) > Date.now()) return false;
-    if (r.access === 'locked') return false;
-    if (r.access === 'friends') return !!r.ownerId && this.store.areFriends(r.ownerId, c.user.id);
-    return true;
+    return this.visitError(c, r) === null;
   }
 
   /** Every home has a balcony, made the first time anyone steps out onto it. */
@@ -423,7 +499,7 @@ export class Game {
 
   private currentRoom(c: Client): LiveRoom {
     const room = c.roomId ? this.rooms.get(c.roomId) : null;
-    if (!room) err('You are not in a room');
+    if (!room) err('Step into a room first');
     return room!;
   }
 
@@ -433,16 +509,131 @@ export class Game {
     return room;
   }
 
+  private locationEditor(c: Client) {
+    return c.user.username.toLowerCase() === 'acre';
+  }
+
+  private locationEditable(record: RoomRecord) {
+    return record.kind === 'public' && !record.ownerId &&
+      (Object.hasOwn(PUBLIC_LAYOUTS, record.id) || commonRoomIdFor(record.address?.place ?? '') === record.id);
+  }
+
+  private editRoom(c: Client) {
+    return c.locationDraft?.record.id === c.roomId && this.locationEditor(c) ? c.locationDraft : this.ownRoom(c);
+  }
+
+  private saveEdit(c: Client, room: LiveRoom) {
+    if (room !== c.locationDraft) { this.saveLayout(room); return; }
+    this.send(c, { t: 'room.layout', roomId: room.record.id, layout: room.record.layout, pets: [...room.pets.motions.values()] });
+  }
+
+  private checkLocationRoutes(room: LiveRoom, layout: RoomLayout) {
+    const blocked = blockedTiles(room.shape, layout);
+    const { x, z } = room.shape.door;
+    const start: [number, number] = [x, z];
+    const targets = doorways(room.shape).map((door): [number, number] => [door.x, door.z]);
+    if (SHOP_BY_ROOM.has(room.record.id)) targets.push([SHOP_COUNTER_TILE.x, SHOP_COUNTER_TILE.z + 1]);
+    if (targets.some(tile => !findPath(room.shape, blocked, start, tile))) err('Keep a clear route between the doors and the shop counter');
+    const before = blockedTiles(room.shape, room.record.layout);
+    for (const occupant of room.occupants.values()) {
+      const tile = this.tileNow(occupant).join(',');
+      if (blocked.has(tile) && !before.has(tile)) err('Someone is standing where a new piece goes');
+    }
+  }
+
+  private creativeRoom(c: Client, id: string, ownerOnly = false) {
+    const room = this.currentRoom(c);
+    if (room.record.id !== id || !room.record.ownerId) return err('Visit the home first');
+    const owner = room.record.ownerId;
+    if (ownerOnly && owner !== c.user.id) return err('Only the resident can change this');
+    const reason = this.visitError(c, room.record);
+    if (reason || c.blocked.has(owner)) return err(reason ?? 'This home is unavailable');
+    return { room, owner };
+  }
+
+  private moderator(c: Client) {
+    return (process.env.CREATIVE_MODERATORS ?? '').split(',').map(id => id.trim()).includes(c.user.id);
+  }
+
+  private workRoom(c: Client, id: string, ownerOnly = false) {
+    const view = this.creativeRoom(c, id, ownerOnly);
+    if (view.room.record.kind !== 'apartment') return err('The work stand is in the main home');
+    return view;
+  }
+
+  private readStand(c: Client, room: LiveRoom, owner: string) {
+    return this.store.creative.stand(c.user.id, owner, room.record.ownerName, this.moderator(c));
+  }
+
+  private workChanged(room: LiveRoom) {
+    this.broadcast(room, { t: 'work.changed', roomId: room.record.id });
+  }
+
+  private publishableArt(owner: string, ref: ArtRevision | undefined, def?: string) {
+    const art = ref && typeof ref.id === 'string' ? this.store.creative.design(owner, ref.id) : undefined;
+    if (!art || art.revision !== ref?.revision || (def && ART_DISPLAY[art.kind] !== def)) return err('Choose a saved design that fits this display');
+    if (this.store.creative.removed(owner, art)) return err('A moderator removed this design, so it can’t go on display');
+    return art;
+  }
+
+  private creativeWrite(c: Client) {
+    if (!limits.edit.take(`creative:${c.user.id}`)) err('Slow down');
+  }
+
+  private reportCreative(c: Client, room: LiveRoom, owner: string, reason: string, revision: string, evidence: unknown) {
+    if (c.user.id === owner) return err('This is your own work');
+    if (!limits.social.take(`creative-report:${c.user.id}`)) return err('Try again in a moment');
+    this.store.report({ reporterId: c.user.id, targetId: owner, roomId: room.record.id,
+      reason, messageId: revision, text: JSON.stringify(evidence) });
+    return { ok: true as const };
+  }
+
+  /** Delete a design (no `removed`), or take down a moderated revision of it (`removed`), clearing it from every display. */
+  private clearArt(owner: string, id: string, removed?: PixelArt) {
+    const matches = (art: { id: string; revision: string }) => art.id === id && (!removed || art.revision === removed.revision);
+    const changed: RoomRecord[] = [];
+    this.store.creative.transaction(() => {
+      if (!removed) this.store.creative.deleteDesign(owner, id);
+      else this.store.creative.removeRevision(owner, removed);
+      const featured = this.store.creative.cards(owner).find(card => card.id === 'art');
+      if (featured?.id === 'art' && matches(featured.art)) this.store.creative.setCard(owner, 'art', null);
+      for (const record of this.store.allRooms()) {
+        if (record.ownerId !== owner) continue;
+        const displays = [...record.layout.items, ...record.layout.wallItems].filter(item => item.art && matches(item.art));
+        if (!displays.length) continue;
+        for (const item of displays) delete item.art;
+        this.store.saveRoom(record);
+        changed.push(record);
+      }
+    });
+    for (const record of changed) {
+      const live = this.rooms.get(record.id);
+      if (live) {
+        live.record.layout = record.layout;
+        this.saveLayout(live, true);
+      }
+    }
+    const home = this.store.userById(owner)?.data.apartmentId;
+    const liveHome = home && this.rooms.get(home);
+    if (liveHome) this.workChanged(liveHome);
+  }
+
   private accessError(c: Client, room: LiveRoom): string | null {
-    const r = this.gateRecord(room.record);
+    const reason = this.visitError(c, room.record);
+    if (reason) return reason;
+    if (room.record.ownerId !== c.user.id && !room.occupants.has(c.user.id) && room.occupants.size >= room.shape.capacity) return 'That room is full';
+    return null;
+  }
+
+  private visitError(c: Client, record: RoomRecord, blockedBy?: Set<string>, friends?: Set<string>): string | null {
+    const r = this.gateRecord(record);
     if (r.ownerId === c.user.id) return null;
-    if (r.ownerId && this.store.blocked(r.ownerId).includes(c.user.id)) return "You can't visit this apartment";
+    if (r.ownerId && (blockedBy ? blockedBy.has(r.ownerId) : this.store.blocked(r.ownerId).includes(c.user.id))) return 'You can’t visit this home';
     // Being asked to leave a home or its balcony keeps you out of both for a while.
-    const ban = Math.max(this.bans.get(`${r.id}:${c.user.id}`) ?? 0, this.bans.get(`${room.record.id}:${c.user.id}`) ?? 0);
+    const ban = this.bans.get(`${r.id}:${c.user.id}`) ?? 0;
     if (ban > Date.now()) return 'You were asked to leave. Try again a bit later.';
-    if (r.access === 'locked') return `${r.ownerName}'s apartment is locked`;
-    if (r.access === 'friends' && (!r.ownerId || !this.store.areFriends(r.ownerId, c.user.id))) return `${r.ownerName}'s apartment is friends only`;
-    if (room.occupants.size >= room.shape.capacity) return 'That room is full';
+    if (r.access === 'locked') return `${r.ownerName}’s home is locked`;
+    if (r.access === 'friends' && (!r.ownerId || !(friends ? friends.has(r.ownerId) : this.store.areFriends(r.ownerId, c.user.id)))) return `${r.ownerName}’s home is friends only`;
     return null;
   }
 
@@ -462,6 +653,61 @@ export class Game {
   private tileNow(o: LiveOccupant): [number, number] {
     const pos = positionAlong(o.from, o.path, WALK_SPEED, Date.now() - o.start);
     return pos.done ? pos.tile : pos.next!;
+  }
+
+  private boardChair(o: LiveOccupant | undefined, settled = true) {
+    if (o?.state !== 'sit' || !o.sit) return null;
+    if (settled && !positionAlong(o.from, o.path, WALK_SPEED, Date.now() - o.start).done) return null;
+    return o.path.at(-1) ?? o.from;
+  }
+
+  private boardMatches(roomId: string) {
+    return BOARD_GAMES.flatMap(game => this[game].inRoom(roomId).map(match => ({ game, match })));
+  }
+
+  private roomBoards(room: LiveRoom): RoomBoards {
+    const boards = new Map<string, RoomBoards[number]>();
+    for (const { game, match } of this.boardMatches(room.record.id)) {
+      if (!room.record.layout.items.some(item => item.uid === match.tableId)) continue;
+      if (match.phase === 'finished' && (boards.has(match.tableId) || !match.seats.some(seat =>
+        this.boardChair(room.occupants.get(seat.id), false)?.toString() === seat.chair.toString()))) continue;
+      boards.set(match.tableId, { game, tableId: match.tableId, board: match.board, tile: match.tile, phase: match.phase });
+    }
+    return [...boards.values()];
+  }
+
+  private pushBoards(room: LiveRoom) {
+    this.broadcast(room, { t: 'boardGames', roomId: room.record.id, boards: this.roomBoards(room) });
+  }
+
+  private leaveBoardChair(room: LiveRoom, userId: string, chair: [number, number] | null, next?: [number, number] | null) {
+    if (!chair || chair.toString() === next?.toString()) return;
+    this.departBoardGames(room, userId, false);
+  }
+
+  private departBoardGames(room: LiveRoom, userId: string, disconnected: boolean) {
+    const matches = this.boardMatches(room.record.id).filter(({ match }) => match.seats.some(seat => seat.id === userId));
+    for (const { game, match } of matches) this[game].depart(match, userId, disconnected);
+    if (matches.length) this.pushBoards(room);
+  }
+
+  private boardLocation(c: Client, location: BoardLocation) {
+    const room = location.roomId === c.roomId && this.rooms.get(location.roomId);
+    const table = room && room.record.layout.items.find(item => item.uid === location.tableId && FURNITURE[item.def]?.table);
+    if (!room || !table) return err('That table is unavailable');
+    return { room, table };
+  }
+
+  private requireBoardChair(room: LiveRoom, table: PlacedItem, userId: string) {
+    const chair = this.boardChair(room.occupants.get(userId));
+    const tile = chair && boardTableTile(room.shape, room.record.layout, table, chair);
+    if (!chair || !tile) return err('Sit next to this table first');
+    return { chair, tile };
+  }
+
+  private boardOpponentPresent(room: LiveRoom, table: PlacedItem, userId: string, expected: [number, number]) {
+    const chair = this.boardChair(room.occupants.get(userId));
+    return !!chair && chair.toString() === expected.toString() && !!boardTableTile(room.shape, room.record.layout, table, chair);
   }
 
   /** Tiles nobody can walk onto: furniture, plus the room's snowman. */
@@ -510,12 +756,14 @@ export class Game {
     return spots[0] ?? null;
   }
 
-  private leaveRoom(c: Client) {
+  private leaveRoom(c: Client, disconnected = false) {
+    c.locationDraft = undefined;
     if (!c.roomId) return;
     const room = this.rooms.get(c.roomId);
     c.roomId = null;
     if (!room) return;
     room.occupants.delete(c.user.id);
+    this.departBoardGames(room, c.user.id, disconnected);
     this.broadcast(room, { t: 'presence.leave', userId: c.user.id });
     if (room.occupants.size === 0) this.rooms.delete(room.record.id);
   }
@@ -530,6 +778,7 @@ export class Game {
     const r = room!;
     // You come in through the door that leads back where you came from, or the front door.
     const links = this.linksFor(c, r);
+    c.corridorLinks = r.record.kind === 'corridor' ? JSON.stringify(links) : undefined;
     const door = arrivalDoor(links, cameFrom, r.shape.door);
     const occ: LiveOccupant = { userId: c.user.id, from: [door.x, door.z], path: [], start: Date.now(), facing: 0, state: 'stand' };
     // Step one tile in from the door so arrivals don't stack in the doorway.
@@ -539,9 +788,43 @@ export class Game {
     if (step) occ.path = step;
     r.occupants.set(c.user.id, occ);
     c.roomId = r.record.id;
+    for (const { game, match } of this.boardMatches(roomId)) {
+      if (match.phase === 'playing') {
+        const tile = match.seats.find(seat => seat.id === c.user.id)?.chair;
+        if (!tile) continue;
+        this[game].sweep(Date.now());
+        if (this[game].get(match)?.phase !== 'playing') continue;
+        const seat = seatAt(r.record.layout, ...tile);
+        const table = r.record.layout.items.find(item => item.uid === match.tableId);
+        if (!seat || !table || !boardTableTile(r.shape, r.record.layout, table, tile)) {
+          this[game].depart(match, c.user.id, false);
+          continue;
+        }
+        Object.assign(occ, { from: tile, path: [], state: 'sit', facing: seat.facing, sit: { y: seat.y, facing: seat.facing } });
+        this[game].arrive(match, c.user.id);
+      }
+    }
     this.broadcast(r, { t: 'presence.join', occupant: this.occupantView(r, occ) }, (o) => o !== c);
     const visible = [...r.occupants.values()].map((o) => this.occupantView(r, o));
-    return { room: r.record, pets: [...r.pets.motions.values()], occupants: visible, you: c.user.id, serverTime: Date.now(), weather: weatherAt(Date.now(), this.weather), snowman: this.snowmen.get(r.record.id) ?? null, windows: this.balconyWindows(r.record.id), links };
+    return { room: r.record, pets: [...r.pets.motions.values()], occupants: visible, you: c.user.id, serverTime: Date.now(), weather: weatherAt(Date.now(), this.weather), snowman: this.snowmen.get(r.record.id) ?? null, windows: this.balconyWindows(r.record.id), links,
+      boardGames: this.roomBoards(r),
+      ...(r.shape.backdrop && BACKDROPS[r.shape.backdrop as BackdropId]?.enclosed ? { neighbours: this.courtNeighbours(r.record) } : {}) };
+  }
+
+  /** The balconies that look down into a block's yard: its back flats in the buildings that
+   *  make up its four wings, each as its owner has set it out. Empty balconies are left out. */
+  private courtNeighbours(court: RoomRecord): NeighbourBalcony[] {
+    const place = court.address?.place;
+    if (!place) return [];
+    const out: NeighbourBalcony[] = [];
+    for (const { id, address } of this.store.addressesIn(place)) {
+      if (address.side !== 'back' || address.building > 3) continue;
+      const balconyId = balconyIdFor(id);
+      const balcony = this.rooms.get(balconyId)?.record ?? this.store.room(balconyId);
+      if (!balcony?.layout.items.length) continue;
+      out.push({ building: address.building, bay: address.bay, floor: floorOf(address), items: balcony.layout.items.slice(0, 40) });
+    }
+    return out;
   }
 
   /** Where this room's doors lead, for this player (shared/links.ts). */
@@ -552,7 +835,12 @@ export class Game {
       const kind = door.to ?? (r.record.kind === 'apartment' ? 'out' : null);
       if (!kind) continue;
       const link = (to: string, label = LINK_LABEL[kind], locked = false) => out.push({ door, to, kind, label, ...(locked ? { locked } : {}) });
-      if (kind === 'out' || kind === 'lift') link(PANEL);
+      if (kind === 'out' || kind === 'lift') link(PANEL, door.threshold ? 'Leave street' : LINK_LABEL[kind]);
+      else if ((kind === 'building' || kind === 'street') && door.target) {
+        const target = SHAPES[door.target];
+        if (target) link(target.id, kind === 'building' ? target.name : `Back to ${target.name}`);
+      }
+      else if ((kind === 'upstairs' || kind === 'downstairs') && door.target && SHAPES[door.target]) link(door.target);
       else if (kind === 'balcony' && home) link(balconyIdFor(home));
       else if ((kind === 'garden' || kind === 'upstairs') && home) link(annexIdFor(home, kind));
       else if (kind === 'downstairs' && home) link(home);
@@ -601,6 +889,14 @@ export class Game {
         this.broadcast(room, { t: 'avatar.emote', userId: o.userId, kind: 'stand' });
       }
     }
+    for (const { game, match } of this.boardMatches(room.record.id)) {
+      if (match.phase === 'finished') continue;
+      const table = room.record.layout.items.find(item => item.uid === match.tableId);
+      if (table && cells(FURNITURE[table.def], table.x, table.z, table.rot).some(tile => tile.toString() === match.tile.toString())
+        && match.seats.every(({ chair }) => seatAt(room.record.layout, ...chair) && boardTableTile(room.shape, room.record.layout, table, chair))) continue;
+      for (const seat of match.seats) this[game].depart(match, seat.id, false);
+    }
+    this.pushBoards(room);
   }
 
   private transferPet(c: Client, room: LiveRoom, pets: NonNullable<RoomRecord['layout']['pets']>, def: string, pickup: boolean) {
@@ -659,13 +955,183 @@ export class Game {
 
   // ------------------------------------------------------------ handlers
   handlers: { [O in Op]: Handler<O> } = {
-    'room.enter': (c, { roomId }) => this.enter(c, String(roomId)),
+    'work.read': (c, { roomId }) => {
+      const { room, owner } = this.workRoom(c, roomId);
+      return this.readStand(c, room, owner);
+    },
+    'work.kudos': c => this.store.creative.allowance(c.user.id),
+    'work.link': (c, { roomId, provider, input, caption }) => {
+      const { room, owner } = this.workRoom(c, roomId, true);
+      this.creativeWrite(c);
+      if (provider !== 'twitter' && provider !== 'substack') return err('Choose a supported site');
+      if (input === '') this.store.creative.setCard(owner, provider, null);
+      else {
+        if (this.store.creative.suspended(owner)) return err('Posting at this stand is suspended');
+        const url = workUrl(provider, input);
+        if (!url || typeof caption !== 'string' || caption.length > 160) return err('Enter a supported profile or publication and a short caption');
+        this.store.creative.setCard(owner, provider, { id: provider, revision: randomUUID(), url, caption: filterText(caption.trim()).text });
+      }
+      this.workChanged(room);
+      return this.readStand(c, room, owner);
+    },
+    'work.feature': (c, { roomId, id, revision }) => {
+      const { room, owner } = this.workRoom(c, roomId, true);
+      this.creativeWrite(c);
+      if (id === null) this.store.creative.setCard(owner, 'art', null);
+      else {
+        if (this.store.creative.suspended(owner)) return err('Posting at this stand is suspended');
+        const art = this.publishableArt(owner, { id, revision: revision ?? '' });
+        this.store.creative.setCard(owner, 'art', { id: 'art', revision: randomUUID(), art });
+      }
+      this.workChanged(room);
+      return this.readStand(c, room, owner);
+    },
+    'work.give': (c, { roomId, card, revision, requestId }) => {
+      const { room, owner } = this.workRoom(c, roomId);
+      this.creativeWrite(c);
+      if (typeof requestId !== 'string' || !/^[a-z0-9-]{16,64}$/i.test(requestId)) return err('Invalid gift request');
+      const problem = this.store.creative.give(c.user.id, owner, card, revision, requestId);
+      if (problem) return err(problem);
+      const maker = this.clients.get(owner);
+      if (maker?.roomId === room.record.id) this.send(maker, { t: 'work.changed', roomId });
+      return this.readStand(c, room, owner);
+    },
+    'work.redeem': (c, { roomId }) => {
+      const { room, owner } = this.workRoom(c, roomId, true);
+      this.creativeWrite(c);
+      if (!this.store.creative.redeem(owner)) return err('You need more earned Kudos');
+      if (!room.record.layout.standBrass) {
+        room.record.layout.standBrass = true;
+        this.saveLayout(room);
+      }
+      return this.readStand(c, room, owner);
+    },
+    'work.report': (c, { roomId, card, revision }) => {
+      const { room, owner } = this.workRoom(c, roomId);
+      const evidence = this.store.creative.cards(owner).find(entry => entry.id === card && entry.revision === revision);
+      if (!evidence) return err('That card has changed');
+      return this.reportCreative(c, room, owner, 'work-card', revision, evidence);
+    },
+    'work.moderate': (c, { roomId, card, revision, suspend }) => {
+      if (!this.moderator(c)) return err('Moderator access required');
+      const { room, owner } = this.workRoom(c, roomId);
+      const entry = this.store.creative.cards(owner).find(entry => entry.id === card && entry.revision === revision);
+      if (!entry) return err('That card has changed');
+      if (suspend === true) this.store.creative.transaction(() => this.store.creative.suspend(owner));
+      else if (entry.id === 'art') this.clearArt(owner, entry.art.id, entry.art);
+      else this.store.creative.setCard(owner, card, null);
+      this.workChanged(room);
+      return this.readStand(c, room, owner);
+    },
+    'paint.list': c => this.store.creative.designs(c.user.id),
+    'paint.canModerate': c => this.moderator(c),
+    'paint.save': (c, { id, expected, kind, title, pixels }) => {
+      this.creativeWrite(c);
+      if (!validPixels(kind, pixels) || typeof title !== 'string' || title.length > 48
+        || (id !== undefined && typeof id !== 'string')) return err('Invalid drawing');
+      const art = this.store.creative.saveDesign(c.user.id, {
+        version: 1, kind, title: filterText(title.trim()).text || (kind === 'picture' ? 'Picture' : 'Pattern'), pixels,
+      }, id, expected);
+      return art ?? err(id ? 'This draft changed elsewhere. Save as a copy to keep these edits.' : 'Your design library is full');
+    },
+    'paint.delete': (c, { id, revision }) => {
+      this.creativeWrite(c);
+      const art = typeof id === 'string' ? this.store.creative.design(c.user.id, id) : undefined;
+      if (!art || art.revision !== revision) return err('That design has changed');
+      this.clearArt(c.user.id, id);
+      return { ok: true };
+    },
+    'paint.supplies': c => {
+      if (!c.user.data.paintSupplies) {
+        const data = structuredClone(c.user.data);
+        data.paintSupplies = true;
+        for (const def of Object.values(ART_DISPLAY)) addItem(data, def);
+        this.store.saveUserData(c.user.id, data);
+        c.user.data = data;
+        this.send(c, { t: 'profile', profile: toProfile(c.user) });
+      }
+      return toProfile(c.user);
+    },
+    'paint.display': (c, { roomId, uid, id, revision }) => {
+      this.creativeWrite(c);
+      const { room, owner } = this.creativeRoom(c, roomId, true);
+      const item = [...room.record.layout.items, ...room.record.layout.wallItems].find(item => item.uid === uid);
+      if (!item || !Object.values<string>(ART_DISPLAY).includes(item.def)) return err('Place a Pixel Frame or Pixel Rug first');
+      if (id === null) delete item.art;
+      else {
+        item.art = this.publishableArt(owner, { id, revision: revision ?? '' }, item.def);
+      }
+      this.saveLayout(room);
+      return { ok: true };
+    },
+    'paint.report': (c, { roomId, uid, revision }) => {
+      const { room, owner } = this.creativeRoom(c, roomId);
+      const art = [...room.record.layout.items, ...room.record.layout.wallItems].find(item => item.uid === uid)?.art;
+      if (!art || art.revision !== revision) return err('That display has changed');
+      return this.reportCreative(c, room, owner, 'pixel-display', revision, art);
+    },
+    'paint.moderate': (c, { roomId, uid, revision }) => {
+      if (!this.moderator(c)) return err('Moderator access required');
+      const { room, owner } = this.creativeRoom(c, roomId);
+      const art = [...room.record.layout.items, ...room.record.layout.wallItems].find(item => item.uid === uid)?.art;
+      if (!art || art.revision !== revision) return err('That display has changed');
+      this.clearArt(owner, art.id, art);
+      return { ok: true };
+    },
+    'room.enter': (c, { roomId, via }) => {
+      if (via) {
+        const source = this.currentRoom(c);
+        if (source.record.id !== via.from) return err('You have already left that room');
+        const link = this.linksFor(c, source).find((entry) => entry.door?.wall === via.wall && entry.door.u === via.u);
+        if (!link || link.to !== roomId || !link.to) return err('That door no longer leads there');
+      }
+      const snap = this.enter(c, String(roomId));
+      c.locationDraft = undefined;
+      return snap;
+    },
+
+    'debug.locations': c => {
+      if (!this.locationEditor(c)) return null;
+      return this.store.allRooms().filter(record => this.locationEditable(record)).map(record => ({
+        id: record.id, name: record.name,
+        place: SETTLEMENT[PUBLIC_PLACE[record.id] ?? record.address?.place ?? STARTER_PLACE]?.name ?? '',
+      }));
+    },
+
+    'debug.editLocation': (c, { roomId }) => {
+      if (!this.locationEditor(c)) return err('Only Acre can edit locations');
+      const record = typeof roomId === 'string' ? this.store.room(roomId) : null;
+      if (!record || !this.locationEditable(record)) return err('Choose a shared location');
+      const snapshot = this.enter(c, record.id);
+      const live = this.currentRoom(c);
+      c.locationDraft = { ...live, record: structuredClone(live.record) };
+      return { ...snapshot, room: c.locationDraft.record };
+    },
+
+    'debug.saveLocation': (c, { roomId }) => {
+      if (!this.locationEditor(c)) return err('Only Acre can edit locations');
+      const live = this.currentRoom(c), draft = c.locationDraft;
+      if (!draft || roomId !== live.record.id || roomId !== draft.record.id) return err('Open this location in the editor first');
+      this.checkLocationRoutes(live, draft.record.layout);
+      const { pets: _pets, ...design } = draft.record.layout;
+      let path: string;
+      try { path = writeLocationLayout(this.locationFolder, live.record.id, design); }
+      catch (error) {
+        console.error('[location layout]', error);
+        return err('Could not save the location to the project folder. Your draft is still open.');
+      }
+      live.record.layout = { ...design, pets: live.record.layout.pets };
+      this.saveLayout(live);
+      c.locationDraft = undefined;
+      return { path };
+    },
 
     'room.directory': (c) => {
       const friends = new Set(this.store.friendIds(c.user.id));
+      const blockedBy = new Set(this.store.blockedBy(c.user.id));
       // Only homes and shared spaces are listed: a home's other rooms and corridors are
       // reached through a door.
-      const rooms = this.store.allRooms().filter((r) => r.kind === 'apartment' || r.kind === 'public');
+      const rooms = this.store.allRooms().filter((r) => r.kind === 'apartment' || (r.kind === 'public' && !VILLAGE_INTERIOR_IDS.has(r.id)));
       // Each room's place on the region map: a home is where its owner lives.
       const lives = this.store.settlementsOf(rooms.flatMap((r) => (r.ownerId ? [r.ownerId] : [])));
       const out: DirectoryEntry[] = rooms.map((r) => ({
@@ -673,6 +1139,7 @@ export class Game {
         occupants: this.rooms.get(r.id)?.occupants.size ?? 0,
         isFriend: !!r.ownerId && friends.has(r.ownerId),
         ownerOnline: !!r.ownerId && this.clients.has(r.ownerId),
+        canVisit: !this.visitError(c, r, blockedBy, friends),
         settlement: r.ownerId ? lives[r.ownerId] ?? null : PUBLIC_PLACE[r.id] ?? commonRoomPlace(r.id),
         outdoor: !!SHAPES[r.shape]?.outdoor,
       }));
@@ -686,7 +1153,7 @@ export class Game {
       if (name !== undefined) {
         const n = String(name).trim().slice(0, 32);
         if (n.length < 2) err('Give your room a name of at least two letters');
-        if (filterText(n).flagged) err('Please pick a different name');
+        if (filterText(n).flagged) err('That name isn’t allowed. Try another.');
         room.record.name = n;
       }
       if (access !== undefined) {
@@ -710,14 +1177,28 @@ export class Game {
         seat = seatAt(layout, target[0], target[1]);
         if (!seat) err('Nowhere to sit there');
       }
+      const previous = this.boardChair(o, false);
+      const chair = seat ? target : null;
+      if (chair && adjacentBoardTables(room.shape, layout, chair).length) {
+        const reserved = this.boardMatches(room.record.id).some(({ match }) => match.phase === 'playing'
+          && match.seats.some(player => player.id !== c.user.id && player.chair.toString() === chair.toString()));
+        const occupied = [...room.occupants.values()].some(player => {
+          if (player === o) return false;
+          const other = this.boardChair(player, false);
+          return other?.toString() === chair.toString();
+        });
+        if (occupied || reserved) err('Someone already has that chair');
+      }
       const path = findPath(room.shape, this.blocked(room), from, target, !!seat);
-      if (!path) err("Can't get there");
+      if (!path) err('Can’t get there');
       o.from = from;
       o.path = path!;
       o.start = Date.now();
       o.state = seat ? 'sit' : 'stand';
       o.sit = seat ? { y: seat.y, facing: seat.facing } : undefined;
+      if (seat) o.facing = seat.facing;
       this.broadcast(room, { t: 'avatar.move', userId: c.user.id, from, path: path!, start: o.start, sit: o.sit });
+      this.leaveBoardChair(room, c.user.id, previous, chair);
       return { ok: true as const };
     },
 
@@ -725,7 +1206,7 @@ export class Game {
       const room = this.currentRoom(c);
       const raw = String(text ?? '').slice(0, CHAT_MAX);
       if (!raw.trim()) err('Say something first');
-      if (!limits.chat.take(`chat:${c.user.id}`)) err("You're chatting very fast — take a breath");
+      if (!limits.chat.take(`chat:${c.user.id}`)) err('You’re chatting very fast — take a breath');
       const { text: clean } = filterText(raw);
       const message: ChatMessage = { id: `m${++this.msgSeq}`, userId: c.user.id, name: c.user.username, text: clean, ts: Date.now() };
       this.broadcast(room, { t: 'chat', message }, (o) => !o.blocked.has(c.user.id) && !c.blocked.has(o.user.id));
@@ -737,10 +1218,10 @@ export class Game {
       if (!room.shape.outdoor) err('Snowmen are built outside');
       const now = Date.now();
       if (now - (this.lastRoll.get(c.user.id) ?? 0) < 1500) err('Catch your breath first');
-      if (this.groundNow(now).snow < SNOWMAN.snowToBuild) err("There isn't enough snow settled yet");
+      if (this.groundNow(now).snow < SNOWMAN.snowToBuild) err('There isn’t enough snow settled yet');
       const o = room.occupants.get(c.user.id)!;
       let s = this.snowmen.get(room.record.id);
-      if (s && snowmanDone(s)) err('This snowman is finished. Dress it instead!');
+      if (s && snowmanDone(s)) err('This snowman is finished. Dress it instead.');
       if (!s) {
         const spot = this.snowmanSpot(room, o);
         if (!spot) err('Find an open patch of snow first');
@@ -773,14 +1254,16 @@ export class Game {
       const room = this.currentRoom(c);
       if (!['wave', 'dance', 'stand'].includes(kind)) err('Unknown emote');
       const o = room.occupants.get(c.user.id)!;
+      const previous = this.boardChair(o, false);
       if (kind === 'dance') { o.state = 'dance'; o.sit = undefined; }
       if (kind === 'stand') { o.state = 'stand'; o.sit = undefined; }
       this.broadcast(room, { t: 'avatar.emote', userId: c.user.id, kind });
+      if (kind !== 'wave') this.leaveBoardChair(room, c.user.id, previous);
       return { ok: true as const };
     },
 
     'avatar.update': (c, { avatar }) => {
-      if (!validLook(avatar)) err("That look isn't available");
+      if (!validLook(avatar)) err('That look isn’t available');
       if (!ownsLook(avatar, c.user.data.wardrobe ?? [])) err('Earn that garment before wearing it');
       if (!validGarmentFinishes(avatar, c.user.data.finishes ?? [])) err('That garment finish is unavailable');
       c.user.data.avatar = { ...avatar };
@@ -807,27 +1290,32 @@ export class Game {
     // ---------------------------------------------------------- editing
     'edit.place': (c, p) => {
       if (!limits.edit.take(`edit:${c.user.id}`)) err('Slow down');
-      const room = this.ownRoom(c);
+      const room = this.editRoom(c);
+      const draft = room === c.locationDraft;
       const def = FURNITURE[p.def];
-      if (!def || !c.user.data.inventory[p.def]) err("You don't have one of those to place");
+      if (!Object.hasOwn(FURNITURE, p.def) || (!draft && !c.user.data.inventory[p.def])) err('You don’t have one of those to place');
+      if (draft && p.art !== undefined) err('Personal artwork belongs in your home');
       const cand = { def: p.def, x: p.x, z: p.z, rot: p.rot, parent: p.parent || undefined };
       const check = checkFloor(room.shape, room.record.layout, cand);
       if (check.ok && snowmanInTheWay(this.snowmen.get(room.record.id), def!, p.x, p.z, p.rot as Rot, cand.parent)) err('The snowman is standing there');
       if (!check.ok) err(check.reason);
       if (p.finish !== undefined) this.checkFinish(c, p.def, p.finish);
-      takeItem(c.user.data, p.def);
+      const art = p.art === undefined ? undefined : this.publishableArt(c.user.id, p.art, p.def);
+      if (!draft) takeItem(c.user.data, p.def);
       const item: PlacedItem = { uid: newUid(), def: p.def, x: p.x, z: p.z, rot: p.rot as Rot };
+      if (art) item.art = art;
       if (p.finish) item.finish = p.finish;
       if (cand.parent) item.parent = cand.parent;
       room.record.layout.items.push(item);
-      this.saveUser(c);
-      this.saveLayout(room);
+      if (!draft) this.saveUser(c);
+      this.saveEdit(c, room);
       return item;
     },
 
     'edit.move': (c, p) => {
       if (!limits.edit.take(`edit:${c.user.id}`)) err('Slow down');
-      const room = this.ownRoom(c);
+      const room = this.editRoom(c);
+      if (room === c.locationDraft && fixedLocationItem(room.shape, p.uid)) err('This fixture is part of the location');
       const layout = room.record.layout;
       const it = this.findItem(room, p.uid);
       const cand = { def: it.def, x: p.x, z: p.z, rot: p.rot, parent: p.parent || undefined };
@@ -838,62 +1326,68 @@ export class Game {
       for (const ch of moved) Object.assign(layout.items.find((i) => i.uid === ch.uid)!, ch);
       it.x = p.x; it.z = p.z; it.rot = p.rot as Rot;
       if (cand.parent) it.parent = cand.parent; else delete it.parent;
-      this.saveLayout(room);
+      this.saveEdit(c, room);
       return it;
     },
 
     'edit.pickup': (c, { uid }) => {
-      const room = this.ownRoom(c);
+      const room = this.editRoom(c);
+      if (room === c.locationDraft && fixedLocationItem(room.shape, uid)) err('This fixture is part of the location');
       const layout = room.record.layout;
       const it = this.findItem(room, uid);
       const gone = [it, ...childrenOf(layout, it.uid)];
-      for (const g of gone) addItem(c.user.data, g.def);
+      if (room !== c.locationDraft) for (const g of gone) addItem(c.user.data, g.def);
       layout.items = layout.items.filter((i) => !gone.includes(i));
-      this.saveUser(c);
-      this.saveLayout(room);
+      if (room !== c.locationDraft) this.saveUser(c);
+      this.saveEdit(c, room);
       return { ok: true as const };
     },
 
     'edit.wallPlace': (c, p) => {
       if (!limits.edit.take(`edit:${c.user.id}`)) err('Slow down');
-      const room = this.ownRoom(c);
-      if (!FURNITURE[p.def] || !c.user.data.inventory[p.def]) err("You don't have one of those to place");
+      const room = this.editRoom(c);
+      const draft = room === c.locationDraft;
+      if (!Object.hasOwn(FURNITURE, p.def) || (!draft && !c.user.data.inventory[p.def])) err('You don’t have one of those to place');
+      if (draft && p.art !== undefined) err('Personal artwork belongs in your home');
       const check = checkWall(room.shape, room.record.layout, p, undefined, this.balconyWindows(room.record.id));
       if (!check.ok) err(check.reason);
       if (p.finish !== undefined) this.checkFinish(c, p.def, p.finish);
-      takeItem(c.user.data, p.def);
+      const art = p.art === undefined ? undefined : this.publishableArt(c.user.id, p.art, p.def);
+      if (!draft) takeItem(c.user.data, p.def);
       const item = { uid: newUid(), def: p.def, finish: p.finish, wall: p.wall, u: p.u, v: p.v };
+      if (art) Object.assign(item, { art });
       room.record.layout.wallItems.push(item);
-      this.saveUser(c);
-      this.saveLayout(room);
+      if (!draft) this.saveUser(c);
+      this.saveEdit(c, room);
       return item;
     },
 
     'edit.wallMove': (c, p) => {
       if (!limits.edit.take(`edit:${c.user.id}`)) err('Slow down');
-      const room = this.ownRoom(c);
+      const room = this.editRoom(c);
       const it = room.record.layout.wallItems.find((w) => w.uid === p.uid);
       if (!it) err('That item has gone');
       const check = checkWall(room.shape, room.record.layout, { def: it!.def, wall: p.wall, u: p.u, v: p.v }, it!.uid, this.balconyWindows(room.record.id));
       if (!check.ok) err(check.reason);
       Object.assign(it!, { wall: p.wall, u: p.u, v: p.v });
-      this.saveLayout(room);
+      this.saveEdit(c, room);
       return it!;
     },
 
     'edit.wallPickup': (c, { uid }) => {
-      const room = this.ownRoom(c);
+      const room = this.editRoom(c);
       const it = room.record.layout.wallItems.find((w) => w.uid === uid);
       if (!it) err('That item has gone');
-      addItem(c.user.data, it!.def);
+      if (room !== c.locationDraft) addItem(c.user.data, it!.def);
       room.record.layout.wallItems = room.record.layout.wallItems.filter((w) => w !== it);
-      this.saveUser(c);
-      this.saveLayout(room);
+      if (room !== c.locationDraft) this.saveUser(c);
+      this.saveEdit(c, room);
       return { ok: true as const };
     },
 
     'edit.finish': (c, { uid, finish }) => {
-      const room = this.ownRoom(c);
+      const room = this.editRoom(c);
+      if (room === c.locationDraft && fixedLocationItem(room.shape, uid)) err('This fixture is part of the location');
       const { items, wallItems } = room.record.layout;
       const item = items.find(i => i.uid === uid) ?? wallItems.find(i => i.uid === uid);
       if (!item) return err('That item has gone');
@@ -902,27 +1396,27 @@ export class Game {
         this.checkFinish(c, item.def, finish);
         item.finish = finish;
       }
-      this.saveLayout(room);
+      this.saveEdit(c, room);
       return { ok: true as const };
     },
 
     'edit.material': (c, { surface, material }) => {
-      const room = this.ownRoom(c);
+      const room = this.editRoom(c);
       // Outdoors the ground and the outside wall come with the place.
       if (room.shape.outdoor) err('Floors and wallpaper are for indoors');
       const m = MATERIALS[material];
       if (!m || m.surface !== surface) err('That material does not fit there');
-      if (!c.user.data.materials.includes(material)) err("You don't own that material yet");
+      if (room !== c.locationDraft && !c.user.data.materials.includes(material)) err('You don’t own that material yet');
       room.record.layout[surface] = material;
-      this.saveLayout(room);
+      this.saveEdit(c, room);
       return { ok: true as const };
     },
 
     // ---------------------------------------------------------- economy
     'pet.place': (c, { def, x, z }) => {
       const r = this.ownRoom(c), homes = r.record.layout.pets ?? [];
-      if (r.record.kind !== 'apartment' || !PETS.has(def)) return err('Choose an apartment pet');
-      if (homes.length >= PET_LIMIT) return err('Three pets already live here');
+      if (r.record.kind !== 'apartment' || !PETS.has(def)) return err('Pets live in homes');
+      if (homes.length >= PET_LIMIT) return err(`${PET_LIMIT} pets already live here, which is the most a home can hold`);
       if (!Number.isInteger(x) || !Number.isInteger(z) || !isFloorTile(r.shape, x, z) ||
           petObstacles(r.shape, r.record.layout).has(x + ',' + z)) return err('Choose an open floor tile away from the door');
       if (!c.user.data.inventory[def]) return err('You do not own that pet');
@@ -943,8 +1437,11 @@ export class Game {
       this.broadcast(r, { t: 'pet.greet', uid, roomId: r.record.id });
       return { ok: true };
     },
-    'shop.buy': (c, { id, kind }) => {
-      const problem = buy(c.user.data, String(id), kind, seasonAt(Date.now(), this.weather.hemisphere));
+    'shop.buy': (c, { id, kind, shopId }) => {
+      const shop = SHOP_BY_ID.get(shopId);
+      if (!shop || c.roomId !== shop.roomId) return err('Visit this shop to buy from it');
+      if (typeof id !== 'string' || shopForStock({ id, kind }) !== shop) return err('This shop does not stock that item');
+      const problem = buy(c.user.data, id, kind, seasonAt(Date.now(), this.weather.hemisphere));
       if (problem) err(problem);
       this.saveUser(c);
       return toProfile(c.user);
@@ -963,10 +1460,21 @@ export class Game {
       return res;
     },
 
-    'persona.submit': (c, { quizId, answers, month, day }) => {
+    'persona.preview': (c, { quizId, answers, month, day }) => {
+      try { return previewPersona(c.user.data, String(quizId), Array.isArray(answers) ? answers : undefined, month, day); }
+      catch (e) { return err((e as Error).message); }
+    },
+
+    'persona.submit': (c, { quizId, answers, month, day, expected }) => {
       const lookBefore = JSON.stringify(c.user.data.avatar);
       let res;
-      try { res = submitPersona(c.user.data, String(quizId), Array.isArray(answers) ? answers : undefined, month, day); }
+      const inputs = [String(quizId), Array.isArray(answers) ? answers : undefined, month, day, Date.now()] as const;
+      try {
+        if (expected !== undefined && JSON.stringify(previewPersona(c.user.data, ...inputs)) !== expected) {
+          return err('Your keepsakes have changed. Preview your result again first.');
+        }
+        res = submitPersona(c.user.data, ...inputs);
+      }
       catch (e) { return err((e as Error).message); }
       if (res.lost.items.length || res.lost.finishes.length) this.clearKeepsakes(c, res.lost);
       this.saveUser(c);
@@ -993,19 +1501,58 @@ export class Game {
 
     // Minigames (memory.*, chimes.*) live in server/minigames, one module per game.
     ...this.minigameHandlers(),
+    'reversi.resume': c => this.reversi.resumeRoom(c.user.id),
+    'reversi.table': (c, { roomId, tableId }) => {
+      const location = { roomId, tableId };
+      this.boardLocation(c, location);
+      return this.reversi.get(location);
+    },
+    'reversi.action': (c, { roomId, tableId, action }) => {
+      const location = { roomId, tableId };
+      const { room, table } = this.boardLocation(c, location);
+      if (!action || typeof action !== 'object') err('Choose a Reversi action');
+      const { chair, tile } = this.requireBoardChair(room, table, c.user.id);
+      const other = this.go.get(location);
+      if (other && other.phase !== 'finished') err('This table is playing Go');
+      const match = this.reversi.act(location, c.user, action, chair, tile, (id, at) => this.boardOpponentPresent(room, table, id, at),
+        id => this.clients.get(id)?.user ?? this.store.userById(id), id => this.go.hasSeat(id));
+      if (match && match.phase !== 'finished') this.go.clearFinished(location);
+      return match;
+    },
+    'go.resume': c => this.go.resumeRoom(c.user.id),
+    'go.table': (c, { roomId, tableId }) => {
+      const location = { roomId, tableId };
+      this.boardLocation(c, location);
+      return goView(this.go.get(location));
+    },
+    'go.action': (c, { roomId, tableId, action }) => {
+      const location = { roomId, tableId };
+      const { room, table } = this.boardLocation(c, location);
+      if (!action || typeof action !== 'object') err('Choose a Go action');
+      const { chair, tile } = this.requireBoardChair(room, table, c.user.id);
+      const other = this.reversi.get(location);
+      if (other && other.phase !== 'finished') err('This table is playing Reversi');
+      const match = this.go.act(location, c.user, action, chair, tile, (id, at) => this.boardOpponentPresent(room, table, id, at),
+        id => this.clients.get(id)?.user ?? this.store.userById(id), id => this.reversi.hasSeat(id));
+      if (match && match.phase !== 'finished') this.reversi.clearFinished(location);
+      return goView(match);
+    },
 
     // ---------------------------------------------------------- guestbook
     'guestbook.list': (c, { roomId }) => {
       const room = this.store.room(String(roomId));
-      if (!room) err('That room does not exist');
+      if (!room || !this.supportsRoom(room.id)) return err('That room does not exist');
+      const reason = this.visitError(c, room);
+      if (reason) err(reason);
       const posts = this.store.posts(room!.id);
-      return posts.filter((p) => !c.blocked.has(p.authorId));
+      const blockedBy = new Set(this.store.blockedBy(c.user.id));
+      return posts.filter((p) => !c.blocked.has(p.authorId) && !blockedBy.has(p.authorId));
     },
 
     'guestbook.post': (c, { roomId, text, colour }) => {
       const room = this.loadRoom(String(roomId));
       if (!room) err('That room does not exist');
-      const reason = this.accessError(c, room!);
+      const reason = this.visitError(c, room!.record);
       if (reason && room!.record.ownerId !== c.user.id) err(reason);
       const raw = String(text ?? '').trim().slice(0, GUESTBOOK_MAX);
       if (raw.length < 2) err('Write a little more first');
@@ -1014,9 +1561,9 @@ export class Game {
         roomId: room!.record.id, authorId: c.user.id, authorName: c.user.username, text: filterText(raw).text,
         colour: POST_COLOURS.includes(colour) ? colour : POST_COLOURS[0], createdAt: Date.now(),
       });
-      this.broadcast(room!, { t: 'guestbook.new', post }, (o) => !o.blocked.has(c.user.id));
+      this.broadcast(room!, { t: 'guestbook.new', post }, (o) => !o.blocked.has(c.user.id) && !c.blocked.has(o.user.id) && !this.visitError(o, room!.record));
       const owner = room!.record.ownerId ? this.clients.get(room!.record.ownerId) : null;
-      if (owner && owner !== c && owner.roomId !== room!.record.id) this.notice(owner, `${c.user.username} left a note in your guestbook`);
+      if (owner && owner !== c && owner.roomId !== room!.record.id && !c.blocked.has(owner.user.id)) this.notice(owner, `${c.user.username} left a note in your guestbook`);
       if (room!.occupants.size === 0) this.rooms.delete(room!.record.id);
       return post;
     },
@@ -1052,7 +1599,7 @@ export class Game {
       if (!limits.social.take(`social:${c.user.id}`)) err('Slow down a little');
       const target = this.store.userByName(String(username ?? '').trim());
       if (!target) err('Nobody by that name lives here');
-      if (target!.id === c.user.id) err("You're already your own best friend");
+      if (target!.id === c.user.id) err('You’re already your own best friend');
       if (this.store.areFriends(c.user.id, target!.id)) return { ok: true as const, message: `You and ${target!.username} are already friends` };
       if (this.store.blocked(target!.id).includes(c.user.id)) return { ok: true as const, message: 'Request sent' };
       const tc = this.clients.get(target!.id);
@@ -1089,16 +1636,16 @@ export class Game {
     // ---------------------------------------------------------- safety
     'safety.block': (c, { userId }) => {
       const id = String(userId);
-      if (id === c.user.id) err("You can't block yourself");
-      if (!this.store.userById(id)) err('Player not found');
+      if (id === c.user.id) err('You can’t block yourself');
+      if (!this.store.userById(id)) err('That player couldn’t be found');
       this.store.block(c.user.id, id);
       this.store.removeFriendship(c.user.id, id);
       this.store.deleteRequest(id, c.user.id);
       c.blocked.add(id);
       // A blocked player is removed from your apartment straight away.
-      const room = c.roomId ? this.rooms.get(c.roomId) : null;
       const target = this.clients.get(id);
-      if (room && room.record.ownerId === c.user.id && target?.roomId === room.record.id) this.eject(room, target, c.user.username);
+      const room = target?.roomId ? this.rooms.get(target.roomId) : null;
+      if (room && target && room.record.ownerId === c.user.id) this.eject(room, target, c.user.username);
       return { blocked: [...c.blocked] };
     },
 
@@ -1111,7 +1658,7 @@ export class Game {
     'safety.report': (c, { userId, reason, messageId, text }) => {
       if (!limits.social.take(`social:${c.user.id}`)) err('Slow down a little');
       const target = this.store.userById(String(userId));
-      if (!target) err('Player not found');
+      if (!target) err('That player couldn’t be found');
       this.store.report({
         reporterId: c.user.id, targetId: target!.id, roomId: c.roomId, reason: String(reason ?? 'other').slice(0, 40),
         messageId: messageId ? String(messageId).slice(0, 20) : undefined, text: text ? String(text).slice(0, 300) : undefined,
@@ -1123,8 +1670,8 @@ export class Game {
     'safety.kick': (c, { userId }) => {
       const room = this.ownRoom(c);
       const target = this.clients.get(String(userId));
-      if (!target || target.roomId !== room.record.id) err("They're not here");
-      if (target!.user.id === c.user.id) err("You can't kick yourself out");
+      if (!target || target.roomId !== room.record.id) err('They’re not here');
+      if (target!.user.id === c.user.id) err('You can’t kick yourself out');
       this.eject(room, target!, c.user.username);
       return { ok: true as const };
     },
@@ -1180,18 +1727,23 @@ export class Game {
     // house's upstairs laid out like its ground floor. Ones the new home doesn't have are
     // left bare, and made again if they're ever needed.
     const annexes: RoomRecord[] = [];
+    const removed: string[] = [];
     ANNEX_KINDS.forEach((k, i) => {
       const was = oldAnnexes[i];
       const shape = this.annexShape(record, k);
-      const layout = k === 'upstairs' && freshUp && shape
+      if (!shape) {
+        if (was) removed.push(was.id);
+        return;
+      }
+      const layout = k === 'upstairs' && freshUp
         ? { floor: place.floor, wall: place.wall, ...layOut(freshUp), pets: [] }
         : { ...balconyLayout(), ...(k === 'upstairs' ? { floor: place.floor, wall: place.wall } : {}) };
-      if (was) annexes.push({ ...was, shape: shape?.id ?? was.shape, layout, address });
+      if (was) annexes.push({ ...was, shape: shape.id, layout, address });
       else if (k === 'upstairs' && shape) {
         annexes.push({ id: annexIdFor(old.id, k), kind: k, ownerId: old.ownerId, ownerName: old.ownerName, name: `${old.ownerName}'s upstairs`, shape: shape.id, access: old.access, createdAt: Date.now(), layout, address });
       }
     });
-    this.store.saveUserWithRoom(c.user.id, data, record, ...annexes);
+    this.store.saveHomeChange(c.user.id, data, [record, ...annexes], removed);
     c.user.data = data;
     // Anyone inside the old home or any of its rooms, owner included, is sent off: the rooms
     // they knew are gone.
@@ -1217,9 +1769,9 @@ export class Game {
   }
 
   private eject(room: LiveRoom, target: Client, by: string) {
-    this.bans.set(`${room.record.id}:${target.user.id}`, Date.now() + 10 * 60 * 1000);
+    this.bans.set(`${this.gateRecord(room.record).id}:${target.user.id}`, Date.now() + KICK_BAN_MINUTES * 60 * 1000);
     this.leaveRoom(target);
     this.send(target, { t: 'kicked', by, roomName: room.record.name });
-    this.systemChat(room, `${target.user.username} was shown the door.`);
+    this.systemChat(room, `${target.user.username} was asked to leave.`);
   }
 }

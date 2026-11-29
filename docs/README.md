@@ -2,16 +2,20 @@
 
 Pebble Court's design plans, what state each one is in, and the decisions still open. Update this page, and the date, when a plan's status changes.
 
-Last updated: 28 November 2026 (homes redesign built; quiz audit and quality pass. Not yet committed).
+Last updated 29 November 2026 with the regional shop rollout.
 
 | Plan | Status | Still to do |
 | --- | --- | --- |
+| [Catalogue and shops across the region](plan-catalogue-shops.md) | Implemented | Check the new streets and catalogue-to-shop flow from all four views, with mouse, touch and keyboard. |
+| [Kudos and the work stand](plan-kudos.md) | Implemented | Playtest the weekly allowance, gift limit and first earned reward. |
+| [Pixel Paint](plan-pixel-art.md) | Implemented | Playtest the time to display a framed picture or a repeating rug tile on mouse and touch. |
 | [Content expansion](plan-content-expansion.md) | Done and reviewed. A real pre-expansion save is now a test fixture | Nothing |
 | [Weather and outdoor areas](plan-weather.md) | Built in full, with the Roof Terrace and balconies | Nothing. The open questions on seasons and gameplay are listed below. |
 | [Personality quiz rewards](plan-quiz-rewards.md) | Started: 4 of 88 rewards. Rule settled: pebbles on the first take, the keepsake follows the latest result (checked again at every sign-in), retakes are weekly | The rest of the furniture keepsakes (35 planned), clothing (26) and finishes (27). |
 | [Quiz quality and rewards](plan-quizzes.md) | Quality pass done: 10 personality quizzes rewritten or tidied, 4 trivia quizzes rewritten, answers shuffled. Ratings in sections 2–3, style guide for agents in section 4 | Playtest the rewrites. Finish partial rewards (Four Humours, Conflict Style, Kiki & Bouba). Decide the Wordcel/S-N question |
 | [Backdrops](plan-backdrops.md) | Milestones 1–4 built: every balcony looks out on its place's street, out of focus, from its home's own address. Moving house gives a fresh balcony | Milestone 5: backdrops for the Roof Terrace, the Court and Willow Lane |
 | [Homes, corridors and gardens](plan-homes.md) | Built: flats either side of a shared corridor with a lift, houses with a garden or yard and stairs up, a Common Room in every place | Nothing. New players start in a city flat; flats are on floors 1–4 |
+| [Backdrops for the shared outdoor places](plan-outdoor-backdrops.md) | The Court and the Roof Terrace built: the Court in its block with the neighbours' real balconies round it, the Roof Terrace on the quay over the harbour | Willow Lane, after a plan of its own for the village's central space |
 | [Low-poly style](plan-low-poly-style.md) | Stage 1 built, awaiting review. Lighting mostly done | Stages 2–5: shared recipes, avatars and pets, public spaces, and each catalogue theme. Then lighting follow-ups and the release performance check. Its "Remaining items" section lists every item. |
 
 ## Decisions waiting on you

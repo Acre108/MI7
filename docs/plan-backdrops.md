@@ -198,7 +198,7 @@ Each house has a glazed door out to its terrace (`balconyDoor` on the shape), an
 2. ✅ **`city-street` in full.** Facade bays, the neighbours' balconies, the street, the opposite row and the rows behind, with night windows, rain, snow, fog and seasons.
 3. ✅ **Addresses and the other balcony backdrops.** Every home resolves to its backdrop and has an address. Moving house gives a fresh balcony.
 4. ✅ **Street life.**
-5. **Other outdoor rooms.** Not started.
+5. **Other outdoor rooms.** Not started. Planned in full in [plan-outdoor-backdrops.md](plan-outdoor-backdrops.md).
    - **Roof Terrace:** neighbouring roofs, chimney pots and water tanks at the same height, glimpses down into street canyons, and the skyline.
    - **The Court:** the block's other wings rising beyond the hedge, with windows facing in. The south and east wings drop on the camera's side.
    - **Willow Lane:** fields, trees and hills beyond the lane. It's sized to the follow camera's full range.

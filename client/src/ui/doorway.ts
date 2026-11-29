@@ -10,6 +10,7 @@
 //    little as it goes, like stepping into daylight.
 
 import { PANEL, type Link } from '../../../shared/links';
+import { WALK_SPEED } from '../../../shared/protocol';
 import type { Doorway } from '../../../shared/types';
 import { app } from '../app';
 import { sfx } from '../audio';
@@ -41,6 +42,10 @@ export function doorAt(wall: string, u: number): Link | null {
   return state.links.find((l) => l.door?.wall === wall && l.door.u === u) ?? null;
 }
 
+export function buildingEntrance(item: string): Link | undefined {
+  return state.links.find(link => link.door?.facade?.item === item);
+}
+
 /** Use a door: walk through it to its room, or up to it to open the "where to?" panel. A
  *  locked door stays shut. */
 export async function useLink(link: Link) {
@@ -50,7 +55,12 @@ export async function useLink(link: Link) {
   busy = true;
   try {
     const door = link.door;
-    if (!(await approach(door))) return;
+    const from = state.room?.id;
+    if (!(await approach(door)) || state.room?.id !== from) return;
+    if (door.threshold) {
+      openWhereTo('out', openMap);
+      return;
+    }
     // The lift's doors open while you choose, and close again if you stay.
     sfx.door();
     app.world.openDoor(door);
@@ -64,12 +74,16 @@ export async function useLink(link: Link) {
 async function approach(door: Doorway): Promise<boolean> {
   const world = app.world!;
   const me = state.you;
+  const room = state.room?.id;
   const tile: [number, number] = [door.x, door.z];
   if (world.avatarAt(me, tile)) return true;
   try { await net.request('move', { x: door.x, z: door.z, sit: false }); }
   catch (e) { toast((e as Error).message, 'warn'); return false; }
   // The way there might be long, or someone might send us elsewhere: give up if so.
-  return until(() => world.avatarAt(me, tile), 15000);
+  const shape = state.shape;
+  const timeout = shape?.followPlayer ? Math.max(15000, (shape.width + shape.depth) * 1000 / WALK_SPEED + 1000) : 15000;
+  await until(() => state.room?.id !== room || world.avatarAt(me, tile), timeout);
+  return state.room?.id === room && world.avatarAt(me, tile);
 }
 
 /** Walk through this room's door to `to`. Falls back to plain going there if there's no door. */
@@ -81,18 +95,24 @@ export async function walkThrough(to: string) {
   busy = true;
   try {
     const me = state.you;
-    if (!(await approach(door))) return;
+    const from = state.room?.id;
+    if (!from || !(await approach(door)) || state.room?.id !== from) return;
+    const current = doorAt(door.wall, door.u);
+    if (current?.kind === 'flat' && current.locked) { toast(`${current.label} is locked`, 'warn'); return; }
     sfx.door();
     world.openDoor(door);
     world.stepThrough(me, door);
     await wait(380);
 
     const leaving = state.shape?.outdoor ? 'in' : 'out';
-    const from = state.room?.id;
+    if (state.room?.id !== from) return;
     const cover = freeze(world.renderer.domElement.parentElement!, world.snapshot());
-    if (!(await app.goTo(to))) {
+    if (!(await app.goTo(to, { from, wall: door.wall, u: door.u }))) {
       cover.remove();
-      world.openDoor(door, false);
+      if (state.room?.id === from) {
+        world.openDoor(door, false);
+        world.stepBack(me, door);
+      }
       return;
     }
     // In the new room: the door we came through is its way back.

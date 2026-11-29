@@ -9,11 +9,13 @@
     "dev:server": "tsx watch --clear-screen=false server/index.ts",
     "dev:client": "vite",
     "build": "tsc --noEmit -p tsconfig.json && vite build",
-    "start": "NODE_ENV=production tsx server/index.ts",
+    "start": "tsx server/index.ts --production",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test tests/*.test.ts"
   },
   "dependencies": {
+    "@fontsource/fraunces": "5.1.0",
+    "@fontsource/ibm-plex-mono": "5.1.0",
     "@fontsource/nunito": "5.1.0",
     "three": "0.170.0",
     "tsx": "4.19.2",

@@ -32,7 +32,7 @@ export function showLogin(root: HTMLElement, onToken: (token: string) => void, m
   const screen = h('div', { class: 'login' },
     h('div', { class: 'login-card card' },
       h('div', { class: 'logo' }, h('span', { class: 'logo-pebble' }), h('h1', null, 'Pebble Court')),
-      h('p', { class: 'tagline' }, 'A cosy block of tiny flats. Decorate yours, drop in on the neighbours, leave a note on the way out.'),
+      h('p', { class: 'tagline' }, 'A cosy patch of flats, cottages and farmhouses. Decorate yours, drop in on the neighbours, leave a note on the way out.'),
       title,
       h('label', { class: 'field' }, h('span', null, 'Name'), name),
       h('label', { class: 'field' }, h('span', null, 'Password'), pass),

@@ -1,68 +1,312 @@
-import type { FurnitureDef, Part } from '../types';
-import { B, C, S } from './parts';
+import type { FixedWindow, FurnitureDef, Part, Side } from '../types';
+import { B, C, S, T, PAL } from './parts';
+import { rabbit } from '../pets/cabin';
+import { SHOP_COUNTER } from '../shops';
 
 // Flat-painted architectural pieces share one vertex-coloured mesh per building.
 const cream = '#fff0d3', slate = '#4e626b', glass = '#8cb5ba', brick = '#b46a54';
+/** The same two-unit opening used by the room doors. */
+export const HIGH_STREET_DOOR_HEIGHT = 2;
+const DOOR_X = 1.43;
+const DOOR_Z = 1.95;
+export const highStreetEntrance: Record<string, [number, number]> = {};
 const box = (size: Part['size'], at: Part['at'], c: string): Part => B(size, at, c, { r: 0 });
 function fixture(id: string, name: string, size: FurnitureDef['size'], height: number, parts: Part[]): FurnitureDef {
   return { id, name, desc: name, size, height, parts, theme: 'fixtures', kind: 'floor', price: null, batchParts: true };
 }
 
-function windowBay(x: number, y: number, w: number, h: number): Part[] {
+// The same bay supplies the outside model and the indoor glass, including its sill
+// height and glazing bars. Positions along a wall use the street model's axes.
+const BAY = {
+  display: { w: 2.68, h: 1.48, y: .52, columns: 3 },
+  shop: { w: 2.38, h: 1.25, y: .76, columns: 2 },
+  cottage: { w: 1.65, h: 1.18, y: .76, columns: 2 },
+  rear: { w: .78, h: .98, y: 1.02, columns: 2 },
+  side: { w: .74, h: .95, y: 1.02, columns: 2 },
+  upper: { w: .91, h: 1.02, y: .97, columns: 2 },
+};
+type BayKind = keyof typeof BAY;
+interface Bay {
+  wall: Side;
+  at: number;
+  kind: BayKind;
+}
+const highStreetArchitecture: Record<string, {
+  entry: number;
+  width: number;
+  depth: number;
+  floors: Bay[][];
+}> = {};
+
+const baySlots = ({ w }: typeof BAY[BayKind]) => Math.ceil(w + .26);
+export function highStreetInterior(def: string, width: number, depth: number) {
+  const architecture = highStreetArchitecture[def];
+  const entry = Math.floor((.5 + architecture.entry / architecture.width) * width);
+  const windows = architecture.floors.map(floor => floor.map(({ wall, at, kind }): FixedWindow => {
+    const across = wall === 'n' || wall === 's';
+    const center = across ? (.5 + at / architecture.width) * width : (.5 + at / architecture.depth) * depth;
+    return { wall, u: center - baySlots(BAY[kind]) / 2, v: 1, def: `high-street-window-${kind}` };
+  }));
+  return { entry, windows };
+}
+
+function windowBay(x: number, y: number, { w, h, columns }: typeof BAY[BayKind]): Part[] {
   return [
     box([w + 0.16, h + 0.16, 0.10], [x, y - 0.08, 1.81], cream),
-    box([w, h, 0.10], [x, y, 1.87], glass),
-    box([0.055, h, 0.05], [x, y, 1.94], cream),
-    box([w, 0.055, 0.05], [x, y + h * 0.62, 1.94], cream),
+    { ...box([w, h, 0.10], [x, y, 1.87], glass), role: 'glass' },
+    ...Array.from({ length: columns - 1 }, (_, i) =>
+      box([0.055, h, 0.05], [x + w * ((i + 1) / columns - .5), y, 1.94], cream)),
+    box([w, 0.055, 0.05], [x, y + h * 0.5, 1.94], cream),
     box([w + 0.26, 0.09, 0.28], [x, y - 0.14, 1.87], slate),
   ];
 }
 
-function house(id: string, name: string, plaster: string, trim: string, roof: string, sign?: string) {
-  const h = sign ? 3.35 : 2.85;
+interface HouseStyle {
+  sign?: string;
+  awning?: boolean;
+  twoStoreys?: boolean;
+  stone?: string;
+  boards?: string;
+  roofHeight?: number;
+  widthScale?: number;
+  flatRoof?: boolean;
+  frontBay?: BayKind | false;
+}
+
+function house(id: string, name: string, plaster: string, trim: string, roof: string, style: HouseStyle = {}) {
+  const { sign, awning, twoStoreys = !!sign, stone, boards, roofHeight = 1.36, widthScale = 1, flatRoof,
+    frontBay = sign ? 'shop' : 'cottage' } = style;
+  const h = twoStoreys ? 4.64 : 3.08;
+  const chimneyTop = h + roofHeight + .42;
   const parts: Part[] = [
     box([4.72, h, 3.6], [0, 0, 0], plaster),
     box([4.8, 0.18, 3.68], [0, 0, 0], slate),
-    { s: 'gable', size: [5, 1.3, 3.95], at: [0, h, 0], c: roof },
-    box([0.36, 1.25, 0.38], [1.52, h + 0.47, -0.9], brick),
-    box([0.46, 0.11, 0.48], [1.52, h + 1.65, -0.9], cream),
-    box([0.80, 1.45, 0.1], [1.25, 0.15, 1.86], trim),
-    box([0.54, 0.56, 0.04], [1.25, 0.88, 1.93], glass),
-    box([1.0, 0.14, 0.48], [1.25, 0, 1.78], '#cfbe9f'),
-    ...windowBay(-0.88, 0.57, sign ? 2.15 : 1.36, 0.93),
-    ...windowBay(-1.22, h - 0.89, 0.70, 0.65),
-    ...windowBay(1.22, h - 0.89, 0.70, 0.65),
+    flatRoof ? box([5, roofHeight, 3.95], [0, h, 0], roof)
+      : { s: 'gable', size: [5, roofHeight, 3.95], at: [0, h, 0], c: roof },
+    box([0.47, chimneyTop - h - .1, 0.55], [1.20, h, -0.9], stone ?? brick),
+    box([0.60, 0.10, 0.66], [1.20, chimneyTop - .1, -0.9], cream),
+    box([1.15, HIGH_STREET_DOOR_HEIGHT + .16, .13], [DOOR_X, .07, 1.80], stone ?? cream),
+    box([.94, HIGH_STREET_DOOR_HEIGHT, .10], [DOOR_X, .10, 1.89], trim),
+    box([.63, .70, .04], [DOOR_X, 1.20, 1.96], glass),
+    box([.055, .08, .045], [1.73, .96, 1.97], '#d4ac65'),
+    box([1.14, .10, .44], [DOOR_X, 0, 1.88], '#cfbe9f'),
   ];
+  const otherWalls: Bay[] = [
+    { wall: 'n', at: -.94, kind: 'rear' }, { wall: 'n', at: .94, kind: 'rear' },
+    { wall: 'w', at: -.28, kind: 'side' }, { wall: 'e', at: -.28, kind: 'side' },
+  ];
+  const floors: Bay[][] = [
+    [...otherWalls.filter(bay => !twoStoreys || bay.wall !== 'w'),
+      ...(frontBay ? [{ wall: 's', at: -.82, kind: frontBay } as const] : [])],
+  ];
+  if (twoStoreys) floors.push([
+    ...otherWalls, { wall: 's', at: -1.24, kind: 'upper' }, { wall: 's', at: 1.24, kind: 'upper' },
+  ]);
+  highStreetArchitecture[id] = {
+    entry: DOOR_X * widthScale, width: 4.72 * widthScale, depth: 3.6,
+    floors: floors.map(floor => floor.map(bay => ({
+      ...bay, at: bay.at * (bay.wall === 'n' || bay.wall === 's' ? widthScale : 1),
+    }))),
+  };
+  const yawByWall = { s: 0, e: 90, n: 180, w: 270 } as const;
+  floors.forEach((floor, level) => {
+    for (const { wall, at, kind } of floor) {
+      const yaw = yawByWall[wall];
+      const bay = BAY[kind];
+      const x = wall === 'n' || wall === 'e' ? -at : at;
+      const y = bay.y + level * 2.32;
+      parts.push(...windowBay(x, y, bay).map(part => {
+        if (!yaw) return part;
+        const [px, py, pz] = part.at;
+        const side = yaw === 180 ? 0 : .56;
+        const at: Part['at'] = yaw === 90 ? [pz + side, py, -px]
+          : yaw === 180 ? [-px, py, -pz] : [-pz - side, py, px];
+        return { ...part, at, rot: [0, yaw, 0] as Part['rot'] };
+      }));
+    }
+  });
+  if (stone) {
+    for (const x of [-2.30, 2.30]) for (const z of [-1.76, 1.76]) {
+      for (let y = .20, i = 0; y < h - .24; y += .40, i++) {
+        parts.push(box([i % 2 ? .39 : .28, .35, i % 2 ? .25 : .40], [x, y, z], stone));
+      }
+    }
+  }
+  if (boards) {
+    for (let y = .39; y < h; y += .32) {
+      for (const z of [-1.81, 1.81]) parts.push(box([4.68, .038, .024], [0, y, z], boards));
+      for (const x of [-2.37, 2.37]) parts.push(box([.024, .038, 3.59], [x, y, 0], boards));
+    }
+  }
   if (sign) {
-    parts.push({ ...box([4.38, 0.44, 0.12], [0, 1.88, 1.88], trim), lettering: sign });
+    parts.push({ ...box([4.38, .43, .13], [0, 2.53, 1.88], trim), lettering: sign });
+  }
+  if (awning) {
     for (let i = 0; i < 9; i++) {
       const x = -1.88 + i * 0.47, c = i % 2 ? cream : trim;
-      parts.push(B([0.475, 0.09, 0.67], [x, 1.68, 2.13], c, { r: 0, rot: [14, 0, 0] }),
-        box([0.475, 0.13, 0.06], [x, 1.54, 2.44], c));
+      parts.push(B([.475, .09, .67], [x, 2.36, 2.13], c, { r: 0, rot: [14, 0, 0] }),
+        box([.475, .13, .06], [x, 2.23, 2.44], c));
     }
-  } else {
-    for (const x of [-1.85, 0.1]) parts.push(box([0.33, 1.12, 0.08], [x, 0.48, 1.87], trim));
   }
-  return fixture(id, name, [5, 5], h + 1.76, parts);
+  if (widthScale !== 1) for (const part of parts) {
+    part.at = [part.at[0] * widthScale, part.at[1], part.at[2]];
+    part.size = part.rot?.[1] === 90 || part.rot?.[1] === 270
+      ? [part.size[0], part.size[1], part.size[2] * widthScale]
+      : [part.size[0] * widthScale, part.size[1], part.size[2]];
+  }
+  highStreetEntrance[id] = [DOOR_X * widthScale, DOOR_Z];
+  return fixture(id, name, [5, 5], chimneyTop, parts);
+}
+
+const marketClock = house('lane-clockhouse', 'Market Clock', '#cc977d', '#4d7771', slate, { roofHeight: 1.13 });
+marketClock.parts.push(
+  box([1.48, 2.75, 1.48], [0, 3.14, .16], cream),
+  { s: 'cone', size: [2.52, 1.10, 2.52], at: [0, 5.89, .16], c: '#648c83', seg: 4, rot: [0, 45, 0] },
+  ...[-1, 1].flatMap(side => [
+    C([1.05, .075, 1.05], [0, 5.08 - .525, .16 + side * .77], slate, { rot: [90, 0, 0], r: 0 }),
+    C([.86, .075, .86], [0, 5.08 - .43, .16 + side * .82], cream, { rot: [90, 0, 0], r: 0 }),
+    box([.05, .32, .04], [0, 5.08, .16 + side * .87], slate),
+    B([.26, .05, .04], [.10, 5.02, .16 + side * .87], slate, { r: 0, rot: [0, 0, -28] }),
+  ]),
+);
+marketClock.height = 6.99;
+
+const chapel = house('jhana-chapel', 'Hill Chapel', '#b5aea4', '#5a5350', '#555b66', { stone: '#d0c6b8', roofHeight: 1.75 });
+chapel.parts.push(
+  box([1.65, 5.69, 1.62], [-1.43, 0, -.53], '#a9a398'),
+  box([1.87, .16, 1.85], [-1.43, 5.56, -.53], '#d0c6b8'),
+  { s: 'cone', size: [2.62, 2.07, 2.62], at: [-1.43, 5.72, -.53], c: '#5d6570', seg: 4, rot: [0, 45, 0] },
+  ...[-1, 1].flatMap(side => [
+    box([.44, .88, .06], [-1.43, 4.60, -.53 + side * .83], '#4e535a'),
+    box([.06, .88, .44], [-1.43 + side * .85, 4.60, -.53], '#4e535a'),
+  ]),
+);
+chapel.height = 7.79;
+
+const mill = house('gwern-mill', 'Gwern Mill', '#a38a78', '#584638', '#515e60', { sign: 'GWERN MILL', stone: '#c1aa90', roofHeight: 1.53, frontBay: false });
+mill.parts.push(
+  T([2.81, .19, 2.81], [-.87, 1.425, 2.14], '#654632', { rot: [90, 0, 0] }),
+  ...[0, 45, 90, 135].map(angle => B([.13, 2.54, .14], [-.87, .25, 2.14], '#74513a', { r: 0, rot: [0, 0, angle] })),
+  C([.39, .35, .39], [-.87, 1.345, 2.19], slate, { rot: [90, 0, 0] }),
+);
+
+function interiorBay(kind: BayKind, { w, h, y, columns }: typeof BAY[BayKind]): FurnitureDef {
+  const base = .5;
+  return {
+    id: `high-street-window-${kind}`, name: kind === 'display' ? 'Shop Display Window' : 'High Street Window',
+    desc: 'Glazing built into a high street frontage.', theme: 'fixtures', kind: 'wall', price: null,
+    size: [baySlots(BAY[kind]), Math.ceil((y + h + .08 - base) / .5)], height: y + h + .08 - base, light: true,
+    window: { view: 'street', panes: [columns, 2] },
+    parts: [
+      box([w + .16, h + .16, .1], [0, y - base - .08, 0], cream),
+      { ...box([w, h, .04], [0, y - base, .06], glass), t: 'glow', role: 'glass' },
+      ...Array.from({ length: columns - 1 }, (_, i) =>
+        box([.055, h, .05], [w * ((i + 1) / columns - .5), y - base, .09], cream)),
+      box([w, .055, .05], [0, y + h * .5 - base, .09], cream),
+      box([w + .26, .09, .28], [0, y - .14 - base, .06], slate),
+    ],
+  };
 }
 
 export const villageFurniture: FurnitureDef[] = [
-  house('lane-bakery', 'Hearth Bakery', '#edb580', '#a84939', '#984f41', 'HEARTH BAKERY'),
-  house('lane-books', 'Finch Books', '#bed0ca', '#315c60', slate, 'FINCH BOOKS'),
-  house('lane-pottery', 'Clay & Kiln', '#e5c69e', '#785045', '#697982', 'CLAY & KILN'),
-  house('lane-florist', 'Wild Stem', '#e9bbae', '#587443', '#8b604e', 'WILD STEM'),
+  ...(Object.entries(BAY) as [BayKind, typeof BAY[BayKind]][]).map(([kind, bay]) => interiorBay(kind, bay)),
+  house('lane-bakery', 'Hearth Bakery', '#edb580', '#a84939', '#984f41', { sign: 'HEARTH BAKERY', awning: true }),
+  house('lane-books', 'Finch Books', '#bed0ca', '#315c60', slate, { sign: 'FINCH BOOKS', awning: true, roofHeight: 1.6, frontBay: 'display' }),
+  house('lane-pottery', 'Clay & Kiln', '#e5c69e', '#785045', '#697982', { sign: 'CLAY & KILN' }),
+  house('lane-florist', 'Wild Stem', '#e9bbae', '#587443', '#8b604e', { sign: 'WILD STEM', awning: true }),
   house('lane-cottage', 'Sage Cottage', '#eeddb9', '#74958b', '#6c7781'),
-  fixture('lane-clockhouse', 'Market Clock', [4, 4], 6.2, [
-    box([3.75, 2.85, 3.65], [0, 0, 0], '#cc977d'),
-    { s: 'gable', size: [4, 1.0, 3.95], at: [0, 2.85, 0], c: slate },
-    box([1.35, 2.23, 1.3], [0, 3.02, 0.18], cream),
-    { s: 'cone', size: [2.35, 1.05, 2.35], at: [0, 5.15, 0.18], c: '#648c83', seg: 4, rot: [0, 45, 0] },
-    C([1.03, 0.075, 1.03], [0, 4.55, 0.87], slate, { rot: [90, 0, 0], r: 0 }),
-    C([0.88, 0.075, 0.88], [0, 4.55, 0.92], cream, { rot: [90, 0, 0], r: 0 }),
-    box([0.048, 0.32, 0.05], [0, 4.59, 0.99], slate),
-    B([0.24, 0.05, 0.05], [0.09, 4.52, 0.99], slate, { r: 0, rot: [0, 0, -28] }),
-    ...windowBay(-1.05, 0.75, 0.78, 1.15), ...windowBay(1.05, 0.75, 0.78, 1.15),
-    box([0.78, 1.65, 0.1], [0, 0, 1.88], '#4d7771'),
+  marketClock,
+  house('jhana-cottage', 'Hillstone Cottage', '#c5b49b', '#615e50', '#61656c', { stone: '#d5c8b3', roofHeight: 1.69, widthScale: .83 }),
+  house('jhana-post-office', 'Post Office & Home Stores', '#d9cdb7', '#865340', '#63636c', { stone: '#b6a391', sign: 'POST & HOME STORES', twoStoreys: false }),
+  house('jhana-inn', 'The Heather Bell', '#bca794', '#60504b', '#4f535d', { stone: '#d9c5ae', sign: 'THE HEATHER BELL' }),
+  house('jhana-post-office-cottage', 'Chapel View Cottage', '#dbd0b6', '#7c5c57', '#70757a', { stone: '#b5a99b', roofHeight: 1.50, widthScale: .90 }),
+  chapel,
+  house('gwern-cottage', 'Alder Cottage', '#c6d3b5', '#548077', '#656956', { boards: '#a8b79e', roofHeight: 1.18, widthScale: .86 }),
+  house('gwern-stores', 'Bridge Stores', '#dfd1a9', '#577363', '#927359', { boards: '#cbbd94', sign: 'BRIDGE STORES', awning: true }),
+  house('gwern-inn', 'The Reed and Otter', '#b9ccc9', '#455f68', '#616772', { boards: '#a1b3b1', sign: 'THE REED & OTTER' }),
+  house('gwern-mill-house', 'Mill House', '#d3ccae', '#837263', '#69655e', { stone: '#bfb097', twoStoreys: true }),
+  mill,
+  house('port-sunday-studio', 'Sunday Studio', '#bb8c7a', '#415563', '#6d6c75',
+    { sign: 'SUNDAY STUDIO', flatRoof: true, roofHeight: .44, stone: '#dac3aa', frontBay: 'display' }),
+  house('port-quay-fittings', 'Quay Fittings', '#a5988c', '#305f64', '#6c6a70',
+    { sign: 'QUAY FITTINGS', flatRoof: true, roofHeight: .68, stone: '#e2d2bd', frontBay: 'display' }),
+  house('port-harbour-pets', 'Harbour Pets', '#ca9a76', '#4a694b', '#766561',
+    { sign: 'HARBOUR PETS', awning: true, flatRoof: true, roofHeight: .37 }),
+  house('stoa-chandlery', 'Sea Glass & Chandlery', '#a6cfc5', '#40797c', '#9a645e',
+    { sign: 'SEA GLASS & CHANDLERY', awning: true, boards: '#88b2aa', roofHeight: 1.05 }),
+  house('stoa-outfitters', 'Promenade Outfitters', '#e8bea6', '#674d64', '#647984',
+    { sign: 'PROMENADE OUTFITTERS', awning: true, roofHeight: 1.16, frontBay: 'display' }),
+  house('stoa-terrace', 'Painted Cottage', '#e5d7a9', '#64847e', '#667b8a',
+    { twoStoreys: true, boards: '#c5b992', widthScale: .90 }),
+  fixture(SHOP_COUNTER, 'Shop Counter', [1, 1], 1.09, [
+    box([.80, .80, .65], [0, 0, 0], PAL.walnut),
+    box([.88, .12, .73], [0, .80, 0], PAL.honey),
+    box([.17, .50, .035], [-.22, .17, .33], PAL.oak),
+    box([.17, .50, .035], [.22, .17, .33], PAL.oak),
+    box([.31, .12, .23], [.20, .92, -.12], PAL.sage),
+    box([.22, .06, .084], [.20, 1.03, -.18], PAL.cream),
+    box([.23, .023, .22], [-.21, .92, .048], PAL.cream),
+  ]),
+  fixture('harbour-rabbit-pen', 'Rabbit Display Pen', [2, 2], .83, [
+    box([1.83, .08, 1.79], [0, 0, 0], '#c8ad78'),
+    ...[-.82, .82].flatMap(side => [
+      box([1.77, .29, .059], [0, .075, side], PAL.oak),
+      box([.059, .29, 1.77], [side, .075, 0], PAL.oak),
+    ]),
+    ...Object.values(rabbit.parts).flat().map(part => ({ ...part, at: [part.at[0] + .15, part.at[1] + .08, part.at[2]] as Part['at'] })),
+  ]),
+  fixture('lane-bake-oven', 'Brick Bread Oven', [2, 1], 1.63, [
+    box([1.85, .74, .78], [0, 0, 0], '#987866'),
+    B([1.7, .93, .81], [0, .70, 0], '#b46a54', { r: .16 }),
+    B([.90, .51, .11], [0, .84, .40], '#342b2a', { r: .13 }),
+    box([.38, .085, .075], [0, 1.12, .48], PAL.iron),
+    box([1.72, .1, .89], [0, .66, .02], '#d8baa0'),
+  ]),
+  fixture('lane-post-sorting', 'Post Office Pigeonholes', [2, 1], 1.72, [
+    box([1.82, .83, .58], [0, 0, -.02], PAL.walnut),
+    box([1.82, .87, .58], [0, .85, -.02], '#6a4d3b'),
+    ...[-.66, -.22, .22, .66].flatMap((x, column) => [1.02, 1.40].flatMap(y => [
+      box([.38, .26, .035], [x, y, .28], '#392e2b'),
+      box([.36, .08, .05], [x, y, .32], column % 2 ? PAL.cream : PAL.sand),
+    ])),
+  ]),
+  fixture('lane-potters-wheel', 'Potter’s Wheel', [1, 1], .90, [
+    C([.66, .22, .66], [0, 0, 0], PAL.walnut),
+    C([.22, .46, .22], [0, .19, 0], PAL.iron),
+    C([.75, .10, .75], [0, .65, 0], PAL.iron),
+    C([.33, .15, .33], [0, .75, 0], PAL.terracotta, { taper: .78 }),
+    C([.21, .021, .21], [0, .879, 0], '#a75c44'),
+  ]),
+  fixture('lane-gear-bench', 'Clock Gear Workbench', [2, 1], 1.45, [
+    box([1.84, .79, .74], [0, 0, 0], PAL.walnut),
+    box([1.88, .11, .78], [0, .79, 0], PAL.honey),
+    ...[-.48, .43].flatMap((x, i) => {
+      const size = i ? .62 : .82;
+      return [
+        C([size, .075, size], [x, 1.03, .02], PAL.brass, { rot: [90, 0, 0], seg: 12 }),
+        C([size * .42, .09, size * .42], [x, 1.025, .07], PAL.iron, { rot: [90, 0, 0] }),
+        box([.11, .58, .12], [x, .86, -.09], PAL.bark),
+      ];
+    }),
+  ]),
+  fixture('lane-chapel-altar', 'Chapel Altar', [3, 1], 1.20, [
+    box([2.66, .12, .80], [0, 0, 0], '#bab0a1'),
+    box([2.25, .74, .64], [0, .12, 0], '#d9cbb6'),
+    box([2.66, .14, .82], [0, .86, 0], '#eadfcc'),
+    box([1.09, .05, .83], [0, 1, .01], '#f6edda'),
+    ...[-.84, .84].map(x => C([.1, .20, .10], [x, 1, 0], '#fbefd3')),
+  ]),
+  fixture('lane-millstones', 'Millstone Pair', [2, 2], 1.26, [
+    C([1.52, .59, 1.52], [0, 0, 0], PAL.bark, { seg: 12 }),
+    C([1.48, .22, 1.48], [0, .59, 0], '#8e867a'),
+    C([1.40, .23, 1.40], [0, .81, 0], '#bbb1a0'),
+    C([.42, .14, .42], [0, 1.04, 0], '#6c645a'),
+    box([1.14, .08, .11], [.18, 1.18, 0], PAL.walnut),
+  ]),
+  fixture('lane-goods-sacks', 'Sacks of Provisions', [1, 1], .75, [
+    S([.49, .75, .54], [-.17, 0, -.09], '#c6aa80'),
+    S([.5, .56, .51], [.20, 0, .10], '#dac097'),
+    C([.22, .07, .22], [-.17, .66, -.09], '#9b7f5d'),
   ]),
   fixture('lane-postbox', 'Pillar Box', [1, 1], 1.28, [
     C([0.48, 1.08, 0.48], [0, 0, 0], '#ad4038'), C([0.56, 0.16, 0.56], [0, 0, 0], slate),

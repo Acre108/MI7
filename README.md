@@ -1,6 +1,6 @@
 # Pebble Court
 
-A small, cosy, browser-based social game. Every player gets a flat in the same block: they decorate it, drop in on the neighbours, chat in speech bubbles and leave notes on each other's pinboards. Furniture and floor and wall materials come from a catalogue paid for in **pebbles**, which you earn by playing quizzes and a memory game. Some pieces can't be bought at all, so a visitor who spots a pot-bellied stove knows someone aced the pub quiz.
+A small, cosy, browser-based social game. Players decorate their homes, drop in on the neighbours, chat in speech bubbles and leave notes on each other's pinboards. Browse the catalogue to find furniture and materials, then visit the shop that stocks them. Play quizzes and games to earn **pebbles** and keepsakes.
 
 Everything you see is built in code: the furniture is assembled from rounded primitives, the textures are drawn on canvases, the sounds are synthesised, and the icons are hand-written SVG paths. There are no external art, audio or font CDNs. Nunito is bundled from npm.
 
@@ -29,11 +29,15 @@ Environment variables: `PORT` (default 8787) and `DB_FILE` (default `data/pebble
 
 **Showroom.** Open `/?showroom` (or `/?showroom&theme=seaside`, `&floor=terrazzo`, `&wall=fern-paper`) to see every catalogue item laid out in one room, with no server or account needed. It's the quickest way to check a new model.
 
+**Palette.** The game draws in Lamplight & Plum (plum, lamplight gold and paper; see `docs/plan-palette.md`). The palette button under the low-poly button switches to pastel and back for that browser. Add `?palette=pastel` or `?palette=dusk` to any URL, including the showroom, to choose one.
+
 **Illustrative style preview.** Open `/?showroom&house=court&style=illustrative&time=12:00&weather=clear` or `/?showroom&house=marrowgate&style=illustrative&time=12:00`. Use `style=classic` for the baseline, or add `paint=off` to preview the illustrative palette and lighting with the standard surface patterns. Add `edge=graphic` for a sharper light transition. Use Q/E to rotate and `spot=door` or `spot=middle` to reposition the avatar. For wet surfaces at dusk, set `weather=rain&time=19:00` in the Court preview.
 
 **Region map.** Open `/?settle` to see the settlement picker's 3D map with no server (`/?settle=1` to `3` start it turned, for checking each side). Open `/?showroom&house=gwern` (any settlement id, or `flat`, `terrace`, `cottage`, `farmhouse`) to see a furnished home, with `&turn=1` to `3` for the other sides.
 
 **Debug menu.** On the dev server, or with `?debug` in the address (remembered until `?debug=off`), a Debug button sits at the top of the game and the house previews; the `` ` `` key opens it too, and `?debug=menu` opens it straight away. It links to a preview of every house in every settlement, the starter studio, the region map and the showroom (`client/src/ui/debugMenu.ts`).
+
+**Edit a location.** Sign in as Acre and open **Debug → Edit a location**. Search for a shared space, street, shop or upstairs room and select it to open its furniture and materials. **Save to project** publishes the draft and writes its layout under `server/data/location-layouts/` in the running server's project checkout. Keep that JSON file with the project to carry the design to other servers. **Discard** returns to the published layout.
 
 ## Playing
 
@@ -47,7 +51,7 @@ Environment variables: `PORT` (default 8787) and `DB_FILE` (default `data/pebble
 - **Map** (in the dock) is how you get about: the map of the Commons, with each place's shared spaces and the homes of the people who live there, who's in, and who's a friend. Its **Move house** tab moves you to another settlement (everything in your home goes back to your inventory, and the server checks there's room). **Friends** handles requests and has a "Join" button for friends who are out and about.
 - **Guestbook** is a pinboard per flat. Visitors pin notes and the owner can remove any of them.
 - **Play** has the trivia quizzes and two minigames: *Tide Pool Pairs*, a 90-second memory game, and *Wind Chimes*, where you play back a tune of chimes that grows by a note each round. Play back a 9-note tune to win the Chime Mobile. Its **About you** tab has fifteen personality quizzes (below).
-- **Catalogue** sells by theme and shows your progress towards each set's bonus item.
+- **Catalogue** shows where to shop and your progress towards each set's bonus item. Visit the shop and use its counter or the room's **Shop** button to buy.
 
 | Decorating: the ghost shows green where an item fits | The catalogue, with set progress |
 | --- | --- |

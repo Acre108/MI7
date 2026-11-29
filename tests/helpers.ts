@@ -6,7 +6,7 @@ import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
 import type { WebSocket } from 'ws';
 import { randomLook } from '../shared/avatar';
-import type { ServerEvent } from '../shared/protocol';
+import type { Op, Params, Result, ServerEvent, ServerMessage } from '../shared/protocol';
 import type { AvatarLook, RoomLayout, RoomRecord } from '../shared/types';
 import type { Game } from '../server/game';
 import type { Store, UserData } from '../server/store';
@@ -32,9 +32,37 @@ export function addPlayer(store: Store, id: string, data: UserData = testUser())
 export function signIn(game: Game, store: Store, id: string, data?: UserData) {
   if (data) addPlayer(store, id, data);
   const sent: ServerEvent[] = [];
-  const ws = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: (s: string) => sent.push(JSON.parse(s)), close: () => {} });
+  const ws = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send(s: string) {
+    const message = JSON.parse(s);
+    const count = sent.push(message);
+    if (message.t === 'res') ws.emit('response', message);
+    return count;
+  }, close: () => {} });
   game.connect(ws as unknown as WebSocket, store.userById(id)!);
   return { client: game.clients.get(id)!, sent, ws };
+}
+
+export function requests({ ws }: ReturnType<typeof signIn>) {
+  let id = 0;
+  return <O extends Op>(op: O, p: Params<O>): Promise<Result<O>> => {
+    const requestId = ++id;
+    return new Promise((resolve, reject) => {
+      const receive = (message: Extract<ServerMessage, { t: 'res' }>) => {
+        if (message.id !== requestId) return;
+        ws.off('response', receive);
+        if (message.ok) resolve(message.data as Result<O>);
+        else reject(new Error(message.error));
+      };
+      ws.on('response', receive);
+      ws.emit('message', JSON.stringify({ id: requestId, op, p }));
+    });
+  };
+}
+
+/** Sit through the movement request and advance the walk to its destination. */
+export async function sitAtBoard(game: Game, roomId: string, userId: string, request: ReturnType<typeof requests>, [x, z]: [number, number]) {
+  await request('move', { x, z, sit: true });
+  game.rooms.get(roomId)!.occupants.get(userId)!.start = 0;
 }
 
 /** A real save written by the code from before the content expansion (commit e797582): one

@@ -1,11 +1,11 @@
 // The in-game HUD: room card, pebble counter, dock, chat (log + speech bubbles),
 // view controls, the decorate drawer and the item toolbar.
 
-import { PETS } from '../../../shared/pets';
+import { PET_LIMIT, PETS } from '../../../shared/pets';
 import { FINISH_LIST, fitsFurniture } from '../../../shared/finishes';
 import { finishPicker } from './finishPicker';
-import { FURNITURE, MATERIALS_LIST } from '../../../shared/catalogue';
-import { CHAT_MAX } from '../../../shared/protocol';
+import { FURNITURE, FURNITURE_LIST, MATERIALS_LIST } from '../../../shared/catalogue';
+import { CHAT_MAX, KICK_BAN_MINUTES } from '../../../shared/protocol';
 import type { Access, ChatMessage, DoorTo } from '../../../shared/types';
 import { app } from '../app';
 import { isMuted, onAudioSettings, settings, sfx, updateSettings, type WeatherDetail } from '../audio';
@@ -18,7 +18,7 @@ import { allowedHere } from '../../../shared/placement';
 import { forecastLine, WEATHER_LABEL, type WeatherKind } from '../../../shared/weather';
 import { SEASON_LABEL } from '../../../shared/seasons';
 import { net } from '../net';
-import { lowPoly, setRenderMode } from '../render/style';
+import { dusk, lowPoly, setPalette, setRenderMode } from '../render/style';
 import { observeThumbnails, thumbInto } from '../render/thumbs';
 import { state } from '../state';
 import { openAvatarEditor } from './avatarEditor';
@@ -26,9 +26,15 @@ import { buildClock } from './clock';
 import { btn, confirmBox, h, icon, modal, NO_AUTOFILL, toast } from './dom';
 import { SNOWMAN, SNOWMAN_SLOTS, snowmanDone, type SnowmanSlot } from '../../../shared/snowman';
 import { canWear, GARMENTS } from '../../../shared/clothing';
-import { openCatalogue, openPlay, togglePanel } from './panels';
+import { openCatalogue, openPlay, openShop, togglePanel } from './panels';
+import { SHOP_BY_ROOM, SHOP_COUNTER } from '../../../shared/shops';
 import { startPlayAlerts } from './playAlerts';
 import { outcomeLabel, PERSONA_QUIZZES } from '../../../shared/personality';
+import { ART_DISPLAY } from '../../../shared/creative';
+import { openPixelPaint } from './pixelPaint';
+import { openWorkStand } from './workStand';
+import { seatedBoardTables } from '../games/boardTable';
+import { openTableGames } from '../games/registry';
 
 const WEATHER_ICON = {
   clear: 'sun', cloudy: 'cloud', breezy: 'wind', drizzle: 'drizzle', rain: 'rain', storm: 'storm', fog: 'fog', snow: 'snow',
@@ -53,7 +59,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   const linkTargets = (): { id: string; link?: Link; label: string; icon: Parameters<typeof icon>[0] }[] => {
     const r = state.room;
     if (!r) return [];
-    const order: DoorTo[] = ['balcony', 'garden', 'home', 'upstairs', 'downstairs', 'lift', 'corridor', 'out'];
+    const order: DoorTo[] = ['street', 'balcony', 'garden', 'home', 'upstairs', 'downstairs', 'lift', 'corridor', 'out'];
     const links = order.map((k) => state.links.find((l) => l.kind === k)).filter((l): l is Link => !!l);
     if (links.length) return links.slice(0, 3).map((link) => ({ id: link.to, link, label: link.label, icon: LINK_ICON[link.kind] ?? 'home' }));
     if (r.id === COURT_ID) return [{ id: ROOFTOP_ID, label: 'Up to the roof', icon: 'star' }];
@@ -61,6 +67,37 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     return [];
   };
   const linkBtn = h('span', { class: 'row tight wrap room-links' });
+  let nearbyBuilding: Link | undefined;
+  const buildingBtn = h('button', { class: 'chip-btn small room-link', type: 'button', hidden: true, onclick: () => {
+    if (nearbyBuilding) void useLink(nearbyBuilding);
+  } });
+  const shopBtn = h('button', { class: 'chip-btn small room-link', type: 'button', hidden: true, onclick: () => openShop() },
+    icon('bag', 14), h('span', null, 'Shop'));
+  const refreshBuilding = () => {
+    const tile = app.world.avatarTile(state.you);
+    let distance = 3;
+    const trip = state.shopTrip;
+    const destination = trip?.shop.street === state.room?.id
+      ? state.links.find(link => link.to === trip?.shop.roomId && link.door?.facade) : undefined;
+    nearbyBuilding = destination;
+    app.world.setShopWaypoint(destination?.door ? [destination.door.x, destination.door.z] : undefined);
+    if (!destination && tile) for (const link of state.links) {
+      if (!link.door?.facade) continue;
+      const steps = Math.abs(tile[0] - link.door.x) + Math.abs(tile[1] - link.door.z);
+      if (steps >= distance) continue;
+      distance = steps;
+      nearbyBuilding = link;
+    }
+    buildingBtn.hidden = !nearbyBuilding;
+    if (nearbyBuilding) {
+      const label = `Enter ${nearbyBuilding.label}`;
+      if (buildingBtn.textContent !== label) buildingBtn.textContent = label;
+    }
+  };
+  state.on('shopTrip', trip => {
+    refreshBuilding();
+    if (trip && state.room?.id === trip.shop.street && !buildingBtn.hidden) buildingBtn.focus();
+  });
   // The snowman button: build one once the snow has settled outdoors, help roll it, then dress it.
   const snowBtn = h('button', { class: 'chip-btn small room-link', onclick: async () => {
     sfx.click();
@@ -76,11 +113,23 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     snowBtn.style.display = label ? '' : 'none';
     if (label && snowBtn.textContent !== label) snowBtn.replaceChildren(icon('star', 14), h('span', null, label));
   };
+  // Seated at a game table: open its board, or get up. Hidden the rest of the time.
+  const boardBtn = h('button', { class: 'chip-btn small room-link board-link', type: 'button', hidden: true, onclick: () => {
+    sfx.click();
+    openTableGames();
+  } }, icon('star', 14), h('span', null, 'Board games'));
+  const standFromTable = h('button', { class: 'chip-btn small room-link', type: 'button', hidden: true, onclick: () => {
+    sfx.click();
+    void net.request('emote', { kind: 'stand' }).catch(e => toast(e.message, 'warn'));
+  } }, icon('seat', 14), h('span', null, 'Stand up'));
+  const refreshBoardSeat = () => {
+    boardBtn.hidden = standFromTable.hidden = !seatedBoardTables().length;
+  };
   const roomCard = h('div', { class: 'card room-card' },
     h('div', { class: 'brand' }, h('span', { class: 'brand-dot' }), 'Pebble Court'),
-    h('div', { class: 'row tight' }, roomName, settingsBtn),
-    h('div', { class: 'row tight' }, roomOwner, access, weatherChip),
-    h('div', { class: 'row tight wrap' }, linkBtn, snowBtn));
+    h('div', { class: 'row tight wrap room-title' }, roomName, settingsBtn, access, weatherChip),
+    h('div', { class: 'row tight' }, roomOwner),
+    h('div', { class: 'row tight wrap' }, linkBtn, buildingBtn, shopBtn, snowBtn, boardBtn, standFromTable));
 
   // The weather chip: an icon and a word, with a forecast on hover.
   const refreshWeather = () => {
@@ -108,7 +157,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
       return r.ownerId === state.you ? `Your ${what}` : `${r.ownerName}'s ${what}`;
     }
     if (r.kind === 'corridor') return 'Shared corridor';
-    if (r.ownerId) return r.ownerId === state.you ? 'Your apartment' : `${r.ownerName}'s apartment`;
+    if (r.ownerId) return r.ownerId === state.you ? 'Your home' : `${r.ownerName}'s apartment`;
     const kind = shape?.outdoor ? 'Shared garden' : 'Shared house';
     const tile = shape?.areas ? app.world.avatarTile(state.you) : null;
     const area = tile && shape ? areaAt(shape, tile[0], tile[1]) : null;
@@ -116,12 +165,15 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   };
   setInterval(() => {
     if (state.room && state.shape?.areas) { const line = ownerLine(); if (roomOwner.textContent !== line) roomOwner.textContent = line; }
+    refreshBoardSeat();
+    refreshBuilding();
   }, 400);
 
   const refreshRoom = () => {
     const r = state.room;
     if (!r) return;
     roomName.textContent = r.name;
+    shopBtn.hidden = !SHOP_BY_ROOM.has(r.id);
     roomOwner.textContent = ownerLine();
     access.textContent = { open: 'Open', friends: 'Friends only', locked: 'Locked' }[r.access];
     access.className = `chip access-${r.access}`;
@@ -135,17 +187,45 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
       sfx.click(); void (to.link ? useLink(to.link) : walkThrough(to.id));
     } }, icon(to.icon, 14), h('span', null, to.label))));
     refreshSnowman();
+    refreshBoardSeat();
+    refreshBuilding();
     editBtn.style.display = state.isOwner ? '' : 'none';
   };
 
   // ---------------------------------------------------------------- top right: pebbles + account
   // Start from the profile we already have; later changes arrive as profile events.
   const pebbles = h('span', { class: 'pebble-count' }, (state.profile?.tokens ?? 0).toLocaleString());
+  // Kudos left to give this week, beside the pebbles. Fetched once, refreshed when the
+  // allowance comes back on Monday, and kept current by the work stand after each gift.
+  const kudosCount = h('span', { class: 'kudos-count' }, '–');
+  const kudosCard = h('button', {
+    class: 'card pebbles kudos', title: 'Kudos to give this week · resets on Monday',
+    onclick: () => {
+      sfx.click();
+      if (state.room?.kind === 'apartment') openWorkStand();
+      else toast('Give Kudos at a neighbour’s work stand, in their home');
+    },
+  }, icon('kudos', 20), kudosCount);
+  let kudosReset: ReturnType<typeof setTimeout> | undefined;
+  const fetchKudos = () => net.request('work.kudos', {}).then(k => state.setKudos(k)).catch(() => {});
+  state.on('kudos', k => {
+    const before = Number(kudosCount.textContent);
+    if (Number.isFinite(before) && before !== k.remaining) {
+      kudosCard.classList.remove('bump');
+      void kudosCard.offsetWidth;
+      kudosCard.classList.add('bump');
+    }
+    kudosCount.textContent = String(k.remaining);
+    clearTimeout(kudosReset);
+    kudosReset = setTimeout(fetchKudos, Math.max(1000, Math.min(k.resetAt - Date.now() + 1000, 2 ** 31 - 1)));
+  });
+  void fetchKudos();
   const soundBtn = btn(icon(isMuted() ? 'mute' : 'sound', 20), () => openSoundSettings(), 'icon-btn',
     { 'aria-label': 'Sound and weather settings', title: 'Sound and weather' });
   onAudioSettings(() => soundBtn.replaceChildren(icon(isMuted() ? 'mute' : 'sound', 20)));
   const top = h('div', { class: 'top-right' },
     h('button', { class: 'card pebbles', title: 'Your pebbles — earn more in Play', onclick: () => { sfx.click(); openPlay(); } }, icon('pebble', 20), pebbles),
+    kudosCard,
     btn(icon('shirt', 20), () => openAvatarEditor(), 'icon-btn', { 'aria-label': 'Change your look', title: 'Your look' }),
     btn([icon('users', 20), h('span', { class: 'badge', id: 'friend-badge' })], () => togglePanel('friends'), 'icon-btn', { 'aria-label': 'Friends', title: 'Friends' }),
     soundBtn,
@@ -168,7 +248,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   const playBadge = h('span', { class: 'badge' });
   const dock = h('nav', { class: 'dock', 'aria-label': 'Main' },
     btn([icon('home'), h('span', null, 'Home')], () => { if (state.room?.id !== state.profile?.apartmentId) app.goHome(); else app.world.resetPan(); }, 'dock-btn'),
-    btn([icon('tree'), h('span', null, 'Outside')], () => { if (state.room?.id !== COURT_ID) app.goTo(COURT_ID); else app.world.resetPan(); }, 'dock-btn'),
+    btn([icon('tree'), h('span', null, 'Outside')], () => { if (state.room?.id !== COURT_ID) app.goTo(COURT_ID); else app.world.resetPan(); }, 'dock-btn', { title: 'Touch grass' }),
     // The map is how you get about: places to go, friends' homes, and moving house.
     btn([icon('map'), h('span', null, 'Map')], () => openMap(), 'dock-btn'),
     btn([icon('pin'), h('span', null, 'Guestbook')], () => togglePanel('guestbook'), 'dock-btn'),
@@ -181,7 +261,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   // ---------------------------------------------------------------- chat
   const log = h('div', { class: 'chat-log', role: 'log', 'aria-label': 'Chat' });
   const logWrap = h('div', { class: 'card chat-panel' }, log);
-  const input = h('input', { ...NO_AUTOFILL, name: 'chat-message', class: 'chat-input', maxLength: CHAT_MAX, placeholder: 'Say something nice…', 'aria-label': 'Chat message', enterKeyHint: 'send' }) as HTMLInputElement;
+  const input = h('input', { ...NO_AUTOFILL, name: 'chat-message', class: 'chat-input', maxLength: CHAT_MAX, placeholder: 'You can just say things…', 'aria-label': 'Chat message', enterKeyHint: 'send' }) as HTMLInputElement;
   const send = async () => {
     const text = input.value.trim();
     if (!text) return;
@@ -240,17 +320,35 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     styleBtn.title = on ? 'Low-poly look: on. Click for the classic look' : 'Try the low-poly look (preview)';
   };
   syncStyleBtn();
+  // The Lamplight & Plum palette (docs/plan-palette.md) is a preview too, per browser.
+  const paletteBtn = btn(icon('palette', 20), () => {
+    setPalette(dusk() ? 'pastel' : 'dusk');
+    syncPaletteBtn();
+    app.world.refreshRenderStyle();
+    toast(dusk() ? 'Lamplight & Plum palette on (preview)' : 'Pastel palette', 'info');
+  }, 'icon-btn ghost style-toggle palette-toggle');
+  const syncPaletteBtn = () => {
+    const on = dusk();
+    paletteBtn.classList.toggle('on', on);
+    paletteBtn.setAttribute('aria-pressed', String(on));
+    paletteBtn.setAttribute('aria-label', 'Lamplight & Plum palette (preview)');
+    paletteBtn.title = on ? 'Lamplight & Plum palette: on. Click for pastel' : 'Try the Lamplight & Plum palette (preview)';
+  };
+  syncPaletteBtn();
   const view = h('div', { class: 'view-controls card' },
     btn(icon('rotL', 20), () => app.world.rotateView(-1), 'icon-btn ghost', { 'aria-label': 'Rotate view left', title: 'Rotate (Q)' }),
     btn(icon('rotR', 20), () => app.world.rotateView(1), 'icon-btn ghost', { 'aria-label': 'Rotate view right', title: 'Rotate (E)' }),
     btn(icon('plus', 20), () => app.world.zoomBy(1.2), 'icon-btn ghost', { 'aria-label': 'Zoom in' }),
     btn(icon('minus', 20), () => app.world.zoomBy(1 / 1.2), 'icon-btn ghost', { 'aria-label': 'Zoom out' }),
     styleBtn,
+    paletteBtn,
   );
 
   // ---------------------------------------------------------------- decorate drawer + toolbar
   const drawer = h('aside', { class: 'card drawer', 'aria-label': 'Decorate' });
   let drawerTab: 'items' | 'floor' | 'wall' | 'pets' = 'items';
+  let locationFurnitureQuery = '';
+  let savingLocation = false;
   const toolbar = h('div', { class: 'item-toolbar card' });
   const placingHint = h('div', { class: 'placing-hint card' });
 
@@ -260,9 +358,10 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     if (state.mode !== 'edit') { drawer.classList.remove('open'); return; }
     drawer.classList.add('open');
     const p = state.profile!;
+    const location = state.editingLocation ? state.room : null;
     // Outdoors the ground and outside wall come with the place; pets live in the home.
     const shape = state.shape;
-    const tabList = shape?.outdoor ? (['items'] as const) : (['items', 'floor', 'wall', 'pets'] as const);
+    const tabList = shape?.outdoor ? (['items'] as const) : location ? (['items', 'floor', 'wall'] as const) : (['items', 'floor', 'wall', 'pets'] as const);
     if (!(tabList as readonly string[]).includes(drawerTab)) drawerTab = 'items';
     const tabs = h('div', { class: 'tabs' },
       ...tabList.map((t) => h('button', {
@@ -279,6 +378,27 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
           catch (error) { toast((error as Error).message, 'warn'); }
         }, 'small ghost')),
         btn('Browse pets', () => openCatalogue('pets'), 'small'));
+    } else if (drawerTab === 'items' && location) {
+      const search = h('input', { ...NO_AUTOFILL, type: 'search', value: locationFurnitureQuery, placeholder: 'Find furniture', 'aria-label': 'Find furniture' });
+      const grid = h('div', { class: 'grid inv-grid' });
+      const draw = () => {
+        stopDrawerThumbnails?.();
+        const query = locationFurnitureQuery.toLowerCase().trim();
+        const pieces = FURNITURE_LIST.filter(def => !def.window && !def.boughtBack &&
+          def.id !== SHOP_COUNTER && (!shape || allowedHere(shape, def)) &&
+          `${def.name} ${def.theme}`.toLowerCase().includes(query));
+        grid.replaceChildren(...pieces.map(def => h('button', {
+          class: `tile ${app.ctrl.placing?.def === def.id && !app.ctrl.placing.moving ? 'on' : ''}`,
+          title: def.name, onclick: () => app.ctrl.startPlacing(def.id), type: 'button',
+        }, h('img', { class: 'thumb', draggable: false, dataset: { furniture: def.id }, alt: '' }),
+        h('span', { class: 'tile-name' }, def.name))));
+        if (!pieces.length) grid.textContent = 'No matching furniture';
+        const scroll = grid.closest<HTMLElement>('.drawer-body');
+        if (scroll) stopDrawerThumbnails = observeThumbnails(scroll);
+      };
+      search.addEventListener('input', () => { locationFurnitureQuery = search.value; draw(); });
+      draw();
+      body = h('div', { class: 'stack' }, search, grid);
     } else if (drawerTab === 'items') {
       // A balcony only takes some shelves (garden and weather pieces).
       const owned = Object.entries(p.inventory).filter(([id, n]) => n > 0 && !PETS.has(id) && (!shape || !FURNITURE[id] || allowedHere(shape, FURNITURE[id])));
@@ -298,7 +418,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
       const surface = drawerTab;
       const current = state.room?.layout[surface];
       body = h('div', { class: 'grid mat-grid' }, ...MATERIALS_LIST.filter((m) => m.surface === surface).map((m) => {
-        const owns = p.materials.includes(m.id);
+        const owns = !!location || p.materials.includes(m.id);
         return h('button', {
           class: `tile mat ${current === m.id ? 'on' : ''} ${owns ? '' : 'locked'}`, title: m.name,
           onclick: () => owns ? app.ctrl.applyMaterial(surface, m.id).then(renderDrawer) : openCatalogue('materials'),
@@ -307,13 +427,27 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
       }));
     }
     drawer.replaceChildren(
-      h('div', { class: 'drawer-head' }, h('h2', null, 'Decorate'),
+      h('div', { class: `drawer-head${location ? ' wrap' : ''}` }, h('h2', null, location ? 'Location draft' : 'Decorate'),
         btn([icon('undo', 18), 'Undo'], () => app.ctrl.undo(), 'small ghost', { disabled: !app.ctrl.canUndo, title: 'Undo (Ctrl+Z)' }),
-        btn([icon('check', 18), 'Done'], () => state.setMode('walk'), 'small primary')),
-      tabs, h('div', { class: 'drawer-body' }, body),
-      h('div', { class: 'hint' }, drawerTab === 'pets' ? 'Choose a pet, then click an open floor tile for its home. Up to three pets can live here.' : 'Click an item to place it. Click placed items to move, turn or store them. Small things can stand on tables.'),
+        location ? btn('Discard', () => { if (!savingLocation) void app.goTo(location.id); }, 'small ghost', { disabled: savingLocation }) : null,
+        location ? btn('Save to project', async () => {
+          if (savingLocation) return;
+          savingLocation = true;
+          renderDrawer();
+          try {
+            const { path } = await net.request('debug.saveLocation', { roomId: location.id });
+            if (state.room?.id === location.id) {
+              state.editingLocation = false;
+              state.setMode('walk');
+            }
+            toast(`Saved ${path}`, 'good');
+          } catch (error) { toast((error as Error).message, 'warn'); }
+          finally { savingLocation = false; renderDrawer(); }
+        }, 'small primary', { disabled: savingLocation }) : btn([icon('check', 18), 'Done'], () => state.setMode('walk'), 'small primary')),
+      tabs, ...(!shape?.outdoor && !location ? [btn('Pixel Paint', () => openPixelPaint(), 'small ghost')] : []), h('div', { class: 'drawer-body' }, body),
+      h('div', { class: 'hint' }, location ? 'Furniture and materials come from the project catalogue. Save to publish the draft.' : drawerTab === 'pets' ? `Choose a pet, then click an open floor tile for its home. Up to ${PET_LIMIT} pets can live here.` : 'Click an item to place it. Click placed items to move, turn or store them. Small things can stand on tables.'),
     );
-    if (drawerTab !== 'items') stopDrawerThumbnails = observeThumbnails(drawer.querySelector<HTMLElement>('.drawer-body')!);
+    if (drawerTab !== 'items' || location) stopDrawerThumbnails = observeThumbnails(drawer.querySelector<HTMLElement>('.drawer-body')!);
   }
 
   function renderToolbar() {
@@ -335,8 +469,9 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
         h('span', { class: 'toolbar-name' }, def?.name ?? ''),
         btn([icon('move', 18), 'Move'], () => c.startMoving(), 'small'),
         c.selected.wall ? null : btn([icon('turn', 18), 'Turn'], () => c.rotate(), 'small', { title: 'R' }),
+        !state.editingLocation && it && Object.values<string>(ART_DISPLAY).includes(it.def) ? btn('Choose artwork', () => openPixelPaint(it.uid), 'small') : null,
         it && def ? finishPicker('Finish', FINISH_LIST.filter(f => state.profile!.finishes?.includes(f.id) && fitsFurniture(f, def)), it.finish, id => c.applyFinish(id)) : null,
-        btn([icon('box', 18), 'Store'], () => c.pickupSelected(), 'small warn', { title: 'Delete' })].filter((x): x is HTMLElement => !!x));
+        btn([icon('box', 18), state.editingLocation ? 'Remove' : 'Store'], () => c.pickupSelected(), 'small warn', { title: 'Delete' })].filter((x): x is HTMLElement => !!x));
       toolbar.classList.add('show');
     } else toolbar.classList.remove('show');
   }
@@ -476,7 +611,7 @@ export function openPlayerCard(userId: string, name: string) {
         catch (err) { toast((err as Error).message, 'warn'); }
       } }),
       h('span', null, 'Show quiz results on my player card'));
-    body.append(h('p', null, "That's you! Looking good."), traitList(p.traits ?? {}),
+    body.append(h('p', null, "That’s you. Looking good."), traitList(p.traits ?? {}),
       Object.keys(p.traits ?? {}).length ? toggle : btn([icon('star', 18), 'Take a personality quiz'], () => { m.close(); openPlay('personality'); }, 'ghost'),
       btn([icon('shirt', 18), 'Change your look'], () => { m.close(); openAvatarEditor(); }, 'primary'));
     return;
@@ -491,7 +626,7 @@ export function openPlayerCard(userId: string, name: string) {
       }, 'primary'),
       btn([icon(muted ? 'sound' : 'mute', 18), muted ? 'Unmute' : 'Mute'], () => {
         state.toggleMute(userId);
-        toast(state.muted.has(userId) ? `${name} is muted — you won't see their chat` : `${name} is unmuted`);
+        toast(state.muted.has(userId) ? `${name} is muted — you won’t see their chat` : `${name} is unmuted`);
         m.close();
       }),
     ),
@@ -499,14 +634,14 @@ export function openPlayerCard(userId: string, name: string) {
       btn([icon('flag', 18), 'Report'], () => { m.close(); openReport(userId, name); }, 'ghost'),
       blocked
         ? btn('Unblock', async () => { const r = await net.request('safety.unblock', { userId }); state.blocked = new Set(r.blocked); state.emit('muted', state.muted); m.close(); toast(`${name} is unblocked`); }, 'ghost')
-        : btn('Block', () => confirmBox(`Block ${name}? You won't see each other's chat or notes, and they can't visit your apartment.`, 'Block', async () => {
+        : btn('Block', () => confirmBox(`Block ${name}? You won’t see each other’s chat or notes, and they can’t visit your home.`, 'Block', async () => {
           const r = await net.request('safety.block', { userId });
           state.blocked = new Set(r.blocked);
           state.emit('muted', state.muted);
           m.close();
           toast(`${name} is blocked`);
         }), 'ghost warn-text'),
-      state.isOwner ? btn([icon('door', 18), 'Ask to leave'], () => confirmBox(`Ask ${name} to leave your apartment? They won't be able to come back for 10 minutes.`, 'Ask to leave', async () => {
+      state.isOwner ? btn([icon('door', 18), 'Ask to leave'], () => confirmBox(`Ask ${name} to leave your home? They won’t be able to come back for ${KICK_BAN_MINUTES} minutes.`, 'Ask to leave', async () => {
         try { await net.request('safety.kick', { userId }); m.close(); } catch (e) { toast((e as Error).message, 'warn'); }
       }), 'ghost warn-text') : null,
     ),
@@ -610,7 +745,7 @@ function openSnowmanWardrobe() {
     };
     const LABEL: Record<SnowmanSlot, string> = { top: 'Top', bottom: 'Bottoms', hat: 'Hat', neck: 'Neckwear', umbrella: 'Umbrella' };
     body.replaceChildren(
-      h('p', { class: 'muted-text' }, `Built by ${s.builders.join(', ')}. Lend it anything you've unlocked.`),
+      h('p', { class: 'muted-text' }, `Built by ${s.builders.join(', ')}. Lend it anything you’ve unlocked.`),
       ...SNOWMAN_SLOTS.map((slot) => {
         const mine = GARMENTS.filter((g) => g.slot === slot && canWear(g, wardrobe));
         return h('div', { class: 'field' }, h('span', null, LABEL[slot]),

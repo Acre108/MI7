@@ -34,7 +34,7 @@ export const cabinFurniture: FurnitureDef[] = [
     ],
   },
   {
-    id: 'stump-table', name: 'Stump Side Table', theme: 'cabin', kind: 'floor', size: [1, 1], height: 0.56, surface: 0.56, price: 55,
+    id: 'stump-table', name: 'Stump Side Table', theme: 'cabin', kind: 'floor', size: [1, 1], height: 0.56, surface: 0.56, table: true, price: 55,
     desc: 'A tree stump with ambitions. Good for a lamp or a mug.',
     parts: [C([0.7, 0.48, 0.7], [0, 0, 0], PAL.oak, { role: 'wood', t: 'wood', taper: 0.88, r: 0.04 }), C([0.8, 0.08, 0.8], [0, 0.48, 0], PAL.pine, { role: 'wood', t: 'wood', r: 0.04 })],
   },

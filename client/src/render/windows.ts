@@ -463,6 +463,7 @@ export function addWindowLight(g: THREE.Group, def: FurnitureDef) {
   for (const o of [patch, glow]) o.userData.floorLight = true;
   for (const o of [patch, glow, beam, motes]) {
     o.userData.noPick = true;
+    o.userData.ownedGeometry = true;
     o.renderOrder = 2;
     o.frustumCulled = false;
     g.add(o);

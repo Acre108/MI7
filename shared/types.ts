@@ -13,14 +13,28 @@ export type Rot = 0 | 1 | 2 | 3;
  *  - `flat`: one of a corridor's doors, into the flat at that bay
  *  - `balcony`, `garden`: a home's way out to its own outdoor room
  *  - `home`: back in, from a balcony or garden
+ *  - `building`, `street`: a public building and the street it fronts onto
  *  - `upstairs`, `downstairs`: a house's stairs (RoomShape.stairs); the doorway is the tile you
  *    stand on to climb, with `wall: 'stairs'` */
-export type DoorTo = 'out' | 'lift' | 'corridor' | 'flat' | 'balcony' | 'garden' | 'home' | 'upstairs' | 'downstairs';
+export type DoorTo = 'out' | 'lift' | 'corridor' | 'flat' | 'balcony' | 'garden' | 'home' | 'upstairs' | 'downstairs' | 'building' | 'street';
 /** A door at slot `u` along a side of the room; (x, z) is the floor tile in front of it.
  *  `wall` is a real wall's id, or `'s'` or `'e'` for a door in the scenery wall along the
  *  room's south or east edge (render/world.ts: buildBackWalls). A corridor's flat doors name
  *  the flat they open into with `flat`. */
-export interface Doorway { wall: string; u: number; x: number; z: number; to?: DoorTo; flat?: { side: AddressSide; bay: number } }
+export interface Doorway {
+  wall: string;
+  u: number;
+  x: number;
+  z: number;
+  to?: DoorTo;
+  flat?: { side: AddressSide; bay: number };
+  /** A walkable exit at the edge of an outdoor space, with a line instead of a wall or door leaf. */
+  threshold?: { side: Side; width: number };
+  /** The street-side opening belongs to a placed building model. */
+  facade?: { item: string; x: number; z: number };
+  /** The other room of a public building/street doorway pair. */
+  target?: string;
+}
 /** Which side of its block a flat faces: the street, or the back (shared/backdrops.ts). */
 export type AddressSide = 'street' | 'back';
 /** A side of a room's floor: north is z 0, west is x 0. */
@@ -33,7 +47,7 @@ export type ThemeId = 'cabin' | 'seaside' | 'garden' | 'studio';
 /** 'fixtures' are fixed pieces: windows, and the shared spaces' own (the Court's benches and lamp
  *  posts). They are never sold, listed or owned. 'weather' pieces are sold only in
  *  their `seasons`. */
-export type FurnitureSectionId = ThemeId | 'keepsakes' | 'weather' | 'fixtures';
+export type FurnitureSectionId = ThemeId | 'keepsakes' | 'weather' | 'essentials' | 'fixtures';
 /** A balcony is a home's private outdoor room: owned with the home, and visited on the
  *  home's terms (see `balconyHome` in shared/rooms.ts). */
 /** A corridor is the shared landing outside a city building's flats (shared/corridor.ts).
@@ -118,6 +132,8 @@ export interface RoomShape {
   /** The window the room is glazed with, in its real walls and its back walls (default
    *  the Cabin Window). Any wall item with `window` set. */
   outsideWindow?: string;
+  /** Use only the windows listed in the shape, including on otherwise blank south/east walls. */
+  explicitWindows?: boolean;
   /** What each outside side looks onto: the street, or the back (gardens, a yard, the inside
    *  of the block). Its windows paint that view (shared/backdrops.ts: outlook). */
   faces?: Partial<Record<Side, AddressSide>>;
@@ -175,6 +191,7 @@ export interface RoomArea {
 // ---------------------------------------------------------------- layouts
 
 export interface PlacedItem {
+  art?: import('./creative').PixelArt;
   finish?: string;
   uid: string;
   def: string;
@@ -187,6 +204,7 @@ export interface PlacedItem {
 }
 
 export interface PlacedWallItem {
+  art?: import('./creative').PixelArt;
   finish?: string;
   uid: string;
   def: string;
@@ -197,6 +215,7 @@ export interface PlacedWallItem {
 }
 
 export interface RoomLayout {
+  standBrass?: boolean;
   pets?: import('./pets').PlacedPet[];
   floor: string; // material id
   wall: string; // material id
@@ -279,6 +298,8 @@ export interface FurnitureDef {
   height: number;
   /** Height of the top surface if small items can stand on it. */
   surface?: number;
+  /** A table with a usable playing surface for seated board games. */
+  table?: boolean;
   /** Small 1×1 items can stand on a surface. */
   small?: boolean;
   /** Seat height if avatars can sit here. */
@@ -408,6 +429,7 @@ export interface DirectoryEntry {
   occupants: number;
   isFriend: boolean;
   ownerOnline: boolean;
+  canVisit?: boolean;
   /** The settlement it's in on the region map: the owner's for a home, PUBLIC_PLACE's for a
    *  shared space. Null for a home whose owner hasn't settled yet. */
   settlement: string | null;

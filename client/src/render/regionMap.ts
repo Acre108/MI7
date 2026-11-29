@@ -766,7 +766,7 @@ export class RegionMap {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    const balance = lightBalance();
+    const balance = lightBalance('map');
     this.renderer.toneMappingExposure = balance.exposure;
     this.hemi = new THREE.HemisphereLight(balance.sky, balance.ground, 1.9 * balance.hemi);
     this.scene.add(this.hemi);
@@ -914,7 +914,7 @@ export class RegionMap {
     const night = 1 - c.day;
     MAP_U.uNight.value = THREE.MathUtils.smoothstep(night, 0.25, 0.85);
     // Light: dimmer under cloud, blue and low at night, golden at dawn and dusk; never black.
-    const balance = lightBalance(), lerp = THREE.MathUtils.lerp, cloud = c.fx.cloud;
+    const balance = lightBalance('map'), lerp = THREE.MathUtils.lerp, cloud = c.fx.cloud;
     this.hemi.intensity = 1.9 * balance.hemi * (1 - 0.12 * cloud) * lerp(0.55, 1, c.day);
     this.hemi.color.set(balance.sky).lerp(MAP_NIGHT.sky, night * 0.8).lerp(MAP_GOLD, c.gold * 0.35 * (1 - cloud * 0.6));
     this.hemi.groundColor.set(balance.ground).lerp(MAP_NIGHT.ground, night * 0.7).lerp(MAP_SNOW, c.ground.snow * 0.6);

@@ -272,3 +272,16 @@ test('the replayed ground carries frost and ice, so arrivals see the same frozen
   assert.ok(found, 'some winter dawn has ice on the ponds');
   for (let k = 0; k < 40; k++) assert.equal(groundAt(Date.UTC(2026, 6, 10) + k * 3_600_000, WX).ice, 0, 'never in July');
 });
+
+test('rain and snow fall at the same density in every outdoor room, capped for the biggest', async () => {
+  const { fallScale } = await import('../client/src/render/weather');
+  const outdoor = Object.values(SHAPES).filter(s => s.outdoor);
+  const court = SHAPES.court, balcony = SHAPES.balcony;
+  assert.ok(court && balcony, 'the Court and the balcony are outdoor shapes');
+  // Drops per tile match between the Court and a balcony, so a balcony isn't drenched.
+  const perTile = (s: { width: number; depth: number }) => fallScale(s) / (s.width * s.depth);
+  assert.ok(Math.abs(perTile(balcony) - perTile(court)) < 1e-9, 'balcony density matches the Court');
+  // A large place gets more drops than the Court, but never more than the cap allows.
+  const biggest = outdoor.reduce((a, b) => (a.width * a.depth > b.width * b.depth ? a : b));
+  assert.ok(fallScale(biggest) > fallScale(court) && fallScale(biggest) <= 3, `${biggest.id} scale ${fallScale(biggest)}`);
+});

@@ -77,6 +77,10 @@ export const FINISH_LIST: FinishDef[] = [{
   personaFinish('market-day', 'host', 'cherry-picnic-check', 'Cherry Picnic Check', ['fabric'], 'gingham', ['#f7e4d6', '#b63855'], 'matte'),
   personaFinish('market-day', 'maker', 'stallboard-pine', 'Stallboard Pine', ['wood'], 'stallboard', ['#dfbc88', '#947355'], 'soft'),
   personaFinish('market-day', 'scout', 'lane-map-print', 'Lane Map Print', ['fabric', 'hard'], 'street-map', ['#f0e5d1', '#8ab4ca'], 'matte'),
+  personaFinish('kegan', 'instrumental', 'ledger-ruling', 'Ledger Ruling', ['fabric', 'hard'], 'blueprint-grid', ['#f4ead2', '#b5534a'], 'matte'),
+  personaFinish('kegan', 'socialized', 'club-colours', 'Club Colours', ['fabric'], 'stripe', ['#2f4a6d', '#e8c25f'], 'soft'),
+  personaFinish('kegan', 'self-authoring', 'marbled-endpaper', 'Marbled Endpaper', ['fabric', 'hard'], 'marbled', ['#e9dcc0', '#3e5f78'], 'matte'),
+  personaFinish('kegan', 'self-transforming', 'crosscurrent-weave', 'Crosscurrent Weave', ['fabric', 'wood'], 'weave', ['#4f8f8a', '#d9a55a'], 'matte'),
 ];
 export const FINISHES = new Map(FINISH_LIST.map(f => [f.id, f]));
 

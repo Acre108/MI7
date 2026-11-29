@@ -2,9 +2,9 @@
 // ghost preview, placement, moving, rotating, storing and undo.
 
 import { PETS, PET_LIMIT } from '../../shared/pets';
-import { doorAt, useLink } from './ui/doorway';
+import { buildingEntrance, doorAt, useLink } from './ui/doorway';
 import { FURNITURE } from '../../shared/catalogue';
-import { blockedTiles, cells, checkFloor, checkWall, childrenOf, dims, seatAt } from '../../shared/placement';
+import { blockedTiles, cells, checkFloor, checkWall, childrenOf, dims, fixedLocationItem, seatAt } from '../../shared/placement';
 import { snowmanInTheWay } from '../../shared/snowman';
 import { DOOR_ROWS, WALL_ROW_HEIGHT } from '../../shared/rooms';
 import type { PlacedItem, PlacedWallItem, Rot } from '../../shared/types';
@@ -13,14 +13,20 @@ import { net } from './net';
 import type { World } from './render/world';
 import { state } from './state';
 import { toast } from './ui/dom';
+import { openTableGames } from './games/registry';
+import { inspectPixelArt } from './ui/pixelPaint';
+import { openWorkStand } from './ui/workStand';
+import { openShop } from './ui/panels';
+import { SHOP_BY_ROOM, SHOP_COUNTER } from '../../shared/shops';
+import type { ArtRevision } from '../../shared/creative';
 
 type FloorTarget = { x: number; z: number; rot: Rot; parent?: string };
 type WallTarget = { wall: string; u: number; v: number };
 
 type Placing =
   | { kind: 'pet'; def: string; target?: { x: number; z: number }; ok?: boolean; moving?: never }
-  | { kind: 'floor'; def: string; rot: Rot; moving?: string; target?: FloorTarget; ok?: boolean }
-  | { kind: 'wall'; def: string; moving?: string; target?: WallTarget; ok?: boolean };
+  | { kind: 'floor'; def: string; rot: Rot; moving?: string; target?: FloorTarget; ok?: boolean; art?: ArtRevision }
+  | { kind: 'wall'; def: string; moving?: string; target?: WallTarget; ok?: boolean; art?: ArtRevision };
 
 type Undo =
   | { t: 'placed'; uid: string }
@@ -130,11 +136,19 @@ export class Controller {
     this.lastHover = { x, y };
     if (!state.room || !state.shape) return;
     if (state.mode === 'walk') {
-      const p = this.world.pick(x, y, { items: true, avatars: true });
+      const p = this.world.pick(x, y, { items: true, avatars: true, thresholds: true });
       const seat = p.item && FURNITURE[p.item.def]?.seat;
-      this.canvas.style.cursor = p.avatar || seat || p.pet ? 'pointer' : '';
+      const table = p.item && FURNITURE[p.item.def]?.table ? FURNITURE[p.item.def] : null;
+      const entrance = p.item && buildingEntrance(p.item.uid);
+      const counter = p.item?.uid === SHOP_COUNTER && SHOP_BY_ROOM.has(state.room.id);
+      this.canvas.title = p.shopkeeper ? `Shop with ${p.shopkeeper}` :
+        entrance ? `Enter ${entrance.label}` : table?.name ?? (counter ? 'Shop' : p.threshold ? 'Leave the street' : '');
+      this.canvas.style.cursor = p.avatar || p.shopkeeper || seat || p.pet || table || p.threshold || entrance || counter ? 'pointer' : '';
       const blocked = p.tile && blockedTiles(state.shape, state.room.layout).has(`${p.tile[0]},${p.tile[1]}`);
-      this.world.showMarker(p.avatar ? null : seat && p.itemPoint ? [Math.floor(p.itemPoint.x), Math.floor(p.itemPoint.z)] : blocked ? null : p.tile, seat ? '#ffe39a' : '#ffffff');
+      const marker: [number, number] | null = p.avatar || p.shopkeeper || p.threshold ? null
+        : entrance?.door ? [entrance.door.x, entrance.door.z]
+        : seat && p.itemPoint ? [Math.floor(p.itemPoint.x), Math.floor(p.itemPoint.z)] : blocked ? null : p.tile;
+      this.world.showMarker(marker, seat || entrance ? '#ffe39a' : '#ffffff');
       return;
     }
     if (!this.placing) {
@@ -203,6 +217,18 @@ export class Controller {
     if (state.mode === 'walk') {
       const p = this.world.pick(x, y, { items: true, avatars: true, walls: true });
       if (p.avatar) return this.onAvatarClick(p.avatar);
+      if (p.shopkeeper) return openShop();
+      if (p.workStand) return openWorkStand();
+      if (p.item?.uid === SHOP_COUNTER && SHOP_BY_ROOM.has(state.room.id)) return openShop();
+      const display = p.wallItem ?? p.item;
+      if (display?.art) return inspectPixelArt(display.uid, display.art);
+      if (p.item && FURNITURE[p.item.def]?.table) return openTableGames(p.item.uid);
+      const entrance = p.item && buildingEntrance(p.item.uid);
+      if (entrance) return useLink(entrance);
+      if (p.threshold && !p.item && !p.wallItem) {
+        const link = doorAt(p.threshold.wall, p.threshold.u);
+        if (link) return useLink(link);
+      }
       // A door that leads somewhere (out to the balcony, or back in): walk through it.
       if (p.wall && !p.item && !p.wallItem && p.wall.y < DOOR_ROWS * WALL_ROW_HEIGHT) {
         const link = doorAt(p.wall.id, Math.floor(p.wall.along));
@@ -229,6 +255,10 @@ export class Controller {
     // edit mode
     if (this.placing) return this.commitPlacing();
     const p = this.world.pick(x, y, { items: true });
+    if (state.editingLocation && p.item && fixedLocationItem(state.shape, p.item.uid)) {
+      this.select(null);
+      return toast('This fixture is part of the location', 'info');
+    }
     if (p.item) this.select({ uid: p.item.uid, wall: false });
     else if (p.wallItem) this.select({ uid: p.wallItem.uid, wall: true });
     else this.select(null);
@@ -247,7 +277,7 @@ export class Controller {
   }
 
   // ------------------------------------------------------------ placing
-  startPlacing(defId: string) {
+  startPlacing(defId: string, art?: ArtRevision) {
     if (PETS.has(defId) && state.isOwner && state.mode === 'edit') {
       this.reset();
       this.placing = { kind: 'pet', def: defId };
@@ -255,11 +285,11 @@ export class Controller {
       return;
     }
     const def = FURNITURE[defId];
-    if (!def || !state.isOwner) return;
+    if (!def || !state.canDecorate) return;
     if (state.mode !== 'edit') state.setMode('edit');
     this.select(null);
     this.world.setItemHidden(null);
-    this.placing = def.kind === 'wall' ? { kind: 'wall', def: defId } : { kind: 'floor', def: defId, rot: 0 };
+    this.placing = def.kind === 'wall' ? { kind: 'wall', def: defId, art } : { kind: 'floor', def: defId, rot: 0, art };
     sfx.lift();
     if (this.lastHover) this.hover(this.lastHover.x, this.lastHover.y);
     this.onChange();
@@ -316,7 +346,7 @@ export class Controller {
     const attempts: FloorTarget[] = [{ x: it.x, z: it.z, rot: next, parent: it.parent }];
     if (w !== d) attempts.push({ x: it.x + Math.floor((w - d) / 2), z: it.z + Math.floor((d - w) / 2), rot: next, parent: it.parent });
     const target = attempts.find((t) => !snowmanInTheWay(state.snowman, def, t.x, t.z, t.rot, t.parent) && checkFloor(state.shape!, state.room!.layout, { def: it.def, ...t }, it.uid).ok);
-    if (!target) { toast("There isn't room to turn it here", 'warn'); return; }
+    if (!target) { toast("There isn’t room to turn it here", 'warn'); return; }
     const prev = { x: it.x, z: it.z, rot: it.rot, parent: it.parent };
     await this.op(async () => {
       await net.request('edit.move', { uid: it.uid, ...target });
@@ -342,7 +372,7 @@ export class Controller {
           this.push({ t: 'moved', uid: pl.moving, ...prev });
           this.finishMove(pl.moving, false);
         } else {
-          const item = await net.request('edit.place', { def: pl.def, ...t });
+          const item = await net.request('edit.place', { def: pl.def, art: pl.art, ...t });
           this.push({ t: 'placed', uid: item.uid });
           if (!state.profile?.inventory[pl.def]) this.cancelPlacing();
         }
@@ -355,7 +385,7 @@ export class Controller {
           this.push({ t: 'wallMoved', uid: pl.moving, ...prev });
           this.finishMove(pl.moving, true);
         } else {
-          const item = await net.request('edit.wallPlace', { def: pl.def, ...t });
+          const item = await net.request('edit.wallPlace', { def: pl.def, art: pl.art, ...t });
           this.push({ t: 'wallPlaced', uid: item.uid });
           if (!state.profile?.inventory[pl.def]) this.cancelPlacing();
         }

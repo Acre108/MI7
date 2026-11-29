@@ -84,7 +84,7 @@ export async function openChimes() {
       timeBar.classList.toggle('low', left < 2);
       if (left <= 0) {
         stopTimer();
-        status.textContent = 'Out of time…';
+        status.textContent = 'Out of time. Imagine Sisyphus happy.';
         // Let the server's own deadline pass, then hand in what we have.
         setTimeout(() => submit(), 1800);
       }

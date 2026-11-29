@@ -17,20 +17,25 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
-  BACKDROP_GROUND_HALF, BAY_START, BAY_WIDTH, BALCONY_STOREY, STOREY_HEIGHT, STREET_LEVEL, floorOf,
+  BACKDROP_GROUND_HALF, BAY_START, BAY_WIDTH, BALCONY_STOREY, GARDEN_LANE_DROP, STOREY_HEIGHT, STREET_LEVEL, floorOf,
   buildingSeed, buildingStoreys, buildingTint, sideStreetAfter, streetLife,
-  type Address, type BackdropDef,
+  type Address, type BackdropDef, type NeighbourBalcony,
 } from '../../../shared/backdrops';
 import { ELEVATION } from '../../../shared/camera';
 import { GROUND, type GroundKind } from '../../../shared/ground';
 import type { WeatherFx } from '../../../shared/weather';
 import { facadeTexture, groundTexture } from './textures';
 import { outdoorMaterial } from './weather';
+import { BackdropWeather } from './backdropWeather';
 import { illustrativeMaterial, illustrativeShader } from './illustrative';
-import { styleKey } from './style';
+import { groundTint, paletteTone, styleKey } from './style';
 import { AvatarModel } from './avatar';
-import { randomLook } from '../../../shared/avatar';
+import { passerbyLook } from './ambientPeople';
 import { settings } from '../audio';
+import { buildFurniture } from './models';
+import { FURNITURE } from '../../../shared/catalogue';
+import { footprintCentre } from '../../../shared/placement';
+import { WILLOW_LANE_PAVEMENT } from '../../../shared/village';
 
 /** Debug menu: draw the backdrop blurred (as players see it), sharp (to check the geometry) or not at all. */
 export const backdropDebug = { mode: 'blurred' as 'blurred' | 'sharp' | 'off' };
@@ -42,6 +47,8 @@ const S = STOREY_HEIGHT;
 const BW = BAY_WIDTH;
 /** The front of the home's building: the outside face of the balcony's wall. */
 const FZ = -0.22;
+/** Gardens meet the outside face of the room's playable wall, at z = 0. */
+const GARDEN_FRONT = 0;
 /** How far along the street the scenery is built, each way. */
 const LATERAL = 90;
 /** Slope of the camera's line of sight across the ground in the diagonal views: something
@@ -52,10 +59,9 @@ const SIGHT = Math.tan(ELEVATION) * Math.SQRT2;
 const STUB = 0.14;
 /** The flat roof of the storeys under the terraces, just below the terrace slabs. */
 const PODIUM_TOP = -0.45;
-/** The street's height below the room's floor for the backdrop being built: two storeys down
- *  for a balcony (STREET_LEVEL), level for a garden (BackdropDef.level). */
+/** The street's height below the room's floor for the backdrop being built. */
 let STREET = STREET_LEVEL;
-/** Your row is drawn on this layer as well, for the depth pass (Backdrop.occlude). */
+/** Near scenery shares the room's depth buffer so overlaps follow the camera. */
 const OCCLUDE_LAYER = 1;
 /** Most people out walking at once, and how far along the street they go each way. */
 const WALKERS = 16;
@@ -64,7 +70,10 @@ const WALK_SPAN = 34;
 /** A group that drops when its side faces the camera, down to `pivot`. Walls go in `body`
  *  (they squash to a stub), roofs in `roof` (they hide), and the section caps that show
  *  once it's down in `caps`. */
-interface CutKit { side: 'n' | 's'; pivot: number; body: Kit; roof: Kit; caps: Kit }
+/** A group that drops when its side of the room faces the camera. North and south drop on the
+ *  camera's north-south lean; east and west (the Court's side wings) on its east-west lean. */
+type CutSide = 'n' | 's' | 'e' | 'w';
+interface CutKit { side: CutSide; pivot: number; body: Kit; roof: Kit; caps: Kit }
 
 // ---------------------------------------------------------------- helpers
 
@@ -82,7 +91,7 @@ function rng(seed: number) {
 type Geo = THREE.BufferGeometry;
 /** Texture coordinates in world units: `w` across, `h` up (from `oy`), `ox` along x. Faces
  *  looking up or down map x and z. */
-interface UV { w: number; h: number; ox: number; oy: number }
+interface UV { w: number; h: number; ox: number; oy: number; flipGroundZ?: boolean }
 const PLAIN: UV = { w: 1, h: 1, ox: 0, oy: 0 };
 
 function worldUV(g: Geo, uv: UV) {
@@ -91,7 +100,7 @@ function worldUV(g: Geo, uv: UV) {
   for (let i = 0; i < p.count; i++) {
     const x = p.getX(i), y = p.getY(i), z = p.getZ(i);
     const nx = Math.abs(n.getX(i)), ny = Math.abs(n.getY(i)), nz = Math.abs(n.getZ(i));
-    if (ny > 0.6) { out[i * 2] = x / uv.w; out[i * 2 + 1] = z / uv.w; }
+    if (ny > 0.6) { out[i * 2] = x / uv.w; out[i * 2 + 1] = (uv.flipGroundZ ? -z : z) / uv.w; }
     else if (nz >= nx) { out[i * 2] = (x - uv.ox) / uv.w; out[i * 2 + 1] = (y - uv.oy) / uv.h; }
     else { out[i * 2] = z / uv.w; out[i * 2 + 1] = (y - uv.oy) / uv.h; }
   }
@@ -162,15 +171,16 @@ function mat(key: string, make: () => THREE.Material): THREE.Material {
   if (!m) matCache.set(key, m = make());
   return m;
 }
+// Colours go through the display palette (docs/plan-palette.md); the cache key has the style.
 const plain = (c: string, rough = 0.85, metal = 0) => mat(`plain|${c}|${rough}|${metal}`, () =>
-  outdoorMaterial(illustrativeMaterial(new THREE.MeshStandardMaterial({ color: c, roughness: rough, metalness: metal }))));
+  outdoorMaterial(illustrativeMaterial(new THREE.MeshStandardMaterial({ color: paletteTone(c), roughness: rough, metalness: metal }))));
 const leafy = (c: string, foliage: 'deciduous' | 'evergreen' = 'deciduous') => mat(`leaf|${c}|${foliage}`, () =>
-  outdoorMaterial(illustrativeMaterial(new THREE.MeshStandardMaterial({ color: c, roughness: 0.9 })), false, foliage));
+  outdoorMaterial(illustrativeMaterial(new THREE.MeshStandardMaterial({ color: paletteTone(c), roughness: 0.9 })), false, foliage));
 const groundMat = (k: GroundKind) => mat(`ground|${k}`, () => {
   if (GROUND[k].water) return new THREE.MeshStandardMaterial({ color: '#5f93a8', roughness: 0.18, metalness: 0.05 });
   const t = groundTexture(k).clone();
   t.needsUpdate = true;
-  return outdoorMaterial(illustrativeMaterial(new THREE.MeshStandardMaterial({ map: t, roughness: 0.95 })), false, GROUND[k].grows ? 'grass' : undefined);
+  return outdoorMaterial(illustrativeMaterial(new THREE.MeshStandardMaterial({ map: t, color: groundTint(), roughness: 0.95 })), false, GROUND[k].grows ? 'grass' : undefined);
 });
 /** A lamp head: glows warm after dark (GLOW.uGlow). */
 const lampHead = () => mat('lamp-head', () => {
@@ -380,7 +390,7 @@ export class Backdrop {
   private fog = new THREE.Fog('#ffffff', 60, 200);
   /** Pieces that drop on the camera's side: north (your building above the balcony) and
    *  south (the row across the way, above its ground floor). */
-  private cuts: { side: 'n' | 's'; body: THREE.Group; roof: THREE.Group; stub: number; cut: number }[] = [];
+  private cuts: { side: CutSide; body: THREE.Group; roof: THREE.Group; stub: number; cut: number }[] = [];
   private roomMin = new THREE.Vector3();
   private roomMax = new THREE.Vector3();
   /** The terrace slab under the room, and the room's size: the neighbours' terraces copy them. */
@@ -391,10 +401,12 @@ export class Backdrop {
   private depthMat = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
 
   // street life
-  private walkers: { model: AvatarModel; x: number; z: number; dir: number; speed: number }[] = [];
+  private walkers: { model: AvatarModel; x: number; y: number; z: number; dir: number; speed: number; nearGarden: boolean; nextArrival?: number }[] = [];
   /** The walkers' models, kept out of `root` so clearing it doesn't dispose their shared parts. */
   private walkerGroup = new THREE.Group();
-  private walkerLanes: [number, number][] = [];
+  private walkerFrame = { dt: 0, time: 0, shown: 0, umbrella: false };
+  private precipitation = new BackdropWeather();
+  private streetY = STREET_LEVEL;
   private movers: Mover[] = [];
   private def: BackdropDef | null = null;
   private dummy = new THREE.Object3D();
@@ -415,7 +427,7 @@ export class Backdrop {
   private size = new THREE.Vector2();
 
   constructor() {
-    this.scene.add(this.hemi, this.sun, this.sun.target, this.root, this.walkerGroup);
+    this.scene.add(this.hemi, this.sun, this.sun.target, this.root, this.walkerGroup, this.precipitation.group);
     this.scene.fog = this.fog;
     const opts = { type: THREE.HalfFloatType, depthBuffer: false } as const;
     this.rt = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(4, 4) });
@@ -445,8 +457,10 @@ export class Backdrop {
     this.root.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose(); });
     this.root.clear();
     this.cuts = [];
+    for (const { model } of this.walkers) model.dispose();
     this.walkers = []; this.walkerGroup.clear();
-    this.walkerLanes = []; this.movers = [];
+    this.walkerFrame.dt = 0;
+    this.movers = [];
     this.def = null;
     this.active = false;
   }
@@ -455,7 +469,7 @@ export class Backdrop {
   /** Build the scenery for a room `width` × `depth` with walls `height` tall, whose terrace
    *  slab (the diorama's base) is `base`. The storeys below it step forward to the slab's
    *  front edge, so the terrace is their roof, and the neighbours' terraces match it exactly. */
-  build(def: BackdropDef, address: Address, room: { width: number; depth: number; height: number; base: THREE.Box3 }) {
+  build(def: BackdropDef, address: Address, room: { width: number; depth: number; height: number; base: THREE.Box3 }, neighbours: NeighbourBalcony[] = []) {
     this.clear();
     this.def = def;
     this.active = true;
@@ -465,6 +479,13 @@ export class Backdrop {
     this.front = room.base.max.z;
     this.roomMin.set(room.base.min.x, room.base.min.y, room.base.min.z);
     this.roomMax.set(room.base.max.x, room.height, room.base.max.z);
+    const ground = def.level === 'ground';
+    this.streetY = STREET = def.enclosed || def.level === 'lane' ? 0 : def.level === 'roof' ? -def.storeys * S
+      : ground ? -GARDEN_LANE_DROP : -floorOf(address) * S;
+    // A block's yard, and its roof, are built their own way.
+    if (def.enclosed) return this.buildCourt(def, address, neighbours);
+    if (def.level === 'roof') return this.buildRoof(def, address);
+    if (def.level === 'lane') return this.buildLane(def, address);
     const fixed = new Kit();
     // Your row: everything that stands right round the terrace, so it also goes into the
     // room's depth (see `occlude`) and the room tucks in behind it where it should.
@@ -477,9 +498,6 @@ export class Backdrop {
     };
     // At ground level the room is a garden behind its house: the whole house drops when the
     // camera is north, down to its floor plan, and the neighbours have gardens, not terraces.
-    const ground = def.level === 'ground';
-    // A flat's floor sets how far down the street is.
-    STREET = ground ? 0 : -floorOf(address) * S;
     const north = cutKit('n', ground ? 0 : PODIUM_TOP, near);
     const r = rng(buildingSeed(address.place, address.building) * 7 + address.bay + 1);
 
@@ -510,8 +528,10 @@ export class Backdrop {
     // of the storeys below.
     const row = this.row(def, address);
     for (const bd of row) {
-      if (ground) this.building(north.body, north, def, bd, address, -1, FZ, false, undefined, 0);
-      else this.building(near, north, def, bd, address, -1, FZ, false, this.front);
+      if (ground) {
+        near.box(plain('#9c7d5a', 0.95), bd.x0, STREET, GARDEN_FRONT - def.depth, bd.x1, 0, GARDEN_FRONT);
+        this.building(north.body, north, def, bd, address, -1, GARDEN_FRONT, { garden: true });
+      } else this.building(near, north, def, bd, address, -1, FZ, { podium: this.front });
     }
     for (const bd of row) for (let bay = 0; bay < def.baysPerBuilding; bay++) {
       if (bd.b === address.building && bay === address.bay) continue; // that one is yours: the room itself
@@ -532,7 +552,7 @@ export class Backdrop {
         const top = STREET + bd.storeys * S + (def.facade.roof === 'flat' ? 0.6 : def.depth * 0.38);
         const cut = top > SIGHT * (across - room) - 0.5;
         southCut ||= cut;
-        this.building(fixed, cut ? cutKit('s', groundTop) : null, def, bd, address, 1, across, def.opposite.kind === 'shops');
+        this.building(fixed, cut ? cutKit('s', groundTop) : null, def, bd, address, 1, across, { shops: def.opposite.kind === 'shops' });
       }
     }
     // Rows further off, behind your building and behind the far side, just to fill the view.
@@ -587,7 +607,8 @@ export class Backdrop {
    *  street at +z), 1 for the row across the way (front at `front`, facing back at you).
    *  With `podium`, the storeys below the terraces step forward to it and carry the
    *  terraces on their roof; the storeys above stand back at `front`. */
-  private building(lower: Kit, cut: CutKit | null, def: BackdropDef, bd: Building, a: Address, face: -1 | 1, front = FZ, shops = false, podium?: number, splitAt?: number) {
+  private building(lower: Kit, cut: CutKit | null, def: BackdropDef, bd: Building, a: Address, face: -1 | 1, front: number,
+    { shops = false, podium, garden = false }: { shops?: boolean; podium?: number; garden?: boolean }) {
     const upper = cut?.body ?? lower;
     const { x0, x1 } = bd;
     const zf = front, zb = face < 0 ? front - def.depth : front + def.depth;
@@ -595,22 +616,30 @@ export class Backdrop {
     // The lower storeys reach out to the podium's front, when there is one.
     const lowF = podium ?? zf;
     const [lA, lB] = face < 0 ? [zb, lowF] : [lowF, zb];
-    const top = STREET + bd.storeys * S;
+    const baseY = garden ? 0 : STREET;
+    const top = baseY + bd.storeys * S;
     const kind = def.facade.kind;
     const trim = def.facade.trim;
-    const cellUV: UV = { w: BW / 2, h: S, ox: x0, oy: STREET };
-    const bayUV: UV = { w: BW, h: S, ox: x0, oy: STREET };
+    const cellUV: UV = { w: BW / 2, h: S, ox: x0, oy: baseY };
+    const bayUV: UV = { w: BW, h: S, ox: x0, oy: baseY };
     const accent = def.opposite.awnings.length ? def.opposite.awnings[(bd.b * 7) % def.opposite.awnings.length] : bd.door;
     const ground = facadeMat(kind, shops ? 'shop' : 'door', bd.tint, trim, bd.door, accent);
     const windows = facadeMat(kind, 'window', bd.tint, trim);
-    const groundTop = STREET + S;
+    const groundTop = baseY + S;
     // Your row is cut at the podium's roof (behind a garden, at the ground); the far side's at
     // the top of its ground floor.
-    const split = splitAt ?? (podium !== undefined ? PODIUM_TOP : groundTop);
+    const split = garden ? baseY : podium !== undefined ? PODIUM_TOP : groundTop;
     // On the first floor the terraces' roof is lower than the top of the ground floor: the
     // ground floor stops under it.
     const podiumLow = podium !== undefined && split < groundTop;
-    lower.box(ground, x0, STREET, lA, x1, podiumLow ? split : groundTop, lB, bayUV);
+    if (garden && bd.b === a.building) {
+      // The playable garden supplies this stretch of the ground-floor facade and its door.
+      // Set the opaque backing behind the frame, leaving the adjacent bays flush with it.
+      const start = Math.max(x0, 0), end = Math.min(x1, this.room.width);
+      if (x0 < start) lower.box(ground, x0, baseY, lA, start, groundTop, lB, bayUV);
+      if (end < x1) lower.box(ground, end, baseY, lA, x1, groundTop, lB, bayUV);
+      lower.box(facadeMat(kind, 'blank', bd.tint, trim), start, baseY, lA, end, groundTop, FZ - 0.015, cellUV);
+    } else lower.box(ground, x0, baseY, lA, x1, podiumLow ? split : groundTop, lB, bayUV);
     if (split > groundTop) lower.box(windows, x0, groundTop, lA, x1, split, lB, cellUV);
     upper.box(windows, x0, podiumLow ? split : Math.max(split, groundTop), zA, x1, top, zB, cellUV);
     if (podium !== undefined) {
@@ -624,7 +653,7 @@ export class Backdrop {
     const out = (d: number) => (face < 0 ? zf + d : zf - d);
     const outLow = (d: number) => (face < 0 ? lowF + d : lowF - d);
     for (let k = 1; k < bd.storeys; k++) {
-      const y = STREET + k * S;
+      const y = baseY + k * S;
       if (Math.abs(y - split) < 0.6) continue; // the podium's coping, or under the terraces
       const below = y < split;
       (below ? lower : upper).box(ledge, x0, y - 0.07, below ? lowF : zf, x1, y + 0.07, below ? outLow(0.1) : out(0.1));
@@ -707,6 +736,245 @@ export class Backdrop {
       }
       north.box(metal, wx, 1.05, wz, wx + 1.6, 1.08, wz + 0.04);
     }
+  }
+
+  /** Register a cut group's built body and roof, so it drops with its side (update). */
+  private addCut(side: CutSide, body: THREE.Group, roof: THREE.Group, pivot: number) {
+    const box = new THREE.Box3().setFromObject(body);
+    const height = Math.max(0.5, box.max.y - pivot);
+    this.cuts.push({ side, body, roof, stub: STUB / height, cut: 1 });
+  }
+
+  /** The Court: the yard in the middle of a block, the room in its north-west corner. The
+   *  room's two walls are the ground floor of the north and west wings; the east and south
+   *  wings stand across the lawn. Each wing is one of the place's buildings (north 0, east 1,
+   *  south 2, west 3), built facing in along its own x and turned into place. Above the
+   *  ground floor its face stands back behind a stack of balconies, one per bay on each
+   *  floor, and a neighbour's balcony carries what they've put out on it. A wing drops to its
+   *  floor plan when its side faces the camera. */
+  private buildCourt(def: BackdropDef, a: Address, neighbours: NeighbourBalcony[]) {
+    const YARD = def.baysPerBuilding * BW, D = def.depth, SET = 4, top = def.storeys * S;
+    const G = BACKDROP_GROUND_HALF;
+    const fixed = new Kit();
+    // The ground: paving everywhere, the yard's lawn, and two paths crossing it beyond the room.
+    fixed.box(groundMat('p'), -G, -1, -G, G, -0.01, G, { w: 2, h: 2, ox: 0, oy: 0 });
+    fixed.box(groundMat('g'), FZ, -0.6, FZ, FZ + YARD, -0.004, FZ + YARD, { w: 2, h: 2, ox: 0, oy: 0 });
+    fixed.box(groundMat('p'), FZ + 20, -0.5, FZ, FZ + 22.4, -0.002, FZ + YARD, { w: 2, h: 2, ox: 0, oy: 0 });
+    fixed.box(groundMat('p'), FZ, -0.5, FZ + 19, FZ + YARD, -0.002, FZ + 21.4, { w: 2, h: 2, ox: 0, oy: 0 });
+    // Trees and lamps round the lawn: well out from the room, under the sight line.
+    const r = rng(buildingSeed(a.place, 77));
+    for (const [tx, tz] of [[27, 6], [27.5, 27], [8, 27], [16, 28.5], [28, 15]]) {
+      const h = 3.6 + r() * 0.8;
+      fixed.box(plain('#7a5b44', 0.9), tx - 0.14, 0, tz - 0.14, tx + 0.14, h * 0.55, tz + 0.14);
+      const crown = new THREE.IcosahedronGeometry(1.3 + r() * 0.4, 1); crown.scale(1, 1.1, 1); crown.translate(tx, h * 0.72, tz);
+      fixed.add(leafy(['#5e8a4c', '#6f9a58', '#7da35d'][Math.floor(r() * 3)]), crown);
+    }
+    for (const [lx, lz] of [[FZ + 19.4, FZ + 18.4], [FZ + 23, FZ + 26]]) {
+      fixed.box(plain('#3f4a48', 0.5, 0.4), lx - 0.05, 0, lz - 0.05, lx + 0.05, 3, lz + 0.05);
+      fixed.box(lampHead(), lx - 0.16, 3, lz - 0.16, lx + 0.16, 3.32, lz + 0.16);
+    }
+    this.root.add(fixed.build());
+
+    const wings: { side: CutSide; building: number; rot: number; at: [number, number]; l0: number; l1: number }[] = [
+      { side: 'n', building: 0, rot: 0, at: [0, 0], l0: FZ - D, l1: FZ + YARD + D },
+      { side: 'e', building: 1, rot: -Math.PI / 2, at: [FZ + YARD, 0], l0: FZ, l1: FZ + YARD },
+      { side: 's', building: 2, rot: Math.PI, at: [2 * FZ + YARD, FZ + YARD], l0: FZ - D, l1: FZ + YARD + D },
+      { side: 'w', building: 3, rot: Math.PI / 2, at: [0, 2 * FZ + YARD], l0: FZ, l1: FZ + YARD },
+    ];
+    for (const w of wings) {
+      const body = new Kit(), roof = new Kit(), caps = new Kit();
+      const tint = buildingTint(def, a.place, w.building), trim = def.facade.trim;
+      const door = def.facade.doors[buildingSeed(a.place, w.building * 5 + 1) % def.facade.doors.length];
+      const groundCells = facadeMat(def.facade.kind, 'door', tint, trim, door, door);
+      const windows = facadeMat(def.facade.kind, 'window', tint, trim);
+      const cellUV: UV = { w: BW / 2, h: S, ox: FZ, oy: 0 }, bayUV: UV = { w: BW, h: S, ox: FZ, oy: 0 };
+      const { l0, l1 } = w;
+      // The ground floor reaches the yard; the floors above stand back behind the balconies.
+      // The Court supplies the playable part of each near wing's ground floor.
+      const opening = w.side === 'n' ? [0, this.room.width] : w.side === 'w' ? [w.at[1] - this.room.depth, w.at[1]] : null;
+      if (opening) {
+        const [start, end] = opening;
+        body.box(groundCells, l0, 0, -D, start, S, 0, bayUV);
+        body.box(groundCells, end, 0, -D, l1, S, 0, bayUV);
+        body.box(facadeMat(def.facade.kind, 'blank', tint, trim), start, 0, -D, end, S, FZ - 0.015, cellUV);
+      } else body.box(groundCells, l0, 0, -D, l1, S, 0, bayUV);
+      body.box(windows, l0, S, -D, l1, top, -SET, cellUV);
+      const slab = plain('#cbc3b8', 0.85), metal = plain('#5f6b66', 0.5, 0.4), cap = plain('#e9e1d2', 0.8), ledge = plain(trim, 0.8);
+      for (let floor = 1; floor < def.storeys; floor++) for (let bay = 0; bay < def.baysPerBuilding; bay++) {
+        const x0 = FZ + bay * BW + 1, x1 = x0 + 6, y = floor * S;
+        if (floor > 1) body.box(slab, x0, y - 0.2, -SET, x1, y, 0.05);
+        // A railing along the front and both sides.
+        for (let x = x0; x <= x1 + 0.01; x += 0.5) body.box(metal, x - 0.025, y, -0.06, x + 0.025, y + 0.85, -0.01);
+        for (const x of [x0, x1]) for (let z = -SET + 0.5; z < 0; z += 0.5) body.box(metal, x - 0.025, y, z - 0.025, x + 0.025, y + 0.85, z + 0.025);
+        body.box(cap, x0 - 0.03, y + 0.85, -0.08, x1 + 0.03, y + 0.9, 0.01);
+        for (const x of [x0, x1]) body.box(cap, x - 0.03, y + 0.85, -SET, x + 0.03, y + 0.9, 0);
+      }
+      // The ground floor's flat roof, which the first floor's balconies stand on; a ledge along
+      // its edge; and the roof with its parapet.
+      body.box(slab, l0, S, -SET - 0.02, l1, S + 0.03, 0.02);
+      body.box(ledge, l0, S - 0.08, -0.02, l1, S + 0.06, 0.12);
+      roof.box(plain('#8d8781', 0.9), l0, top, -D, l1, top + 0.12, -SET);
+      roof.box(ledge, l0, top, -SET - 0.35, l1, top + 0.6, -SET);
+      caps.box(sectionMat(), l0 + 0.03, STUB, -D + 0.03, l1 - 0.03, STUB + 0.02, -0.03, { w: BW, h: 1, ox: 0, oy: 0 });
+      const bodyG = body.build(0), roofG = roof.build(0), capsG = caps.build(0);
+      // The neighbours' balconies, as they've set them out: their pieces at their own places,
+      // the balcony's wall being the wing's face.
+      for (const nb of neighbours) {
+        if (nb.building !== w.building || nb.floor < 1 || nb.floor >= def.storeys || nb.bay >= def.baysPerBuilding) continue;
+        const x0 = FZ + nb.bay * BW + 1, y0 = nb.floor * S;
+        for (const it of nb.items) {
+          const fd = FURNITURE[it.def];
+          if (!fd || fd.kind !== 'floor') continue;
+          const parent = it.parent ? nb.items.find((p) => p.uid === it.parent) : undefined;
+          const lift = parent ? FURNITURE[parent.def]?.surface ?? 0 : 0;
+          const obj = buildFurniture(fd);
+          const [cx, cz] = footprintCentre(fd, it.x, it.z, it.rot);
+          obj.position.set(x0 + cx, y0 + lift, -SET + cz);
+          obj.rotation.y = (it.rot * Math.PI) / 2;
+          bodyG.add(obj);
+        }
+      }
+      const holder = new THREE.Group();
+      holder.position.set(w.at[0], 0, w.at[1]);
+      holder.rotation.y = w.rot;
+      holder.add(bodyG, roofG, capsG);
+      this.root.add(holder);
+      this.addCut(w.side, bodyG, roofG, 0);
+      // The wings behind the room's walls stand in its depth, so it tucks in behind them.
+      if (w.side === 'n' || w.side === 'w') for (const g of [bodyG, roofG]) g.traverse((o) => o.layers.enable(OCCLUDE_LAYER));
+    }
+  }
+
+  /** Continue the street and pavement past both ends of the playable ground. */
+  private buildLane(def: BackdropDef, address: Address) {
+    const G = BACKDROP_GROUND_HALF;
+    const land = new Kit();
+    const uv = { w: 2, h: 2, ox: 0, oy: 0, flipGroundZ: true };
+    const { width, depth } = this.room;
+    const surround = def.laneSurround;
+    land.box(groundMat(surround?.ground ?? 'g'), -G, -1.2, -G, width + G, -0.06, surround?.waterfront ? depth : depth + G, uv);
+    if (surround?.waterfront) {
+      land.box(groundMat('w'), -G, -1.2, depth, width + G, -.42, depth + G, uv);
+      land.box(plain(def.facade.trim, .9), -G, -.85, depth - .16, width + G, -.02, depth + .02);
+    }
+    let z = WILLOW_LANE_PAVEMENT;
+    for (const band of def.bands) {
+      const ground = groundMat(band.ground);
+      land.box(ground, -G, -0.6, z, 0, -0.008, z + band.depth, uv);
+      land.box(ground, this.room.width, -0.6, z, this.room.width + G, -0.008, z + band.depth, uv);
+      z += band.depth;
+    }
+    const r = rng(buildingSeed(address.place, address.building));
+    if (def.trees !== 'none') for (const side of (surround?.waterfront ? [-1] : [-1, 1])) for (let x = -G; x < this.room.width + G; x += 12 + r() * 9) {
+      const edge = side < 0 ? -12 : this.room.depth + 12;
+      const tz = edge + side * r() * 9, h = 2.6 + r() * 2;
+      land.box(plain('#7a5b44', 0.9), x - 0.16, -0.06, tz - 0.16, x + 0.16, h * 0.6, tz + 0.16);
+      const crown = new THREE.IcosahedronGeometry(1.1 + r() * 0.6, 1);
+      crown.translate(x, h * 0.76, tz);
+      land.add(leafy('#708b55', 'deciduous'), crown);
+    }
+    this.root.add(land.build());
+  }
+
+  /** The Roof Terrace: on the roof of the block's south wing, the one on the quay, with the
+   *  block's other roofs round it. South, past the railing, the quay and the harbour far
+   *  below; north, behind the stair tower, the yard down inside the block. Anything on the
+   *  roofs that could stand in front of the terrace drops with its side. */
+  private buildRoof(def: BackdropDef, a: Address) {
+    const G = BACKDROP_GROUND_HALF, L = 60;
+    const W = this.room.width, Dm = this.room.depth;
+    const fixed = new Kit(), near = new Kit();
+    const cuts: Record<CutSide, CutKit> = {
+      n: { side: 'n', pivot: 0, body: new Kit(), roof: new Kit(), caps: fixed },
+      s: { side: 's', pivot: 0, body: new Kit(), roof: new Kit(), caps: fixed },
+      e: { side: 'e', pivot: 0, body: new Kit(), roof: new Kit(), caps: fixed },
+      w: { side: 'w', pivot: 0, body: new Kit(), roof: new Kit(), caps: fixed },
+    };
+    /** The side a thing on the roofs stands on, seen from the terrace. */
+    const sideOf = (x: number, z: number): CutSide => {
+      const ox = x < 0 ? -x : x > W ? x - W : 0, oz = z < 0 ? -z : z > Dm ? z - Dm : 0;
+      return oz >= ox ? (z < 0 ? 'n' : 's') : (x < 0 ? 'w' : 'e');
+    };
+    const tint = buildingTint(def, a.place, a.building), trim = def.facade.trim;
+    const windows = facadeMat(def.facade.kind, 'window', tint, trim), blank = facadeMat(def.facade.kind, 'blank', tint, trim);
+    const roofMat = plain('#8d8781', 0.9), ledge = plain(trim, 0.8);
+    const cellUV: UV = { w: BW / 2, h: S, ox: 0, oy: STREET };
+    // The block: the south wing (the terrace's), the west and east wings and the north wing
+    // round a yard 32 tiles square, every face of it windows down to the street.
+    const yard = def.baysPerBuilding * BW, zS1 = this.base.max.z, zS0 = zS1 - def.depth;
+    const xA = W / 2 - yard / 2, xB = xA + yard, zY0 = zS0 - yard, zN0 = zY0 - def.depth;
+    const block = (x0: number, z0: number, x1: number, z1: number, kit: Kit) => {
+      kit.box(windows, x0, STREET, z0, x1, -0.42, z1, cellUV);
+      kit.box(roofMat, x0, -0.42, z0, x1, -0.02, z1);
+    };
+    block(-L, zS0, L, zS1, near);
+    block(-L, zY0, xA, zS0, fixed); block(xB, zY0, L, zS0, fixed);
+    block(-L, zN0, L, zY0, fixed);
+    // The yard far below: lawn, a path and a few trees.
+    fixed.box(groundMat('g'), xA, STREET - 0.5, zY0, xB, STREET, zS0, { w: 2, h: 2, ox: 0, oy: 0 });
+    fixed.box(groundMat('p'), xA, STREET - 0.4, zY0 + yard / 2 - 1.2, xB, STREET + 0.01, zY0 + yard / 2 + 1.2, { w: 2, h: 2, ox: 0, oy: 0 });
+    const r = rng(buildingSeed(a.place, 991));
+    for (let i = 0; i < 5; i++) {
+      const tx = xA + 4 + r() * (yard - 8), tz = zY0 + 4 + r() * (yard - 8), h = 4 + r();
+      fixed.box(plain('#7a5b44', 0.9), tx - 0.15, STREET, tz - 0.15, tx + 0.15, STREET + h * 0.55, tz + 0.15);
+      const crown = new THREE.IcosahedronGeometry(1.4, 1); crown.translate(tx, STREET + h * 0.75, tz);
+      fixed.add(leafy(['#5e8a4c', '#6f9a58'][i % 2]), crown);
+    }
+    // Low parapets along the roofs' edges, away from the terrace's own railing.
+    const parapet = (x0: number, z0: number, x1: number, z1: number) => fixed.box(ledge, x0, -0.02, z0, x1, 0.5, z1);
+    parapet(-L, zS1 - 0.25, -1.2, zS1); parapet(W + 1.2, zS1 - 0.25, L, zS1);
+    parapet(-L, zS0, L, zS0 + 0.25);
+    parapet(xA - 0.25, zY0, xA, zS0); parapet(xB, zY0, xB + 0.25, zS0);
+    parapet(-L, zY0 - 0.25, L, zY0); parapet(-L, zN0, L, zN0 + 0.25);
+    // The stair tower behind the room's wall, the full width of it.
+    const tower = cuts.n;
+    tower.body.box(blank, 0, -0.02, -3.4, W, this.room.height, FZ - 0.015, cellUV);
+    tower.roof.box(roofMat, -0.18, this.room.height, -3.6, W + 0.18, this.room.height + 0.2, 0.08);
+    // Chimney stacks, water tanks and skylights on the roofs round about.
+    const stack = (x: number, z: number) => {
+      const k = cuts[sideOf(x, z)];
+      k.body.box(facadeMat(def.facade.kind, 'blank', tint, trim), x - 0.5, -0.02, z - 0.4, x + 0.5, 1.9, z + 0.4, cellUV);
+      k.body.box(ledge, x - 0.58, 1.9, z - 0.48, x + 0.58, 2.02, z + 0.48);
+      for (const dx of [-0.25, 0.05, 0.3]) { const pot = new THREE.CylinderGeometry(0.09, 0.11, 0.36, 7); pot.translate(x + dx, 2.2, z); k.body.add(plain('#b8674a', 0.8), pot); }
+    };
+    for (const x of [-20, -12, -5, 19, 26, 34]) stack(x, zS0 + 2.5);
+    for (const x of [-26, -16, 24, 36]) stack(x, zS1 - 3);
+    for (const x of [-30, -8, 14, 30, 44]) stack(x, zN0 + 6);
+    const tank = (x: number, z: number) => {
+      const k = cuts[sideOf(x, z)];
+      for (const [dx, dz] of [[-0.8, -0.8], [0.8, -0.8], [-0.8, 0.8], [0.8, 0.8]]) k.body.box(plain('#4e4a46', 0.6, 0.3), x + dx - 0.06, -0.02, z + dz - 0.06, x + dx + 0.06, 1.2, z + dz + 0.06);
+      const drum = new THREE.CylinderGeometry(1.1, 1.1, 1.5, 12); drum.translate(x, 1.95, z); k.body.add(plain('#a26c45', 0.8), drum);
+      const lid = new THREE.ConeGeometry(1.2, 0.5, 12); lid.translate(x, 2.95, z); k.roof.add(plain('#5f6872', 0.6, 0.2), lid);
+    };
+    tank(-10, zS1 - 4); tank(25, zS0 + 4); tank(40, zN0 + 8);
+    for (const [x, z] of [[18, zS1 - 2.5], [-6, zS1 - 2], [30, zS0 + 3]]) fixed.box(plain('#cfe0e8', 0.2, 0.1), x - 0.6, -0.02, z - 0.6, x + 0.6, 0.35, z + 0.6);
+    // South of the block: the quay and the harbour, far below. North: a street, and the next
+    // block's roofs at much the same height.
+    let z = zS1;
+    const bandAt: { z0: number; z1: number; use: string; ground: GroundKind }[] = [];
+    for (const band of def.bands) { bandAt.push({ z0: z, z1: band.use === 'sea' ? G : z + band.depth, use: band.use, ground: band.ground }); z += band.depth; }
+    // The ground under the block stops at the quay, so the harbour shows beyond it.
+    fixed.box(groundMat('p'), -G, STREET - 1.2, -G, G, STREET - 0.01, zS1, { w: 2, h: 2, ox: 0, oy: 0 });
+    for (const b of bandAt) fixed.box(groundMat(b.ground), -G, STREET - 1, b.z0, G, STREET + (b.use === 'pavement' ? 0.12 : b.use === 'sea' ? -0.85 : 0), b.z1, { w: 2, h: 2, ox: 0, oy: 0 });
+    fixed.box(groundMat('c'), -G, STREET - 1, zN0 - 7, G, STREET + 0.005, zN0, { w: 2, h: 2, ox: 0, oy: 0 });
+    for (let i = 0; i < 8; i++) {
+      const x0 = -L + i * 15, storeys = def.storeys + (buildingSeed(a.place, 300 + i) % (def.storeysVary + 1)) - 1;
+      const hTop = STREET + storeys * S;
+      const k = hTop > -0.5 ? cuts.n.body : fixed;
+      k.box(facadeMat(def.facade.kind, 'window', buildingTint(def, a.place, 300 + i), trim), x0, STREET, zN0 - 7 - def.depth, x0 + 15, hTop, zN0 - 7, cellUV);
+      fixed.box(roofMat, x0, hTop, zN0 - 7 - def.depth, x0 + 15, hTop + 0.12, zN0 - 7);
+    }
+    this.root.add(fixed.build());
+    const nearG = near.build();
+    this.root.add(nearG);
+    nearG.traverse((o) => o.layers.enable(OCCLUDE_LAYER));
+    for (const k of Object.values(cuts)) {
+      const body = k.body.build(0), roof = k.roof.build(0);
+      this.root.add(body, roof);
+      this.addCut(k.side, body, roof, 0);
+      if (k.side === 'n') for (const g of [body, roof]) g.traverse((o) => o.layers.enable(OCCLUDE_LAYER));
+    }
+    this.buildLife(def, bandAt, a);
   }
 
   /** A neighbour's garden, behind their house as yours is behind yours: the same lawn and
@@ -906,17 +1174,23 @@ export class Backdrop {
   /** Walkers on the pavements and lanes, and whatever drives (or sails) past. */
   private buildLife(def: BackdropDef, bands: { z0: number; z1: number; use: string; ground: GroundKind }[], a: Address) {
     const r = rng(buildingSeed(a.place, a.building) + 4242);
-    this.walkerLanes = bands.filter((b) => b.use === 'pavement' || b.use === 'lane').map((b) => [b.z0 + 0.6, b.z1 - 0.6]);
+    const lanes = bands.filter((b) => b.use === 'pavement' || b.use === 'lane');
     const count = Math.min(WALKERS, Math.round(def.life.walkers * 12));
-    if (count && this.walkerLanes.length) {
+    if (count && lanes.length) {
       // The same people as in the rooms: avatars in random looks, walking with the walk cycle,
       // umbrellas and all. Kept to the stretch of street the camera can see.
       for (let i = 0; i < count; i++) {
-        const lane = this.walkerLanes[i % this.walkerLanes.length];
-        const model = new AvatarModel(randomLook(r()));
+        const lane = lanes[i % lanes.length];
+        const nearGarden = def.level === 'ground' && lane.use === 'lane';
+        const z0 = lane.z0 + (nearGarden ? 0.38 : 0.6);
+        const z1 = nearGarden ? Math.min(lane.z1 - 0.45, z0 + 0.55) : lane.z1 - 0.6;
+        const y = this.streetY + (lane.use === 'pavement' ? 0.12 : 0);
+        const model = new AvatarModel(passerbyLook());
         model.walking = true;
         this.walkerGroup.add(model.root);
-        this.walkers.push({ model, x: (r() * 2 - 1) * WALK_SPAN, z: lane[0] + r() * (lane[1] - lane[0]), dir: r() < 0.5 ? -1 : 1, speed: 0.75 + r() * 0.3 });
+        const x = nearGarden ? this.room.width / 2 + (Math.random() * 2 - 1) * 12 : (Math.random() * 2 - 1) * WALK_SPAN;
+        this.walkers.push({ model, x, y, z: z0 + Math.random() * (z1 - z0), dir: Math.random() < 0.5 ? -1 : 1,
+          speed: 0.75 + Math.random() * 0.45, nearGarden });
       }
     }
     const lanesOf = (use: string) => bands.filter((b) => b.use === use);
@@ -987,10 +1261,11 @@ export class Backdrop {
   update(dt: number, t: number, az: number, light: { hemi: THREE.HemisphereLight; sun: THREE.DirectionalLight; haze: THREE.Color; day: number; minute: number }, fx: WeatherFx) {
     if (!this.active || !this.def) return;
     // Cuts: the same test the walls use (World.updateWallVisibility), by side.
-    const dz = Math.cos(az);
+    const dz = Math.cos(az), dx = Math.sin(az);
     let cutsMoving = false;
     for (const c of this.cuts) {
-      const want = (c.side === 'n' ? dz < -0.05 : dz > 0.05) ? 0 : 1;
+      const lean = c.side === 'n' ? -dz : c.side === 's' ? dz : c.side === 'w' ? -dx : dx;
+      const want = lean > 0.05 ? 0 : 1;
       const next = c.cut + (want - c.cut) * Math.min(1, dt * 10);
       if (Math.abs(next - c.cut) > 0.0005) cutsMoving = true;
       c.cut = Math.abs(next - want) < 0.002 ? want : next;
@@ -1019,18 +1294,10 @@ export class Backdrop {
     const quiet = settings.detail === 'off';
     const life = quiet ? { walkers: 0, traffic: 0 } : streetLife(light.day, fx);
     if (this.walkers.length) {
-      const shown = Math.round(this.walkers.length * life.walkers);
-      const brolly = fx.rain > 0.15 || fx.snow > 0.3;
-      this.walkers.forEach((w, i) => {
-        w.model.root.visible = i < shown;
-        if (i >= shown) return;
-        w.x += w.dir * w.speed * dt;
-        if (w.x > WALK_SPAN) w.x = -WALK_SPAN; else if (w.x < -WALK_SPAN) w.x = WALK_SPAN;
-        w.model.root.position.set(w.x, STREET + 0.12, w.z);
-        w.model.root.rotation.y = Math.atan2(w.dir, 0);
-        w.model.umbrellaWanted = brolly;
-        w.model.update(dt, t);
-      });
+      this.walkerFrame.dt = Math.min(0.15, this.walkerFrame.dt + dt);
+      this.walkerFrame.time = t;
+      this.walkerFrame.shown = Math.round(this.walkers.length * life.walkers);
+      this.walkerFrame.umbrella = fx.rain > 0.15 || fx.snow > 0.3;
     }
     this.movers.forEach((m, i) => {
       m.obj.visible = i < Math.ceil(this.movers.length * life.traffic) && m.wait <= 0;
@@ -1046,7 +1313,41 @@ export class Backdrop {
       m.obj.position.x = m.x;
       m.obj.position.z = m.z;
     });
-    this.moving = cutsMoving || (!quiet && (this.walkers.length > 0 || this.movers.some((m) => m.obj.visible)));
+    const falling = this.precipitation.update(t, fx, settings.detail, this.room.width, this.room.depth, this.streetY);
+    this.moving = cutsMoving || falling || (!quiet && (this.walkers.length > 0 || this.movers.some((m) => m.obj.visible)));
+  }
+
+  /** Hold the walkers' pose between backdrop redraws so the blurred colour and the sharp
+   *  depth describe the same silhouette, including any umbrella raised this frame. */
+  private drawWalkerPoses() {
+    const { dt, time, shown, umbrella } = this.walkerFrame;
+    this.walkerFrame.dt = 0;
+    this.walkers.forEach((w, i) => {
+      w.model.root.visible = i < shown && (w.nextArrival === undefined || time >= w.nextArrival);
+      if (!w.model.root.visible) return;
+      if (w.nextArrival !== undefined) {
+        w.nextArrival = undefined;
+        w.dir = Math.random() < 0.5 ? -1 : 1;
+        w.x = -w.dir * WALK_SPAN;
+        w.speed = 0.75 + Math.random() * 0.45;
+        w.model.setLook(passerbyLook());
+      }
+      w.x += w.dir * w.speed * dt;
+      if (Math.abs(w.x) > WALK_SPAN) {
+        w.nextArrival = time + 4 + Math.random() * 15;
+        w.model.root.visible = false;
+        return;
+      }
+      w.model.root.position.set(w.x, w.y, w.z);
+      w.model.root.rotation.y = Math.atan2(w.dir, 0);
+      w.model.umbrellaWanted = umbrella;
+      w.model.update(dt, time);
+      if (w.nearGarden) w.model.root.traverse((o) => {
+        if (o instanceof THREE.Mesh && o.material instanceof THREE.Material && o.material.visible && o.material.depthWrite && !o.material.transparent) {
+          o.layers.enable(OCCLUDE_LAYER);
+        }
+      });
+    });
   }
 
   /** Draw the backdrop into its targets and blur it, unless nothing has changed since last time. */
@@ -1070,6 +1371,7 @@ export class Backdrop {
     if (same && now - this.lastDraw < (this.moving ? 60 : 400)) return;
     this.lastCam.set(m, 0); this.lastCam.set(p, 16);
     this.lastDraw = now;
+    this.drawWalkerPoses();
 
     const prevTarget = renderer.getRenderTarget();
     const prevClear = renderer.getClearAlpha();
@@ -1102,10 +1404,8 @@ export class Backdrop {
     renderer.render(this.quadScene, this.quadCam);
   }
 
-  /** Write your row's depth (sharp, full size) into the screen's depth buffer, after the
-   *  blurred colour and before the room. The room then tucks in behind whatever of the
-   *  building stands in front of it, such as a neighbour's railing, instead of being pasted
-   *  over the top. */
+  /** Write near scenery's depth (sharp, full size) before drawing the room. A garden walker
+   *  can pass in front of the hedge from one view and be hidden by it from the other. */
   occlude(renderer: THREE.WebGLRenderer, camera: THREE.Camera) {
     if (!this.active || backdropDebug.mode === 'off') return;
     const mask = camera.layers.mask;

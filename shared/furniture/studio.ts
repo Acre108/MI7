@@ -16,7 +16,7 @@ export const studioFurniture: FurnitureDef[] = [
     ],
   },
   {
-    id: 'oval-table', name: 'Oval Coffee Table', theme: 'studio', kind: 'floor', size: [2, 1], height: 0.46, surface: 0.46, price: 110,
+    id: 'oval-table', name: 'Oval Coffee Table', theme: 'studio', kind: 'floor', size: [2, 1], height: 0.46, surface: 0.46, table: true, price: 110,
     desc: 'Walnut, oval and exactly the right height for a vase.',
     parts: [
       ...[-1, 1].flatMap((sx) => [-1, 1].map((sz) => C([0.07, 0.38, 0.07], [sx * 0.58, 0, sz * 0.2], PAL.walnut, { role: 'wood', taper: 0.6 }))),

@@ -30,9 +30,15 @@ export async function openMemory() {
   catch (e) { toast((e as Error).message, 'warn'); return; }
 
   let finished = false;
+  let timer: ReturnType<typeof setInterval>;
   const body = h('div', { class: 'memory' });
   const m = modal(MEMORY_GAME.title, body, {
-    onClose: () => { if (!finished) { finished = true; net.request('memory.end', { sessionId: session.sessionId }).then((r) => showReward(r.reward)).catch(() => {}); } },
+    onClose: () => {
+      clearInterval(timer);
+      if (finished) return;
+      finished = true;
+      net.request('memory.end', { sessionId: session.sessionId }).then((r) => showReward(r.reward)).catch(() => {});
+    },
   });
   const timeBar = h('div', { class: 'bar timer' }, h('span'));
   const stats = h('div', { class: 'row between' }, h('span', { class: 'moves' }, 'Moves: 0'), h('span', { class: 'pairs' }, `Pairs: 0/${MEMORY_GAME.rules.pairs}`));
@@ -42,11 +48,13 @@ export async function openMemory() {
   let busy = false;
   const start = performance.now();
 
-  const finish = (reward?: import('../../../shared/types').Reward) => {
+  const finish = (reward?: import('../../../shared/types').Reward, bestMoves?: number, newBest?: boolean) => {
     if (finished) return;
     finished = true;
     clearInterval(timer);
-    setTimeout(() => { m.close(); if (reward) showReward(reward); }, 700);
+    const best = bestMoves ?? session.bestMoves;
+    const detail = best === undefined ? undefined : `${newBest ? 'New personal best' : 'Personal best'} · ${best} moves`;
+    setTimeout(() => { m.close(); if (reward) showReward(reward, undefined, detail); }, 700);
   };
 
   for (let i = 0; i < session.cards; i++) {
@@ -75,7 +83,7 @@ export async function openMemory() {
             open = [];
           }
         }
-        if (res.done) finish(res.reward);
+        if (res.done) finish(res.reward, res.bestMoves, res.newBest);
       } catch (e) { toast((e as Error).message, 'warn'); }
       busy = false;
     });
@@ -83,15 +91,17 @@ export async function openMemory() {
     grid.append(card);
   }
 
-  const timer = setInterval(() => {
+  timer = setInterval(() => {
     const left = Math.max(0, session.timeLimit - (performance.now() - start) / 1000);
     (timeBar.firstChild as HTMLElement).style.width = `${(left / session.timeLimit) * 100}%`;
     timeBar.classList.toggle('low', left < 15);
     if (left <= 0 && !finished) {
+      clearInterval(timer);
       net.request('memory.end', { sessionId: session.sessionId }).then((r) => finish(r.reward)).catch(() => finish());
     }
   }, 200);
 
-  body.append(h('p', { class: 'muted-text' }, minigameCard(MEMORY_GAME).howTo), timeBar, stats, grid,
+  body.append(h('p', { class: 'muted-text' }, minigameCard(MEMORY_GAME).howTo), timeBar, stats,
+    ...(session.bestMoves === undefined ? [] : [h('small', { class: 'muted-text' }, `Personal best · ${session.bestMoves} moves`)]), grid,
     h('div', { class: 'row end' }, btn('Finish early', () => m.close(), 'ghost small')));
 }
