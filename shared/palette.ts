@@ -1,18 +1,13 @@
-// Display palettes (docs/plan-palette.md). A palette changes how colours are drawn, never
+// Lamplight & Plum (docs/plan-palette.md) changes how colours are drawn, never
 // what is saved: furniture, materials, garments and hair keep their stored hex values, and
 // the client maps them through `paletteColour` at draw time.
 //
-// Pastel is the shipped look and draws every colour as it is. Dusk ("Lamplight & Plum")
-// deepens the world: the shared colours in `PAL` have hand-tuned partners, and every other
+// The shared colours in `PAL` have hand-tuned partners, and every other
 // colour goes through one OKLCH rule that darkens the lightest tones, adds chroma and pulls
 // near-greys toward plum.
 
 import { BODY_SKINS } from './avatar';
 import { PAL } from './furniture/parts';
-
-export type PaletteId = 'pastel' | 'dusk';
-export const PALETTE_IDS: PaletteId[] = ['pastel', 'dusk'];
-export const PALETTE_NAME: Record<PaletteId, string> = { pastel: 'Pastel', dusk: 'Lamplight & Plum' };
 
 /** Hand-tuned dusk partners for every shared colour. Same family, deeper and richer. */
 export const DUSK_PAL: Record<keyof typeof PAL, string> = {
@@ -91,9 +86,9 @@ export function duskRule(hex: string): string {
 
 const cache = new Map<string, string>();
 
-/** How `hex` is drawn in `palette`. Accepts any #rrggbb; anything else comes back as given. */
-export function paletteColour(hex: string, palette: PaletteId): string {
-  if (palette === 'pastel' || !/^#[0-9a-fA-F]{6}$/.test(hex)) return hex;
+/** How `hex` is drawn in Lamplight & Plum. Accepts any #rrggbb; other strings pass through. */
+export function paletteColour(hex: string): string {
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return hex;
   const key = hex.toLowerCase();
   if (KEEP.has(key)) return hex;
   let out = cache.get(key);
@@ -116,8 +111,8 @@ export const DUSK_ITEM_COLOURS: Record<string, Record<string, string>> = {
 };
 
 /** A part list with an item's dusk colourway applied, or the same list when it has none. */
-export function duskParts<P extends { c: string }>(itemId: string, parts: P[], palette: PaletteId): P[] {
-  const swap = palette === 'dusk' ? DUSK_ITEM_COLOURS[itemId] : undefined;
+export function duskParts<P extends { c: string }>(itemId: string, parts: P[]): P[] {
+  const swap = DUSK_ITEM_COLOURS[itemId];
   if (!swap) return parts;
   return parts.map((p) => (swap[p.c] ? { ...p, c: swap[p.c] } : p));
 }

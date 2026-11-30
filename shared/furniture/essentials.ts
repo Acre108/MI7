@@ -22,6 +22,15 @@ export const essentialsFurniture: FurnitureDef[] = [
       B([0.72, 0.72, 0.03], [0, 0.14, 0.1], PAL.cream)],
   },
   {
+    // Letters and postcards pinned to it are drawn on top (client/src/render/pinboard.ts).
+    id: 'pinboard', name: 'Pinboard', theme: 'essentials', kind: 'wall', size: [2, 2], height: 1.0, price: 40,
+    desc: 'A cork board in a walnut frame, for the letters and postcards worth keeping. Visitors can read what you pin.',
+    parts: [
+      B([1.7, 1.0, 0.07], [0, 0, 0.035], PAL.walnut, { role: 'wood', r: 0.02 }),
+      B([1.56, 0.86, 0.02], [0, 0.07, 0.075], '#c79b6b', { t: 'terrazzo', r: 0.005 }),
+    ],
+  },
+  {
     id: 'pixel-rug', name: 'Pixel Rug', theme: 'essentials', kind: 'floor', size: [2, 2], height: 0.06, rug: true, price: null,
     source: { type: 'starter', id: 'pixel-paint', label: 'Free in Pixel Paint' },
     desc: 'A woven rug for your own repeating pattern.',

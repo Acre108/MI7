@@ -8,13 +8,13 @@ import { petModel } from './pets';
 import { buildUmbrella } from './avatar';
 import { UMBRELLAS } from '../../../shared/clothing';
 import { buildFurniture } from './models';
-import { illustrative, lightBalance, styleKey } from './style';
+import { styleKey } from './style';
 import { materialCanvas } from './textures';
 
 let renderer: THREE.WebGLRenderer | null = null;
 const scene = new THREE.Scene();
-const hemi = new THREE.HemisphereLight();
-const sun = new THREE.DirectionalLight();
+const hemi = new THREE.HemisphereLight('#fff6e8', '#d9bfa3', 2.2);
+const sun = new THREE.DirectionalLight('#fff0d6', 1.8);
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 50);
 const cache = new Map<string, string>();
 const queue: { id: string; kind: 'material' | 'furniture'; resolve: (url: string) => void; signal?: AbortSignal }[] = [];
@@ -34,14 +34,6 @@ function setup() {
 
 function render(id: string): string {
   if (!renderer) setup();
-  const balance = lightBalance();
-  const painted = illustrative();
-  hemi.color.set(painted ? balance.sky : '#fff6e8');
-  hemi.groundColor.set(painted ? balance.ground : '#d9bfa3');
-  hemi.intensity = 2.2 * (painted ? balance.hemi : 1);
-  sun.color.set(painted ? balance.sunColor : '#fff0d6');
-  sun.intensity = 1.8 * (painted ? balance.sun : 1);
-  renderer!.toneMappingExposure = painted ? balance.exposure : 1;
   const def = FURNITURE[id];
   // Umbrellas share the furniture thumbnails: an open one, shaft and all.
   const umbrella = UMBRELLAS.find((g) => g.id === id);

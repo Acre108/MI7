@@ -16,17 +16,16 @@ import type { AvatarLook, AvatarState, Part } from '../../../shared/types';
 import { blobTexture } from './textures';
 import { facet } from './lowpoly';
 import { buildPart, finishMaterial, materialFor } from './models';
-import { boubaCurves, illustrative, kikiEdges, lowPoly, paletteTone, styleRadius, withAvatarStyle } from './style';
-import { illustrativeMaterial } from './illustrative';
+import { boubaCurves, kikiEdges, lowPoly, paletteTone, styleRadius, withAvatarStyle } from './style';
 
 const mats = new Map<string, THREE.MeshStandardMaterial>();
 function mat(saved: string, rough = 0.8, metal = 0) {
   // Drawn through the display palette (skin is never remapped); saved colours stay as they are.
   const colour = paletteTone(saved);
-  const key = `${colour}|${rough}|${metal}|${illustrative()}`;
+  const key = `${colour}|${rough}|${metal}`;
   let m = mats.get(key);
   if (!m) {
-    m = illustrativeMaterial(new THREE.MeshStandardMaterial({ color: colour, roughness: rough, metalness: metal }));
+    m = new THREE.MeshStandardMaterial({ color: colour, roughness: rough, metalness: metal });
     mats.set(key, m);
   }
   return m;
@@ -174,7 +173,7 @@ function shade(hex: string, amt: number) {
 
 type Add = (parent: THREE.Object3D, geo: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, s?: [number, number, number]) => THREE.Mesh;
 
-const blobMat = new THREE.MeshBasicMaterial({ color: '#4a3020', transparent: true, opacity: 0.25, depthWrite: false });
+const blobMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.25, depthWrite: false });
 const shadowGeo = new THREE.PlaneGeometry(0.6, 0.6);
 const hitGeo = new THREE.CylinderGeometry(0.3, 0.3, 1.1, 8);
 const hitMat = new THREE.MeshBasicMaterial({ visible: false });

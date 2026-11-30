@@ -149,7 +149,7 @@ export const keepsakeFurniture: FurnitureDef[] = [
     parts: [
       C([.34, .06, .34], [0, 0, 0], PAL.walnut, { role: 'wood' }),
       C([.05, .2, .05], [0, .06, 0], PAL.brass, { role: 'metal' }),
-      T([.3, .03, .3], [0, .41, 0], PAL.brass, { role: 'metal', rot: [Math.PI / 2, 0, 0] }),
+      T([.3, .03, .3], [0, .41, 0], PAL.brass, { role: 'metal' }),
       S([.32, .32, .32], [0, .25, 0], '#f3d38a', { t: 'glow' }),
       // Two faint craters, on both faces so it reads from every side.
       ...[-1, 1].flatMap(side => [
@@ -202,7 +202,7 @@ function werewolfMilestoneFurniture(): FurnitureDef[] {
         B([.24, .36, .24], [0, .07, 0], PAL.glow, { t: 'glow' }),
         B([.32, .04, .32], [0, .45, 0], PAL.iron, { role: 'metal' }),
         K([.32, .16, .32], [0, .49, 0], PAL.charcoal, { role: 'metal' }),
-        T([.12, .025, .12], [0, .67, 0], PAL.brass, { role: 'metal', rot: [Math.PI / 2, 0, 0] }),
+        T([.12, .025, .12], [0, .67, 0], PAL.brass, { role: 'metal', rot: [90, 0, 0] }),
       ],
     },
     {
@@ -212,7 +212,7 @@ function werewolfMilestoneFurniture(): FurnitureDef[] {
       parts: [
         C([.36, .06, .36], [0, 0, 0], PAL.walnut, { role: 'wood' }),
         C([.12, .16, .12], [0, .06, 0], PAL.honey, { role: 'wood' }),
-        T([.24, .05, .24], [0, .22, 0], PAL.brass, { role: 'metal', rot: [Math.PI / 2, 0, 0] }),
+        T([.24, .05, .24], [0, .22, 0], PAL.brass, { role: 'metal' }),
         S([.34, .34, .34], [0, .24, 0], '#d9c8f2', { t: 'glow' }),
         S([.12, .1, .12], [.04, .36, .02], PAL.plum),
       ],
@@ -235,10 +235,10 @@ function werewolfMilestoneFurniture(): FurnitureDef[] {
         B([.11, .06, .06], [.43, 1.33, 0], PAL.charcoal, { role: 'metal' }),
         K([.05, .09, .05], [.28, 1.44, 0], PAL.charcoal, { role: 'metal' }),
         K([.05, .09, .05], [.35, 1.44, 0], PAL.charcoal, { role: 'metal' }),
-        B([.24, .05, .06], [-.33, 1.3, 0], PAL.charcoal, { role: 'metal', rot: [0, 0, .6] }),
-        ...[-.2, -.11, .12, .21].map((x, i) => B([.04, .17, .05], [x, 1.04, 0], PAL.charcoal, { role: 'metal', rot: [0, 0, i % 2 ? .35 : -.35] })),
+        B([.24, .05, .06], [-.33, 1.3, 0], PAL.charcoal, { role: 'metal', rot: [0, 0, 35] }),
+        ...[-.2, -.11, .12, .21].map((x, i) => B([.04, .17, .05], [x, 1.04, 0], PAL.charcoal, { role: 'metal', rot: [0, 0, i % 2 ? 20 : -20] })),
         // The moon it runs under, glowing, with a brass rim.
-        T([.22, .035, .22], [-.1, 1.54, 0], PAL.brass, { role: 'metal' }),
+        T([.22, .035, .22], [-.1, 1.54, 0], PAL.brass, { role: 'metal', rot: [90, 0, 0] }),
         S([.16, .16, .06], [-.1, 1.54, 0], PAL.butter, { t: 'glow' }),
       ],
     },

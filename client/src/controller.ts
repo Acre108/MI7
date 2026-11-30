@@ -16,6 +16,8 @@ import { toast } from './ui/dom';
 import { openTableGames } from './games/registry';
 import { inspectPixelArt } from './ui/pixelPaint';
 import { openWorkStand } from './ui/workStand';
+import { openPinboard } from './ui/pinboard';
+import { PINBOARD } from '../../shared/post';
 import { openShop } from './ui/panels';
 import { SHOP_BY_ROOM, SHOP_COUNTER } from '../../shared/shops';
 import type { ArtRevision } from '../../shared/creative';
@@ -221,6 +223,7 @@ export class Controller {
       if (p.workStand) return openWorkStand();
       if (p.item?.uid === SHOP_COUNTER && SHOP_BY_ROOM.has(state.room.id)) return openShop();
       const display = p.wallItem ?? p.item;
+      if (display?.def === PINBOARD) return openPinboard(display.uid);
       if (display?.art) return inspectPixelArt(display.uid, display.art);
       if (p.item && FURNITURE[p.item.def]?.table) return openTableGames(p.item.uid);
       const entrance = p.item && buildingEntrance(p.item.uid);

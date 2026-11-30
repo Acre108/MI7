@@ -22,18 +22,17 @@ import type { WindowView } from '../../../shared/windows';
 import { PetView } from './pets';
 import { AvatarModel } from './avatar';
 import { MAT_STACK_MAX } from '../../../shared/post';
+import { attachPins } from './pinboard';
 import { LampLights } from './lamps';
 import { fitWindowLight } from './windows';
 import { facet } from './lowpoly';
 import { borderTexture } from './lowpolyTextures';
 import { buildFurniture, disposeFurniture, ghostMaterial, materialFor, setBuildingGlow } from './models';
-import { dusk, groundTint, illustrative, lightBalance, lowPoly, styleKey, styleRadius, tone } from './style';
-import { illustrativeMaterial } from './illustrative';
+import { GROUND_TINT, lightBalance, lowPoly, styleKey, styleRadius, tone } from './style';
 import { edgeTexture, facadeTexture, groundTexture, materialTexture } from './textures';
 import { outdoorMaterial, WeatherView } from './weather';
 import { GROUND, groundAtTile, isGroundKind, type GroundKind } from '../../../shared/ground';
 import { dayLook, sunOffset } from './daylight';
-import { Grass } from './grass';
 import { Pond } from './pond';
 import { AirDoodads } from './airDoodads';
 import { Backdrop, renderTexture } from './backdrop';
@@ -53,9 +52,6 @@ const BREATH_COLD = 0.55;
 /** What a room looks out on: its backdrop row and address, and in the Court the neighbours' balconies. */
 export type RoomView = { def: BackdropDef; address: Address; neighbours?: NeighbourBalcony[] } | null;
 
-/** Skirting board and frieze on the walls (addWallTrim): in the classic and low-poly looks,
- *  not the illustrative one, which paints its walls its own way. */
-const wallTrim = () => !illustrative();
 
 /** A bevelled box for the room's own pieces: rounded in the classic style, a single flat
  *  chamfer in the low-poly one. */
@@ -99,8 +95,8 @@ interface AvatarView {
   through?: { x0: number; z0: number; x1: number; z1: number; t: number };
 }
 
-/** Wall tops: cream, or plum in the dusk palette so every room's outline reads as one piece. */
-const capColour = (outdoor?: boolean) => (dusk() && !outdoor ? '#5d3a66' : '#f3e6d2');
+/** Wall tops are cream outdoors and plum indoors. */
+const capColour = (outdoor?: boolean) => outdoor ? '#f3e6d2' : '#5d3a66';
 
 export class World {
   renderer: THREE.WebGLRenderer;
@@ -109,7 +105,6 @@ export class World {
   camera: THREE.OrthographicCamera;
   private clock = new THREE.Clock();
   private roomGroup = new THREE.Group();
-  private grass: Grass | null = null;
   /** Butterflies, bees, dragonflies, moths and fireflies, by season and time of day. */
   private insects: AirDoodads | null = null;
   private itemGroup = new THREE.Group();
@@ -346,10 +341,6 @@ export class World {
   }
 
   private buildRoom(shape: RoomShape, layout: RoomLayout) {
-    for (const material of [this.floorMat, this.wallFaceMat, this.partitionFaceMat]) illustrativeMaterial(material);
-    this.grass?.mesh.removeFromParent();
-    this.grass?.dispose();
-    this.grass = null;
     this.insects?.group.removeFromParent();
     this.insects?.dispose();
     this.insects = null;
@@ -398,7 +389,7 @@ export class World {
     const base = new THREE.Mesh(roomBox(W + WALL_T + 0.3 + ex + exW, slab, D + WALL_T + 0.3 + ex, this.view ? 0.05 : 0.12, 3),
       // A garden's is earth; a balcony's the building's concrete.
       // Dusk sets indoor rooms on a plum plinth, like a piece on a stage (docs/plan-palette.md).
-      new THREE.MeshStandardMaterial({ color: earthenBase ? '#9c7d5a' : this.view ? '#cbc3b8' : shape.outdoor ? '#cdb594' : dusk() ? '#5d3a66' : lowPoly() ? '#e3c69d' : '#ead6bb', roughness: 0.9 }));
+      new THREE.MeshStandardMaterial({ color: earthenBase ? '#9c7d5a' : this.view ? '#cbc3b8' : shape.outdoor ? '#cdb594' : '#5d3a66', roughness: 0.9 }));
     base.position.set(W / 2 - WALL_T / 2 + 0.075 + (ex - exW) / 2, -slab / 2 - 0.001, D / 2 - WALL_T / 2 + 0.075 + ex / 2);
     base.receiveShadow = true;
     this.roomGroup.add(base);
@@ -423,7 +414,7 @@ export class World {
           return !!surface && isGroundKind(surface) && drawnAs(surface) === kind;
         });
         // Ground that grows (grass, meadow) turns with the seasons.
-        const mat = outdoorMaterial(illustrativeMaterial(new THREE.MeshStandardMaterial({ map: groundTexture(kind), color: groundTint(), roughness: 0.95 })), false, GROUND[kind].grows ? 'grass' : undefined);
+        const mat = outdoorMaterial(new THREE.MeshStandardMaterial({ map: groundTexture(kind), color: GROUND_TINT, roughness: 0.95 }), false, GROUND[kind].grows ? 'grass' : undefined);
         this.groundMaterials.add(mat);
         const mesh = new THREE.Mesh(geo, mat);
         mesh.position.y = GROUND[kind].raised ?? 0;
@@ -434,10 +425,6 @@ export class World {
       if (shape.outdoor && [...used].some((k) => GROUND[k].grows || GROUND[k].water)) {
         this.insects = new AirDoodads(shape);
         this.roomGroup.add(this.insects.group);
-      }
-      if (shape.outdoor && illustrative() && [...used].some((k) => GROUND[k].grows)) {
-        this.grass = new Grass(shape);
-        this.roomGroup.add(this.grass.mesh);
       }
       this.floorMesh = null;
       // A low hedge or railing along the open edges: south and east always, and west too
@@ -467,7 +454,7 @@ export class World {
       const floored = (shape.areas ?? []).filter((a) => a.floor);
       const inArea = (a: { x: number; z: number; w: number; d: number }, x: number, z: number) => x >= a.x && x < a.x + a.w && z >= a.z && z < a.z + a.d;
       for (const a of floored) {
-        const mat = illustrativeMaterial(new THREE.MeshStandardMaterial({ roughness: 0.85, map: materialTexture(a.floor!) }));
+        const mat = new THREE.MeshStandardMaterial({ roughness: 0.85, map: materialTexture(a.floor!) });
         const mesh = new THREE.Mesh(this.tileRuns(shape, (x, z) => isFloorTile(shape, x, z) && inArea(a, x, z)), mat);
         mesh.receiveShadow = true;
         this.roomGroup.add(mesh);
@@ -510,7 +497,7 @@ export class World {
         face.receiveShadow = true;
         g.add(face);
         faces.push(face);
-        if (wallTrim() && !joinedFacade) this.addWallTrim(g, wall, fa0, a1, y0, y1, H);
+        if (!joinedFacade) this.addWallTrim(g, wall, fa0, a1, y0, y1, H);
       }
       for (const d of doors) g.add(this.buildDoor(wall, d.u, `${d.wall}:${d.u}`, doorStyle(shape, d)));
       // AO strip where the wall meets the floor.
@@ -639,7 +626,7 @@ export class World {
         this.placeOnWall(face, local, 0, 0, 0.002);
         face.receiveShadow = true;
         g.add(face);
-        if (wallTrim()) this.addWallTrim(g, local, a0, a1, y0, y1, H);
+        this.addWallTrim(g, local, a0, a1, y0, y1, H);
       }
       g.traverse((o) => { o.userData.noPick = true; });
       // The doors, and a plane over each so it can be clicked like a door in a real wall.
@@ -938,7 +925,7 @@ export class World {
           group.add(face);
           // Skirting and frieze on both faces, like the outer walls. They sit in the same
           // group, so they drop with the wall when it cuts away.
-          if (wallTrim()) this.addWallTrim(group, p, a0, a1, y0, y1, H, side * (T / 2 + 0.003), this.partitionFriezeMat);
+          this.addWallTrim(group, p, a0, a1, y0, y1, H, side * (T / 2 + 0.003), this.partitionFriezeMat);
         }
       }
       // A wooden frame round each doorway.
@@ -1197,7 +1184,6 @@ export class World {
 
   setLayout(layout: RoomLayout) {
     this.layout = layout;
-    this.grass?.setLayout(layout);
     this.insects?.setLayout(layout);
     // Materials
     const ft = materialTexture(layout.floor);
@@ -1209,17 +1195,15 @@ export class World {
     if (this.wallFaceMat.map !== wt) { this.wallFaceMat.map = wt; this.wallFaceMat.needsUpdate = true; }
     this.wallFaceMat.color.set(look?.tint ?? '#ffffff');
     if (this.partitionFaceMat.map !== wt) { this.partitionFaceMat.map = wt; this.partitionFaceMat.needsUpdate = true; }
-    if (wallTrim()) {
-      // Triangles in the low-poly look, waves in the classic one.
-      // Dusk: a plum skirting and frieze with gold motifs in every room (docs/plan-palette.md).
-      const wallColour = MATERIALS[layout.wall]?.colors[0] ?? '#f6e9cf';
-      const indoorDusk = dusk() && !this.shape?.outdoor;
-      const ft2 = indoorDusk
-        ? borderTexture('#6a4474', '#e8a83e', '#c4923c', lowPoly() ? 'triangles' : 'waves')
-        : borderTexture(wallColour, tone('#dca46a'), '#d98f98', lowPoly() ? 'triangles' : 'waves');
-      this.skirtMat.color.set(indoorDusk ? '#5d3a66' : '#dca46a');
-      for (const mat of [this.friezeMat, this.partitionFriezeMat]) if (mat.map !== ft2) { mat.map = ft2; mat.needsUpdate = true; }
-    }
+    // Triangles in the low-poly look, waves in the classic one.
+    // Dusk: a plum skirting and frieze with gold motifs in every room (docs/plan-palette.md).
+    const wallColour = MATERIALS[layout.wall]?.colors[0] ?? '#f6e9cf';
+    const indoor = !this.shape?.outdoor;
+    const ft2 = indoor
+      ? borderTexture('#6a4474', '#e8a83e', '#c4923c', lowPoly() ? 'triangles' : 'waves')
+      : borderTexture(wallColour, tone('#dca46a'), '#d98f98', lowPoly() ? 'triangles' : 'waves');
+    this.skirtMat.color.set(indoor ? '#5d3a66' : '#dca46a');
+    for (const mat of [this.friezeMat, this.partitionFriezeMat]) if (mat.map !== ft2) { mat.map = ft2; mat.needsUpdate = true; }
 
     // Floor items: rebuild only what changed.
     const seen = new Set<string>();
@@ -1273,7 +1257,8 @@ export class World {
       // A built-in window shows what its side of the home looks onto.
       const view = 'fixed' in it ? this.outlook[it.wall as Side] : undefined;
       const art = it.art && !hiddenArt.has(it.art.revision) ? it.art : undefined;
-      const key = `${it.def}|${it.wall}|${it.u}|${it.v}|${it.finish ?? ''}|${view ?? ''}|${styleKey()}|${art?.revision ?? ''}`;
+      const pins = 'pins' in it ? it.pins : undefined;
+      const key = `${it.def}|${it.wall}|${it.u}|${it.v}|${it.finish ?? ''}|${view ?? ''}|${styleKey()}|${art?.revision ?? ''}|${pins?.map((p) => p.id).join(',') ?? ''}`;
       let obj = this.wallItems.get(it.uid);
       if (obj && obj.userData.key === key) continue;
       const def = FURNITURE[it.def];
@@ -1282,6 +1267,7 @@ export class World {
       if (obj) disposeFurniture(obj);
       obj = buildFurniture(def, { shadows: true, finish: it.finish, view });
       attachPixelArt(obj, art);
+      attachPins(obj, pins);
       // Merge, so what buildFurniture set (a window's light, animations) survives.
       Object.assign(obj.userData, { key, uid: it.uid, wallItem: true, wall: it.wall, pop: 'fixed' in it ? 0 : 1 });
       if ('fixed' in it) obj.traverse((o) => { o.userData.noPick = true; });
@@ -1808,10 +1794,6 @@ export class World {
         let faded = this.fadeMats.get(base);
         if (!faded) {
           faded = base.clone();
-          if (illustrative()) {
-            faded.onBeforeCompile = base.onBeforeCompile;
-            faded.customProgramCacheKey = base.customProgramCacheKey;
-          }
           faded.transparent = true;
           faded.opacity = 0.28;
           this.fadeMats.set(base, faded);
@@ -1908,7 +1890,6 @@ export class World {
         const chair = seat && this.items.get(seat.item.uid);
         if (chair && chair.userData.rock) chair.userData.rider = av.model.root;
       }
-      if (av.model.walking) this.grass?.disturb(av.x + 0.5, av.z + 0.5);
     }
     for (const obj of this.items.values()) {
       if (!obj.userData.rock) continue;
@@ -1930,7 +1911,6 @@ export class World {
     const umbrellas = this.weather.isOutdoor && umbrellaWeather(this.weather.fx);
     this.ambientPeople.update(dt, t, (x, z) => umbrellas && !this.weather.isCovered(x, z));
     this.pond?.update(dt, this.weather.fx, this.weather.ground.ice, this.weather.ground.snow);
-    this.grass?.update(dt, this.weather.ground.snow);
     this.insects?.update(dt, day.day, this.weather.fx, this.weather.ground.snow, this.weather.seasonWeights);
     // Draw order: nearer avatars on top for overlapping bubbles is handled by DOM; nothing to sort here.
     for (const fn of this.onFrame) fn(dt);

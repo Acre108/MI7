@@ -37,6 +37,8 @@ import { limits } from './ratelimit';
 import type { Store, UserRow } from './store';
 import { defaultLocationFolder, readLocationLayout, writeLocationLayout } from './locationLayouts';
 import { WerewolfHall } from './werewolf';
+import { PostError } from './post';
+import { PIN_LIMIT, PINBOARD, pinNote } from '../shared/post';
 import { viewFor, WerewolfError, type WerewolfGame } from '../shared/werewolf';
 import { COURT_ID } from '../shared/rooms';
 import { ROOFTOP_ID } from '../shared/rooftop';
@@ -305,7 +307,7 @@ export class Game {
         const data = await handler(c, msg.p ?? {});
         ws.send(JSON.stringify({ t: 'res', id, ok: true, data }));
       } catch (e) {
-        const expected = e instanceof GameError || e instanceof BoardGameError || e instanceof WerewolfError;
+        const expected = e instanceof GameError || e instanceof BoardGameError || e instanceof WerewolfError || e instanceof PostError;
         if (!expected) console.error('[game]', e);
         if (ws.readyState === ws.OPEN) ws.send(JSON.stringify({ t: 'res', id, ok: false, error: expected ? e.message : 'Something went wrong' }));
       }
@@ -1618,10 +1620,47 @@ export class Game {
       return { ok: true as const };
     },
     'werewolf.messages': (c, { id, channel }) => this.werewolf.messages(this.werewolfGame(id).id, c.user.id, channel),
-    'post.list': c => this.werewolf.post.list(c.user.id),
+    // Letters from someone you've blocked stay out of sight.
+    'post.list': c => this.werewolf.post.list(c.user.id).filter(l => !l.sender || !c.blocked.has(l.sender.id)),
     'post.read': (c, { id }) => {
       this.werewolf.post.read(c.user.id, String(id), Date.now());
       return { unread: this.werewolf.post.unread(c.user.id) };
+    },
+    'post.send': (c, { to, subject, text, card }) => {
+      // The daily limits in the post office keep letters in check (shared/post.ts).
+      const name = String(to ?? '').trim();
+      const row = this.store.db.prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE').get(name) as { id: string } | undefined;
+      const target = row ? this.store.userById(row.id) : null;
+      if (!target) err(name ? `There’s nobody here called ${name}. Check the spelling?` : 'Who’s it to?');
+      if (target!.id === c.user.id) err('You can’t post a letter to yourself');
+      // A block either way stops letters both ways, without saying who blocked whom.
+      if (c.blocked.has(target!.id) || this.store.blocked(target!.id).includes(c.user.id)) err(`You can’t send post to ${target!.username}`);
+      this.werewolf.post.send({ id: c.user.id, name: c.user.username }, target!.id, { subject: String(subject ?? ''), text: String(text ?? ''), card: card ? String(card) : undefined }, Date.now());
+      const reader = this.clients.get(target!.id);
+      if (reader) this.send(reader, { t: 'post', unread: this.werewolf.post.unread(target!.id), arrived: 1, from: c.user.username });
+      return { ok: true as const, to: target!.username };
+    },
+    'post.pin': (c, { id, uid }) => {
+      const room = this.ownRoom(c);
+      const board = room.record.layout.wallItems.find(item => item.uid === uid && item.def === PINBOARD);
+      if (!board) err('Put up a pinboard in this room first');
+      const letter = this.werewolf.post.letter(c.user.id, String(id));
+      if (!letter) err('That letter isn’t in your post any more');
+      const pins = board!.pins ??= [];
+      if (pins.some(pin => pin.id === letter!.id)) err('That’s already on the board');
+      if (pins.length >= PIN_LIMIT) err(`The board is full: it holds ${PIN_LIMIT}. Take one down first.`);
+      pins.push(pinNote(letter!));
+      this.saveLayout(room);
+      return { ok: true as const };
+    },
+    'post.unpin': (c, { id, uid }) => {
+      const room = this.ownRoom(c);
+      const board = room.record.layout.wallItems.find(item => item.uid === uid && item.def === PINBOARD);
+      if (!board?.pins?.some(pin => pin.id === id)) err('That isn’t on the board any more');
+      board!.pins = board!.pins!.filter(pin => pin.id !== id);
+      if (!board!.pins.length) delete board!.pins;
+      this.saveLayout(room);
+      return { ok: true as const };
     },
     'post.discard': (c, { id }) => {
       this.werewolf.post.discard(c.user.id, String(id));

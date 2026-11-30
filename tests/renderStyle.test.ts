@@ -16,7 +16,7 @@ test('quiz keepsake furniture fits its placement footprint in every render style
   const material = new MeshBasicMaterial();
   const originalMode = style.mode;
   try {
-    for (const mode of ['classic', 'lowpoly', 'illustrative'] as const) {
+    for (const mode of ['classic', 'lowpoly'] as const) {
       style.mode = mode;
       const triviaKeepsakes = keepsakeFurniture.filter(def => def.source?.type === 'quiz');
       for (const def of [...starSignFurniture, ...ninePointsLamps, ...personaKeepsakes, ...triviaKeepsakes]) {
@@ -134,7 +134,7 @@ test('Kiki and Bouba avatars keep different meshes side by side in every room re
     const bouba = new AvatarModel(look, 'bouba');
     const pointed = triangleCount(kiki), rounded = triangleCount(bouba);
     assert.ok(pointed < rounded);
-    for (const mode of ['classic', 'lowpoly', 'illustrative'] as const) {
+    for (const mode of ['classic', 'lowpoly'] as const) {
       style.mode = mode;
       const roomStyle = styleKey();
       kiki.rebuildAppearance();

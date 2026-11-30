@@ -3,12 +3,9 @@
 // and the sofa beside it, and windows spill cool daylight a little way into the room.
 //
 // A fixed pool of point lights is reused and moved to the sources nearest the camera's
-// focus. Keeping the count fixed means the shaders compile once per style switch, not
-// whenever someone places or moves a lamp. In the illustrative look the pool is hidden, so it
-// costs nothing there.
+// focus. Keeping the count fixed avoids recompiling shaders when someone places or moves a lamp.
 
 import * as THREE from 'three';
-import { lampLight } from './style';
 import { windowClearSky } from './windows';
 
 const POOL = 6;
@@ -32,7 +29,6 @@ export class LampLights {
   constructor(private scene: THREE.Scene) {
     for (let i = 0; i < POOL; i++) {
       const light = new THREE.PointLight('#ffbf80', 0, 5.5, 2);
-      light.visible = false;
       this.lights.push(light);
       scene.add(light);
     }
@@ -55,7 +51,6 @@ export class LampLights {
       });
     }
     this.recheck = 0;
-    for (const light of this.lights) light.visible = lampLight();
   }
 
   /** `day` is 1 in full daylight and 0 at night (shared/daytime.ts). */
@@ -67,7 +62,6 @@ export class LampLights {
       const base = (s.halo.userData.baseOpacity ??= mat.opacity) as number;
       mat.opacity = s.daylight ? base * (0.15 + 0.85 * day) : Math.min(1, base * (1 + (this.outdoor ? 0.6 : 0.35) * night));
     }
-    if (!lampLight()) return;
     this.recheck -= dt;
     if (this.recheck <= 0) {
       this.recheck = RECHECK;

@@ -1,65 +1,9 @@
 /* Pebble Court — warm, chunky, toy-like UI. */
 
-:root {
-  --bg-top: #fcebd5;
-  --bg-bottom: #f1d3c4;
-  --panel: #fffaf3;
-  --panel-2: #fbf1e4;
-  --ink: #4a3a36;
-  --muted: #8d7a72;
-  --line: #ecdcca;
-  --lip: #e3cdb6;
-  --coral: #ec9a86;
-  --coral-dark: #d5806b;
-  --sage: #a8c79e;
-  --sage-dark: #87ab7c;
-  --kudos: #6cae5c;
-  --kudos-dark: #4e8f43;
-  --kudos-soft: #eaf5e4;
-  --butter: #f6d88a;
-  --sky: #a9d0ea;
-  --lilac: #c8b5e6;
-  --warn: #e07b6a;
-  --radius: 20px;
-  --shadow: 0 5px 0 rgba(140, 95, 70, 0.1), 0 14px 30px rgba(140, 95, 70, 0.14);
-  --font: 'Nunito', ui-rounded, 'SF Pro Rounded', 'Varela Round', system-ui, sans-serif;
-  /* Semantic tokens. Pastel values here; the dusk palette redefines them below. */
-  --font-display: var(--font);
-  --font-mono: var(--font);
-  --bg-glow: #fff3e1;
-  --surface: #fff;
-  --on-coral: #fff;
-  --on-sage: #fff;
-  --on-kudos: #fff;
-  --on-ink: #fff;
-  --accent-soft: #eef6e9;
-  --accent-edge: #cfe2c6;
-  --picked: #f1f8ed;
-  --ok-soft: #eaf4e5; --ok-edge: #cfe2c6; --ok-ink: #5d8a50;
-  --info-soft: #eef3fb; --info-edge: #cddcf0; --info-ink: #4f6f99;
-  --weather-soft: #eef5fa; --weather-edge: #d3e3ee; --weather-ink: #4f6f86;
-  --warn-soft: #fdebe6; --warn-edge: #f2c4b8; --warn-ink: #b7533f;
-  --locked-soft: #fbeae6; --locked-edge: #f2c9bf; --locked-ink: #b05a48;
-  --earn-soft: #fff4d8; --earn-edge: #f2dea4; --earn-ink: #9a7a2a;
-  --gold-edge: #e3c068;
-  --range: #e3a24f;
-  --focus-ring: rgba(236, 154, 134, 0.2);
-  --focus-ring-strong: rgba(236, 154, 134, 0.3);
-  --bad: var(--coral); --bad-dark: var(--coral-dark);
-  --name-me: rgba(236, 154, 134, 0.92);
-  --chosen: #fff6ec; --chosen-2: #fff2e4;
-  --full-ink: var(--full-ink); --full-bar: #d9806e;
-  --collected: #f6fbf3;
-  --kudos-edge: #cfe5c4;
-  --brass-edge: #e7cf8f; --brass-soft: #fbf1d6;
-  --card-back-a: #bfe0ec; --card-back-b: #a9d0ea;
-  --preview-edge: #f6e7d4;
-  --clock-face: #fff7e0; --clock-tick: #d9bfa3; --clock-icon: #e3a63c;
-}
-
 /* Lamplight & Plum (docs/plan-palette.md): plum identity, lamplight gold for what's
    selected or earned, paper panels with ink rules. Every text pair reaches 4.5:1. */
-:root[data-palette="dusk"] {
+:root {
+  --font: 'Nunito', ui-rounded, 'SF Pro Rounded', 'Varela Round', system-ui, sans-serif;
   --bg-top: #cbb7c9; --bg-bottom: #9d829f; --bg-glow: #e6dbe4;
   --panel: #f7efe9; --panel-2: #ece0d8; --surface: #fbf6f1;
   --ink: #2a1e2c; --muted: #6b5a68; --line: #d6c4c2; --lip: #2a1e2c;
@@ -95,28 +39,28 @@
   --font-mono: 'IBM Plex Mono', ui-monospace, Consolas, monospace;
 }
 /* Paper over lamplight: panels and controls carry a fine ink rule. */
-:root[data-palette="dusk"] .card { border-color: var(--ink); border-width: 1.5px; }
-:root[data-palette="dusk"] .btn:not(.ghost),
-:root[data-palette="dusk"] .chip-btn,
-:root[data-palette="dusk"] .tab { border-color: var(--ink); border-width: 1.5px; }
+:root .card { border-color: var(--ink); border-width: 1.5px; }
+:root .btn:not(.ghost),
+:root .chip-btn,
+:root .tab { border-color: var(--ink); border-width: 1.5px; }
 /* A selected catalogue tab is ink like every other tab; the set's own colour stays as a stripe. */
-:root[data-palette="dusk"] .tabs.big .tab.on { background: var(--ink); border-color: var(--ink); color: var(--on-ink); box-shadow: inset 0 -4px 0 var(--theme, var(--ink)); }
+:root .tabs.big .tab.on { background: var(--ink); border-color: var(--ink); color: var(--on-ink); box-shadow: inset 0 -4px 0 var(--theme, var(--ink)); }
 /* Names are set like an essay: rooms, speakers and headings in Fraunces. */
-:root[data-palette="dusk"] :is(h1, h2, .room-name, .bubble b, .persona-name) { font-family: var(--font-display); font-weight: 600; letter-spacing: 0; }
-:root[data-palette="dusk"] .bubble b { color: var(--coral); }
-:root[data-palette="dusk"] .clock-card.night { background: #241a2e; border-color: #45374f; color: #f7efe9; box-shadow: 0 4px 0 #120d18; }
-:root[data-palette="dusk"] .clock-card.night .clock-rim { fill: #352a40; stroke: #5a4766; }
-:root[data-palette="dusk"] .clock-card.night .clock-tick { stroke: #8a7393; }
-:root[data-palette="dusk"] .clock-card.night .clock-hand, :root[data-palette="dusk"] .clock-card.night .clock-pin { stroke: #f7efe9; fill: #f7efe9; }
-:root[data-palette="dusk"] .clock-card.night .clock-hand.minute, :root[data-palette="dusk"] .clock-card.night .clock-icon { stroke: #e8a83e; color: #e8a83e; }
-:root[data-palette="dusk"] .clock-card.night .clock-sub { color: #bba9b8; }
+:root :is(h1, h2, .room-name, .bubble b, .persona-name) { font-family: var(--font-display); font-weight: 600; letter-spacing: 0; }
+:root .bubble b { color: var(--coral); }
+:root .clock-card.night { background: #241a2e; border-color: #45374f; color: #f7efe9; box-shadow: 0 4px 0 #120d18; }
+:root .clock-card.night .clock-rim { fill: #352a40; stroke: #5a4766; }
+:root .clock-card.night .clock-tick { stroke: #8a7393; }
+:root .clock-card.night .clock-hand, :root .clock-card.night .clock-pin { stroke: #f7efe9; fill: #f7efe9; }
+:root .clock-card.night .clock-hand.minute, :root .clock-card.night .clock-icon { stroke: #e8a83e; color: #e8a83e; }
+:root .clock-card.night .clock-sub { color: #bba9b8; }
 /* Gilded tier: gold leaf and lapis on vellum, for rare keepsakes and quiz results only. */
-:root[data-palette="dusk"] .gilded { background: #f3e8cf; border: 1.5px solid #1d1b26; box-shadow: 0 0 0 3px #f3e8cf, 0 0 0 4.5px #c9a54a; border-radius: 6px; }
-:root[data-palette="dusk"] .gilded b, :root[data-palette="dusk"] .gilded .persona-name { color: #2c4a96; font-family: var(--font-display); }
-:root[data-palette="dusk"] .persona-result.gilded { padding: 14px 16px; }
+:root .gilded { background: #f3e8cf; border: 1.5px solid #1d1b26; box-shadow: 0 0 0 3px #f3e8cf, 0 0 0 4.5px #c9a54a; border-radius: 6px; }
+:root .gilded b, :root .gilded .persona-name { color: #2c4a96; font-family: var(--font-display); }
+:root .persona-result.gilded { padding: 14px 16px; }
 /* Lantern string: dividers become a run of warm lights. */
-:root[data-palette="dusk"] .divider { width: 4px; background: radial-gradient(circle, #e8a83e 0 1.6px, transparent 2px) center / 4px 8px repeat-y; }
-:root[data-palette="dusk"] .pebble-count { font-family: var(--font-mono); font-weight: 500; }
+:root .divider { width: 4px; background: radial-gradient(circle, #e8a83e 0 1.6px, transparent 2px) center / 4px 8px repeat-y; }
+:root .pebble-count { font-family: var(--font-mono); font-weight: 500; }
 
 * { box-sizing: border-box; }
 /* `hidden` must win over component display rules (.btn is inline-flex). */
@@ -233,7 +177,6 @@ textarea { resize: none; }
 .tab:active { transform: scale(.95); }
 .tab.on { background: var(--ink); border-color: var(--ink); color: var(--on-ink); }
 .tabs.big .tab { padding: 8px 14px; }
-.tabs.big .tab.on { background: var(--theme, var(--ink)); border-color: var(--theme, var(--ink)); }
 
 .bar { height: 10px; background: var(--panel-2); border-radius: 999px; overflow: hidden; border: 2px solid var(--line); }
 .bar > span { display: block; height: 100%; background: var(--theme, var(--sage)); border-radius: 999px; transition: width .3s; }
@@ -272,13 +215,6 @@ textarea { resize: none; }
 .clock-time { font-weight: 800; font-size: 0.98rem; font-variant-numeric: tabular-nums; min-width: 4.6em; }
 .clock-sub { display: inline-flex; align-items: center; gap: 3px; font-size: 0.72rem; font-weight: 800; color: var(--muted); }
 .clock-icon { display: inline-flex; color: var(--clock-icon); }
-.clock-card.night { background: #2f3357; border-color: #454a78; color: #eef0ff; box-shadow: 0 4px 0 #23264a; }
-.clock-card.night .clock-rim { fill: #3d4270; stroke: #5a5f94; }
-.clock-card.night .clock-tick { stroke: #7a80b8; }
-.clock-card.night .clock-hand, .clock-card.night .clock-pin { stroke: #eef0ff; fill: #eef0ff; }
-.clock-card.night .clock-hand.minute { stroke: #f6d88a; }
-.clock-card.night .clock-sub { color: #b9bde6; }
-.clock-card.night .clock-icon { color: #f6d88a; }
 .pebbles { display: flex; align-items: center; gap: 6px; padding: 0 14px; height: 44px; border-radius: 16px; font-weight: 800; font-size: 1.1rem; cursor: pointer; color: var(--coral-dark); }
 .pebbles.bump { animation: bump .45s cubic-bezier(.3, 1.8, .5, 1); }
 .pebbles.kudos { color: var(--kudos-dark); }
@@ -320,7 +256,6 @@ textarea { resize: none; }
   animation: bubble-in .3s cubic-bezier(.3, 1.7, .5, 1);
   transition: opacity .5s, transform .5s;
 }
-.bubble b { color: var(--coral-dark); }
 .bubble:last-child::after { content: ''; position: absolute; bottom: -9px; left: 50%; margin-left: -8px; border: 8px solid transparent; border-top-color: var(--surface); border-bottom: 0; filter: drop-shadow(0 2px 0 var(--line)); }
 .bubble.fade { opacity: 0; transform: translateY(-10px); }
 @keyframes bubble-in { from { transform: scale(.4) translateY(10px); opacity: 0; } to { transform: none; opacity: 1; } }
@@ -826,3 +761,17 @@ select { font: inherit; border: 2px solid var(--line); border-radius: 14px; back
 .letter h3 { margin: 4px 0 8px; }
 .letter p { margin: 6px 0; }
 @media (max-width: 520px) { .ww-actions { margin-left: 0; } .ww-timer { margin-left: 0; } }
+.post-compose textarea { width: 100%; resize: vertical; font: inherit; }
+.post-field { display: flex; align-items: center; gap: 10px; font-weight: 800; }
+.post-field span { min-width: 64px; }
+.post-field input { flex: 1; min-width: 0; }
+.postcard { display: block; width: 100%; max-width: 320px; height: auto; aspect-ratio: 160 / 110; border-radius: 6px; box-shadow: var(--shadow); margin: 4px 0 10px; }
+.postcard.small { max-width: 140px; margin: 0; box-shadow: none; }
+.postcard.tiny { width: 64px; margin: 0; box-shadow: none; border-radius: 4px; }
+.post-kinds { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+.post-kind { display: flex; flex-direction: column; align-items: center; gap: 4px; min-width: 76px; padding: 6px; border: 2px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; font-size: .7rem; font-weight: 800; cursor: pointer; text-align: center; }
+.post-kind.on { border-color: var(--gold-edge); background: var(--butter); }
+.pin-letter { display: grid; place-items: center; width: 64px; height: 44px; border-radius: 4px; background: var(--panel-2); color: var(--muted); }
+.pin-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.pin-note { width: 100%; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; padding: 8px; border: 2px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; text-align: left; }
+.pin-note .pin-letter { width: 100%; height: 70px; }

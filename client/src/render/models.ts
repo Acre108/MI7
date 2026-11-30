@@ -9,9 +9,8 @@ import { FURNITURE } from '../../../shared/catalogue';
 import type { FurnitureDef, Part } from '../../../shared/types';
 import type { WindowView } from '../../../shared/windows';
 import { lowPolyGeometry } from './lowpoly';
-import { boubaCurves, gouache, illustrative, lampLight, lowPoly, paletteTone, style, styleKey, styleRadius, tone } from './style';
+import { boubaCurves, lowPoly, paletteTone, styleKey, styleRadius, tone } from './style';
 import { duskParts } from '../../../shared/palette';
-import { illustrativeMaterial } from './illustrative';
 import { blobTexture, glowTexture, partTexture } from './textures';
 import { addWindowLight, buildWindowPane } from './windows';
 
@@ -111,27 +110,23 @@ function geometryFor(p: Part): { geo: THREE.BufferGeometry; scale: THREE.Vector3
   }
 }
 
-const illustrativeRoughness: Partial<Record<NonNullable<Part['role']>, number>> = { glass: 0.3, metal: 0.43, fabric: 0.96 };
-
 export function materialFor(p: Pick<Part, 'c' | 'c2' | 't' | 'role'>): THREE.Material {
-  const kind = gouache() && p.role === 'wood' && (!p.t || p.t === 'plain') ? 'wood' : p.t;
   // Glass that isn't lit is clear, so a snow globe's scene shows through.
   const clear = p.role === 'glass' && p.t !== 'glow';
-  const key = `${p.c}|${p.c2 ?? ''}|${kind ?? 'plain'}|${styleKey()}${illustrative() ? p.role ?? '' : ''}${clear ? '|clear' : ''}`;
+  const key = `${p.c}|${p.c2 ?? ''}|${p.t ?? 'plain'}|${styleKey()}${clear ? '|clear' : ''}`;
   let m = matCache.get(key);
   if (m) return m;
   const c = tone(p.c, p.t), c2 = p.c2 && tone(p.c2);
   if (p.t === 'glow') {
     // Low-poly shades burn a little brighter so the faceted lamp still reads as lit.
-    m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: lampLight() ? 1.05 : 0.85, roughness: 0.6 });
+    m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.05, roughness: 0.6 });
   } else {
-    const tex = kind ? partTexture(kind, c, c2) : null;
-    m = illustrativeMaterial(new THREE.MeshStandardMaterial({
+    const tex = p.t ? partTexture(p.t, c, c2) : null;
+    m = new THREE.MeshStandardMaterial({
       color: tex && !tex.tinted ? '#ffffff' : c,
       map: tex?.map ?? null,
-      roughness: illustrative() ? (p.role && illustrativeRoughness[p.role]) ?? 0.9 : 0.82,
-      metalness: illustrative() && p.role === 'metal' ? 0.25 : 0,
-    }));
+      roughness: 0.82,
+    });
     if (clear) Object.assign(m, { transparent: true, opacity: 0.35, depthWrite: false, roughness: 0.12 });
   }
   matCache.set(key, m);
@@ -149,12 +144,12 @@ export function finishMaterial(id: string | undefined, role: Part['role']) {
   if (!material) {
     const [c, c2] = finish.colors.map(paletteTone);
     const texture = partTexture(finish.pattern, c, c2);
-    material = illustrativeMaterial(new THREE.MeshStandardMaterial({
+    material = new THREE.MeshStandardMaterial({
       color: texture && !texture.tinted ? '#ffffff' : c, map: texture?.map ?? null,
       roughness: { matte: 0.94, soft: 0.7, gloss: 0.23 }[finish.sheen],
       metalness: finish.metalness ?? 0,
       ...(opacity === undefined ? {} : { transparent: true, opacity, depthWrite: false }),
-    }));
+    });
     finishCache.set(key, material);
   }
   return material;
@@ -184,7 +179,7 @@ export interface BuildOptions {
   view?: WindowView;
 }
 
-const blobMat = new THREE.MeshBasicMaterial({ color: '#5a3a28', transparent: true, opacity: 0.22, depthWrite: false, alphaMap: null as any });
+const blobMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.22, depthWrite: false });
 
 const paintedMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
 // Buildings' glass: most windows light up warm after dark, a few stay dark (a fixed hash
@@ -201,7 +196,7 @@ const paneLit = ({ at: [x, y, z], rot }: Part) => (!rot && y < 1.2)
 const buildingMeshes = new Map<string, THREE.Group>();
 
 function withColourway(def: FurnitureDef): FurnitureDef {
-  const parts = duskParts(def.id, def.parts, style.palette);
+  const parts = duskParts(def.id, def.parts);
   return parts === def.parts ? def : { ...def, parts };
 }
 
@@ -312,7 +307,7 @@ export function buildFurniture(saved: FurnitureDef, opts: BuildOptions = {}): TH
     g.add(blob);
   }
   if (def.light && !opts.ghost && !opts.noHalo) {
-    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: def.window ? 0.28 : lampLight() ? 0.65 : 0.55 }));
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: def.window ? 0.28 : 0.65 }));
     const glowPart = def.parts.find((p) => p.t === 'glow');
     if (glowPart) {
       halo.position.set(glowPart.at[0], glowPart.at[1] + glowPart.size[1] / 2, glowPart.at[2] + (def.kind === 'wall' ? 0.1 : 0));
@@ -320,7 +315,7 @@ export function buildFurniture(saved: FurnitureDef, opts: BuildOptions = {}): TH
       const s = def.kind === 'wall' ? 2.2 : 1.4;
       halo.scale.set(s, s, s);
       halo.userData.noPick = true;
-      // Read by LampLights, which gives the nearest few real light in the low-poly look.
+      // Read by LampLights, which gives the nearest few real light.
       halo.userData.lamp = { color: glowPart.c, wall: def.kind === 'wall' };
       g.add(halo);
     }

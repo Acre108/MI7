@@ -155,7 +155,7 @@ test('dusk letters are private; reminders go only to those who haven’t acted',
   const seer = letters.find(l => l.to === 'p1')!;
   assert.ok(seer.lines.some(l => /You asked about P0: they’re a wolf/.test(l)));
   for (const l of letters.filter(l => l.to !== 'p1')) assert.ok(!l.lines.some(line => /You asked/.test(line)), `${l.to} reads the seer’s answer`);
-  assert.ok(letterLines({ ...seer, id: 'x', from: '', sentAt: 0, readAt: null }, () => '21:00').every(line => !line.includes('{at}')));
+  assert.ok(letterLines(seer, () => '21:00').every(line => !line.includes('{at}')));
 });
 
 test('quiet players: a slow player who misses two votes is sent home; an evening one wanders off', () => {

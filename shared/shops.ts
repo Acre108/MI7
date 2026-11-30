@@ -62,7 +62,7 @@ export const SHOPS = [
   shop('market-clock', 'Market Clock', 'willow-lane', 21, { item: ['brass-lantern', 'globe-lamp', 'wall-sconce'] }),
   shop('clay-and-kiln', 'Clay & Kiln', 'willow-lane', 35, { item: ['tulip-vase', 'terrazzo-plinth'], material: ['terracotta-tile'] }),
   shop('jhana-home-stores', 'Post Office & Home Stores', 'chapel-lane', 8, {
-    item: ['plaid-armchair', 'quilted-bed', 'knit-rug'], material: ['tartan-paper', 'sandstone-tile', 'sage-limewash'],
+    item: ['plaid-armchair', 'quilted-bed', 'knit-rug', 'pinboard'], material: ['tartan-paper', 'sandstone-tile', 'sage-limewash'],
   }),
   shop('bridge-stores', 'Bridge Stores', 'mill-lane', 8, { item: ['log-stool', 'stump-table', 'spindle-chair'] }),
   shop('gwern-mill', 'Gwern Mill', 'mill-lane', 29, { material: ['log-wall', 'driftwood-boards'] }),

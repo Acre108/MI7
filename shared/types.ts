@@ -205,6 +205,8 @@ export interface PlacedItem {
 
 export interface PlacedWallItem {
   art?: import('./creative').PixelArt;
+  /** A pinboard's letters and postcards (shared/post.ts). */
+  pins?: import('./post').PinnedNote[];
   finish?: string;
   uid: string;
   def: string;

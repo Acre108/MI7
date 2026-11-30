@@ -27,8 +27,7 @@ import type { WeatherFx } from '../../../shared/weather';
 import { facadeTexture, groundTexture } from './textures';
 import { outdoorMaterial } from './weather';
 import { BackdropWeather } from './backdropWeather';
-import { illustrativeMaterial, illustrativeShader } from './illustrative';
-import { groundTint, paletteTone, styleKey } from './style';
+import { GROUND_TINT, paletteTone, styleKey } from './style';
 import { AvatarModel } from './avatar';
 import { passerbyLook } from './ambientPeople';
 import { settings } from '../audio';
@@ -165,7 +164,7 @@ class Kit {
 const GLOW = { uLit: { value: 0 }, uGlow: { value: 0 } };
 const matCache = new Map<string, THREE.Material>();
 function mat(key: string, make: () => THREE.Material): THREE.Material {
-  // Per style, so the backdrop takes the room's painted light (render/illustrative.ts) when it has it.
+  // Ground and façade textures depend on the render style.
   key = `${key}|${styleKey()}`;
   let m = matCache.get(key);
   if (!m) matCache.set(key, m = make());
@@ -173,14 +172,14 @@ function mat(key: string, make: () => THREE.Material): THREE.Material {
 }
 // Colours go through the display palette (docs/plan-palette.md); the cache key has the style.
 const plain = (c: string, rough = 0.85, metal = 0) => mat(`plain|${c}|${rough}|${metal}`, () =>
-  outdoorMaterial(illustrativeMaterial(new THREE.MeshStandardMaterial({ color: paletteTone(c), roughness: rough, metalness: metal }))));
+  outdoorMaterial(new THREE.MeshStandardMaterial({ color: paletteTone(c), roughness: rough, metalness: metal })));
 const leafy = (c: string, foliage: 'deciduous' | 'evergreen' = 'deciduous') => mat(`leaf|${c}|${foliage}`, () =>
-  outdoorMaterial(illustrativeMaterial(new THREE.MeshStandardMaterial({ color: paletteTone(c), roughness: 0.9 })), false, foliage));
+  outdoorMaterial(new THREE.MeshStandardMaterial({ color: paletteTone(c), roughness: 0.9 }), false, foliage));
 const groundMat = (k: GroundKind) => mat(`ground|${k}`, () => {
   if (GROUND[k].water) return new THREE.MeshStandardMaterial({ color: '#5f93a8', roughness: 0.18, metalness: 0.05 });
   const t = groundTexture(k).clone();
   t.needsUpdate = true;
-  return outdoorMaterial(illustrativeMaterial(new THREE.MeshStandardMaterial({ map: t, color: groundTint(), roughness: 0.95 })), false, GROUND[k].grows ? 'grass' : undefined);
+  return outdoorMaterial(new THREE.MeshStandardMaterial({ map: t, color: GROUND_TINT, roughness: 0.95 }), false, GROUND[k].grows ? 'grass' : undefined);
 });
 /** A lamp head: glows warm after dark (GLOW.uGlow). */
 const lampHead = () => mat('lamp-head', () => {
@@ -281,7 +280,6 @@ function facadeMat(kind: 'brick' | 'render', cell: Cell, tint: string, trim: str
     const m = new THREE.MeshStandardMaterial({ map: t.map, emissiveMap: t.glow, emissive: '#ffc982', roughness: 0.92 });
     const across = cell === 'door' || cell === 'shop' ? 2 : 1;
     m.onBeforeCompile = (sh) => {
-      illustrativeShader(sh);
       sh.uniforms.uLit = GLOW.uLit;
       sh.uniforms.uGlow = GLOW.uGlow;
       sh.vertexShader = sh.vertexShader

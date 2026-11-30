@@ -18,7 +18,7 @@ import type { GoAction, GoView } from './go';
 import type { BoardLocation, RoomBoards } from './boardGame';
 import type { ArtKind, ArtRevision, CardId, KudosAllowance, PixelArt, Provider, WorkStand } from './creative';
 import type { Channel as WerewolfChannel, WerewolfSpeed, WerewolfView } from './werewolf';
-import type { Letter } from './post';
+import type { Letter, PostcardId } from './post';
 
 /** A message in a Werewolf channel. */
 export interface WerewolfMessage { id: number; channel: WerewolfChannel; userId: string; name: string; text: string; ts: number }
@@ -96,6 +96,11 @@ export interface Requests {
   'post.list': [{}, Letter[]];
   'post.read': [{ id: string }, { unread: number }];
   'post.discard': [{ id: string }, { unread: number }];
+  /** Write to another player, by name. */
+  'post.send': [{ to: string; subject: string; text: string; card?: PostcardId }, { ok: true; to: string }];
+  /** Pin a letter from your post onto a pinboard in your home (shared/post.ts), or take it down. */
+  'post.pin': [{ id: string; uid: string }, { ok: true }];
+  'post.unpin': [{ id: string; uid: string }, { ok: true }];
   'room.enter': [{ roomId: string; via?: { from: string; wall: string; u: number } }, RoomSnapshot];
   'debug.locations': [{}, { id: string; name: string; place: string }[] | null];
   'debug.editLocation': [{ roomId: string }, RoomSnapshot];
@@ -191,7 +196,7 @@ export type ServerEvent =
   | { t: 'werewolf.changed'; id: string; roomId: string; revision: number }
   | { t: 'werewolf.message'; id: string; channel: WerewolfChannel }
   /** Letters arrived, or were read: how many are unread now. */
-  | { t: 'post'; unread: number; arrived?: number }
+  | { t: 'post'; unread: number; arrived?: number; from?: string }
   | { t: 'welcome'; profile: UserProfile; blocked: string[]; serverTime: number }
   | { t: 'profile'; profile: UserProfile }
   | { t: 'room.layout'; roomId: string; layout: RoomRecord['layout']; pets: PetMotion[] }

@@ -51,7 +51,7 @@ function handle(ev: ServerEvent) {
       break;
     case 'post':
       state.setPostUnread(ev.unread);
-      if (ev.arrived) { sfx.pop(); toast('A letter has arrived. Open your post from the envelope.', 'info'); }
+      if (ev.arrived) { sfx.pop(); toast(ev.from ? `A letter from ${ev.from} has arrived. Open your post from the envelope.` : 'A letter has arrived. Open your post from the envelope.', 'info'); }
       break;
     case 'werewolf.changed': state.emit('werewolf', ev); break;
     case 'werewolf.message': state.emit('werewolfMessage', ev); break;

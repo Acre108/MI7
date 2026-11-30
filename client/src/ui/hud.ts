@@ -20,7 +20,7 @@ import { allowedHere } from '../../../shared/placement';
 import { forecastLine, WEATHER_LABEL, type WeatherKind } from '../../../shared/weather';
 import { SEASON_LABEL } from '../../../shared/seasons';
 import { net } from '../net';
-import { dusk, lowPoly, setPalette, setRenderMode } from '../render/style';
+import { lowPoly, setRenderMode } from '../render/style';
 import { observeThumbnails, thumbInto } from '../render/thumbs';
 import { state } from '../state';
 import { openAvatarEditor } from './avatarEditor';
@@ -38,7 +38,7 @@ import { openWorkStand } from './workStand';
 import { seatedBoardTables } from '../games/boardTable';
 import { openTableGames } from '../games/registry';
 import { werewolfStage } from '../games/werewolfStage';
-import { installDoormat, openPost } from './post';
+import { installDoormat, openPost, writeLetter } from './post';
 
 const WEATHER_ICON = {
   clear: 'sun', cloudy: 'cloud', breezy: 'wind', drizzle: 'drizzle', rain: 'rain', storm: 'storm', fog: 'fog', snow: 'snow',
@@ -318,44 +318,25 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   });
 
   // ---------------------------------------------------------------- view controls
-  // The low-poly look (docs/plan-low-poly-style.md) is a preview: this switches it for this
-  // browser only and rebuilds the current room in place. Other players keep their own look.
   const styleBtn = btn(icon('gem', 20), () => {
     setRenderMode(lowPoly() ? 'classic' : 'lowpoly');
     syncStyleBtn();
     app.world.refreshRenderStyle();
     toast(lowPoly() ? 'Low-poly look on (preview)' : 'Classic look', 'info');
-  }, 'icon-btn ghost style-toggle');
+  }, 'icon-btn ghost style-toggle', { 'aria-label': 'Low-poly look (preview)' });
   const syncStyleBtn = () => {
-    const on = lowPoly();
-    styleBtn.classList.toggle('on', on);
-    styleBtn.setAttribute('aria-pressed', String(on));
-    styleBtn.setAttribute('aria-label', 'Low-poly look (preview)');
-    styleBtn.title = on ? 'Low-poly look: on. Click for the classic look' : 'Try the low-poly look (preview)';
+    const active = lowPoly();
+    styleBtn.classList.toggle('on', active);
+    styleBtn.setAttribute('aria-pressed', String(active));
+    styleBtn.title = active ? 'Return to the classic look' : 'Try the low-poly look (preview)';
   };
   syncStyleBtn();
-  // The Lamplight & Plum palette (docs/plan-palette.md) is the default; pastel is kept per browser.
-  const paletteBtn = btn(icon('palette', 20), () => {
-    setPalette(dusk() ? 'pastel' : 'dusk');
-    syncPaletteBtn();
-    app.world.refreshRenderStyle();
-    toast(dusk() ? 'Lamplight & Plum palette' : 'Pastel palette', 'info');
-  }, 'icon-btn ghost style-toggle palette-toggle');
-  const syncPaletteBtn = () => {
-    const on = dusk();
-    paletteBtn.classList.toggle('on', on);
-    paletteBtn.setAttribute('aria-pressed', String(on));
-    paletteBtn.setAttribute('aria-label', 'Lamplight & Plum palette');
-    paletteBtn.title = on ? 'Lamplight & Plum palette: on. Click for pastel' : 'Back to the Lamplight & Plum palette';
-  };
-  syncPaletteBtn();
   const view = h('div', { class: 'view-controls card' },
     btn(icon('rotL', 20), () => app.world.rotateView(-1), 'icon-btn ghost', { 'aria-label': 'Rotate view left', title: 'Rotate (Q)' }),
     btn(icon('rotR', 20), () => app.world.rotateView(1), 'icon-btn ghost', { 'aria-label': 'Rotate view right', title: 'Rotate (E)' }),
     btn(icon('plus', 20), () => app.world.zoomBy(1.2), 'icon-btn ghost', { 'aria-label': 'Zoom in' }),
     btn(icon('minus', 20), () => app.world.zoomBy(1 / 1.2), 'icon-btn ghost', { 'aria-label': 'Zoom out' }),
     styleBtn,
-    paletteBtn,
   );
 
   // ---------------------------------------------------------------- decorate drawer + toolbar
@@ -638,6 +619,7 @@ export function openPlayerCard(userId: string, name: string) {
       btn([icon('heart', 18), 'Add friend'], async () => {
         try { const r = await net.request('friends.request', { username: name }); toast(r.message, 'good'); } catch (e) { toast((e as Error).message, 'warn'); }
       }, 'primary'),
+      blocked ? null : btn([icon('envelope', 18), 'Send a letter'], () => { m.close(); void writeLetter(name); }),
       btn([icon(muted ? 'sound' : 'mute', 18), muted ? 'Unmute' : 'Mute'], () => {
         state.toggleMute(userId);
         toast(state.muted.has(userId) ? `${name} is muted — you won’t see their chat` : `${name} is unmuted`);

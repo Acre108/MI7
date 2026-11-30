@@ -6,7 +6,7 @@
 - the release check (step 5)
 - three things to look at with fresh eyes: the hairline, the checker floor and the disc rule (under each step below)
 
-Classic stays the default. Low-poly is a preview behind the gem button. A third look, illustrative (`?style=illustrative`, see the README), is being explored separately and isn't part of this plan.
+Classic is the default. Low-poly is available through the gem button.
 
 ## Visual target
 
@@ -25,7 +25,7 @@ The reference shows a warm isometric apartment on a plum backdrop. An angular re
   - boxes get one bevel, and rounds get 6–12 sides by size (`sidesFor`)
   - upholstery (`role: 'fabric'`) and glowing shades keep smooth normals; everything else is flat-shaded
   - natural parts keep their classic rounded shape (`models.ts`)
-- **Surfaces.** `client/src/render/lowpolyTextures.ts` draws the low-poly wood, fabric, knit and leaf textures, the planks and plaster materials, and the triangle wall border. The wall trim (`addWallTrim`, `world.ts`) is a skirting board and a frieze. It shows in both classic and low-poly: the frieze has triangles in low-poly and waves in classic (`borderTexture`). The illustrative look has none.
+- **Surfaces.** `client/src/render/lowpolyTextures.ts` draws the low-poly wood, fabric, knit and leaf textures, the planks and plaster materials, and the triangle wall border. The wall trim (`addWallTrim`, `world.ts`) is a skirting board and a frieze. The frieze has triangles in Low-poly and waves in Classic (`borderTexture`).
 - **Caches.** Geometry, material and texture caches include `styleKey()`, so the looks can be switched without a reload. Catalogue and inventory thumbnails render per style (`thumbs.ts`).
 - **Switching.** The gem button under the zoom controls switches the look for that browser. `?style=lowpoly` or `?style=classic` overrides it. `/?reference` shows the starter apartment in either style with matched cameras. Its keys switch the style, sample palette and pattern strength, and save captures.
 - **Kiki & Bouba.** A player's Kiki & Bouba result changes their own avatar's silhouette in every look (`withAvatarStyle`, `style.ts`):
@@ -42,7 +42,7 @@ The reference shows a warm isometric apartment on a plum backdrop. An angular re
 
 ## Lighting
 
-Built for low-poly first, and now in classic too (29 November 2026). Classic gets the lamp and window light, and the brighter glows and halos. Its fill is gentler than low-poly's, because its rounded shapes read with less contrast: `lightBalance` in `style.ts` has the two sets. The region map keeps the old even classic light, since it has no lamps. The illustrative look keeps its own light (`lampLight()`).
+Built for Low-poly first, and now in Classic too (29 November 2026). Classic gets the lamp and window light, and the brighter glows and halos. `lightBalance` in `style.ts` gives Classic a softer fill for its rounded shapes. The region map uses even lighting for its overview.
 
 **Done:**
 - **Lamps cast light.** Every item with `light: true` gives off a warm point light, and candle-type sources flicker slightly. Windows spill cool daylight indoors. A fixed pool of six lights follows the sources nearest the camera focus (`client/src/render/lamps.ts`), so shaders compile once per style switch.

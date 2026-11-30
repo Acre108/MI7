@@ -6,7 +6,7 @@ import type { GroundKind } from '../../../shared/ground';
 import { MATERIALS } from '../../../shared/catalogue';
 import type { PartTexture } from '../../../shared/types';
 import { drawLowPolyGround, drawLowPolyMaterial, drawLowPolyPart } from './lowpolyTextures';
-import { gouache, illustrative, lowPoly, style, styleKey, tone } from './style';
+import { lowPoly, style, styleKey, tone } from './style';
 
 function rng(seed: number) {
   let s = seed >>> 0 || 1;
@@ -374,10 +374,6 @@ function drawPart(kind: PartTexture, c: string, c2: string): HTMLCanvasElement {
     }
     case 'wood': {
       x.fillStyle = '#f2f2f2'; x.fillRect(0, 0, S, S);
-      if (gouache()) {
-        brushStrokes(x, S, r, 'grain', 0.32);
-        break;
-      }
       for (let i = 0; i < 14; i++) {
         const y0 = r() * S;
         x.strokeStyle = `rgba(90,60,30,${0.08 + r() * 0.1})`;
@@ -460,11 +456,6 @@ function drawPart(kind: PartTexture, c: string, c2: string): HTMLCanvasElement {
     }
     case 'leaf': {
       x.fillStyle = '#f0f0f0'; x.fillRect(0, 0, S, S);
-      if (gouache()) {
-        brushStrokes(x, S, r, 'dab', 0.19);
-        brushStrokes(x, S, r, 'wash', 0.11);
-        break;
-      }
       x.strokeStyle = 'rgba(255,255,255,0.9)'; x.lineWidth = 3;
       x.beginPath(); x.moveTo(S / 2, 0); x.lineTo(S / 2, S); x.stroke();
       x.strokeStyle = 'rgba(0,0,0,0.12)'; x.lineWidth = 2;
@@ -506,9 +497,6 @@ function drawPart(kind: PartTexture, c: string, c2: string): HTMLCanvasElement {
       break;
     }
   }
-  if (gouache() && ['fabric', 'weave', 'knit', 'stripe', 'plaid', 'squiggle'].includes(kind)) {
-    brushStrokes(x, S, r, 'grain', 0.17);
-  }
   return cv;
 }
 
@@ -530,12 +518,6 @@ function chips(x: CanvasRenderingContext2D, S: number, r: () => number, colours:
 // ---------------------------------------------------------------- room materials
 
 const matCache = new Map<string, HTMLCanvasElement>();
-const roomPigments: Record<string, string[]> = {
-  'oak-planks': ['#b77a45', '#a7693b', '#c5894c'],
-  'buttermilk-plaster': ['#ead9b4', '#b99465', '#f5e5c0'],
-  'sage-limewash': ['#83a381', '#587a68', '#aec099'],
-  'checker-lino': ['#e8d8b8', '#518899'],
-};
 
 /** Canvas for a floor or wall material. Floors cover 2×2 tiles, walls 1×1 units. */
 export function materialCanvas(id: string): HTMLCanvasElement {
@@ -550,11 +532,10 @@ export function materialCanvas(id: string): HTMLCanvasElement {
   const S = 256;
   const [c, x] = canvas(S);
   const r = rng(id.length * 131 + id.charCodeAt(0) * 7);
-  const colors = (illustrative() && roomPigments[id]) || shown;
-  const [a, b = a, d = a] = colors;
+  const [a, b = a, d = a] = shown;
   switch (m.pattern) {
     case 'planks': {
-      const rows = 5, h = S / rows, painted = gouache();
+      const rows = 5, h = S / rows;
       for (let j = 0; j < rows; j++) {
         let px = -r() * 160;
         while (px < S) {
@@ -562,20 +543,10 @@ export function materialCanvas(id: string): HTMLCanvasElement {
           const base = [a, b, d][Math.floor(r() * 3)];
           x.fillStyle = base;
           x.fillRect(px, j * h, len, h);
-          if (painted) {
-            for (let k = 0; k < 5; k++) {
-              x.fillStyle = shade(base, k % 2 ? 0.045 : -0.045);
-              const w = len * (0.18 + r() * 0.43);
-              const sx = px + 8 + r() * (len - w - 16);
-              const sy = j * h + 6 + r() * (h - 17);
-              paintStroke(x, sx, sy, w, 2 + r() * 5, (r() - 0.5) * 5);
-            }
-          } else {
-            for (let k = 0; k < 4; k++) {
-              x.strokeStyle = `rgba(80,50,20,${0.06 + r() * 0.06})`; x.lineWidth = 1;
-              const y = j * h + 3 + r() * (h - 6);
-              x.beginPath(); x.moveTo(px, y); x.bezierCurveTo(px + len / 3, y + 2, px + len * 0.6, y - 2, px + len, y); x.stroke();
-            }
+          for (let k = 0; k < 4; k++) {
+            x.strokeStyle = `rgba(80,50,20,${0.06 + r() * 0.06})`; x.lineWidth = 1;
+            const y = j * h + 3 + r() * (h - 6);
+            x.beginPath(); x.moveTo(px, y); x.bezierCurveTo(px + len / 3, y + 2, px + len * 0.6, y - 2, px + len, y); x.stroke();
           }
           x.fillStyle = 'rgba(70,40,20,0.16)'; x.fillRect(px, j * h, 2, h);
           px += len;
@@ -622,10 +593,6 @@ export function materialCanvas(id: string): HTMLCanvasElement {
     }
     case 'plaster': {
       x.fillStyle = a; x.fillRect(0, 0, S, S);
-      if (gouache()) {
-        brushStrokes(x, S, r, 'wash', 0.28, [b, d]);
-        break;
-      }
       for (let i = 0; i < 60; i++) {
         const g = x.createRadialGradient(r() * S, r() * S, 0, r() * S, r() * S, 30 + r() * 50);
         g.addColorStop(0, b + '66'); g.addColorStop(1, b + '00');
@@ -716,7 +683,8 @@ export function blobTexture(): THREE.Texture {
   if (blob) return blob;
   const [c, x] = canvas(128);
   const g = x.createRadialGradient(64, 64, 0, 64, 64, 64);
-  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.55, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  // Three.js reads the green channel of an alpha map, so draw an opaque greyscale mask.
+  g.addColorStop(0, '#ffffff'); g.addColorStop(0.55, '#8c8c8c'); g.addColorStop(1, '#000000');
   x.fillStyle = g; x.fillRect(0, 0, 128, 128);
   blob = new THREE.CanvasTexture(c);
   return blob;
@@ -728,7 +696,7 @@ export function edgeTexture(): THREE.Texture {
   if (edge) return edge;
   const [c, x] = canvas(4, 64);
   const g = x.createLinearGradient(0, 0, 0, 64);
-  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.4, 'rgba(255,255,255,0.35)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  g.addColorStop(0, '#ffffff'); g.addColorStop(0.4, '#595959'); g.addColorStop(1, '#000000');
   x.fillStyle = g; x.fillRect(0, 0, 4, 64);
   edge = new THREE.CanvasTexture(c);
   return edge;
@@ -753,10 +721,8 @@ const groundCache = new Map<string, THREE.Texture>();
 /** Outdoor surfaces: one recipe per kind in shared/ground.ts's GROUND table. Each canvas
  *  covers 2×2 tiles, like floors. */
 export function groundTexture(kind: GroundKind): THREE.Texture {
-  const vibrant = illustrative();
-  const painted = gouache();
-  const low = !vibrant && lowPoly();
-  const key = vibrant ? `${kind}|illustrative` : low ? `${kind}|lp|${style.grain}` : kind;
+  const low = lowPoly();
+  const key = low ? `${kind}|lp|${style.grain}` : kind;
   let t = groundCache.get(key);
   if (t) return t;
   const lowCanvas = low ? drawLowPolyGround(kind) : null;
@@ -770,8 +736,8 @@ export function groundTexture(kind: GroundKind): THREE.Texture {
   const r = rng(kind.charCodeAt(0) * 977);
   switch (kind) {
     case 'g': { // grass
-      const grass = vibrant ? '#739d47' : '#a3c785';
-      const patches = vibrant ? ['#a6b858aa', '#52804baa'] : ['#b2d394aa', '#93bb76aa'];
+      const grass = '#a3c785';
+      const patches = ['#b2d394aa', '#93bb76aa'];
       x.fillStyle = grass; x.fillRect(0, 0, S, S);
       for (let i = 0; i < 40; i++) {
         const g = x.createRadialGradient(r() * S, r() * S, 0, r() * S, r() * S, 20 + r() * 40);
@@ -779,11 +745,7 @@ export function groundTexture(kind: GroundKind): THREE.Texture {
         g.addColorStop(1, grass + '00');
         x.fillStyle = g; x.fillRect(0, 0, S, S);
       }
-      if (painted) {
-        brushStrokes(x, S, r, 'wash', 0.23, ['#3b794b', '#a6ad49', '#b9bd61']);
-        brushStrokes(x, S, r, 'dab', 0.46, ['#577c39', '#9baa4e', '#afba62']);
-      }
-      for (let i = 0; i < (painted ? 140 : 900); i++) {
+      for (let i = 0; i < 900; i++) {
         const px = r() * S, py = r() * S, len = 3 + r() * 5;
         x.strokeStyle = r() < 0.5 ? 'rgba(70,120,50,0.28)' : 'rgba(220,240,190,0.3)';
         x.lineWidth = 1.2;
@@ -813,7 +775,7 @@ export function groundTexture(kind: GroundKind): THREE.Texture {
     case 'd': { // decking: weathered boards with gaps and nail heads, for roofs and balconies
       const n = 6, s = S / n;
       x.fillStyle = '#7a5a40'; x.fillRect(0, 0, S, S);
-      const boards = vibrant ? ['#b07a4f', '#a26f47', '#bb8758', '#9c6943'] : ['#c99b72', '#bd8f66', '#d3a77e', '#b88a62'];
+      const boards = ['#c99b72', '#bd8f66', '#d3a77e', '#b88a62'];
       for (let j = 0; j < n; j++) {
         // Each row of boards breaks at a different point, like real decking.
         const cut = r() * S;
@@ -829,7 +791,6 @@ export function groundTexture(kind: GroundKind): THREE.Texture {
           for (const nx of [x0 + 6, x1 - 6]) for (const ny of [j * s + 7, j * s + s - 7]) { x.beginPath(); x.arc(nx, ny, 1.4, 0, 7); x.fill(); }
         }
       }
-      if (painted) brushStrokes(x, S, r, 'wash', 0.18, ['#9c6943', '#c99b72']);
       noise(x, S, S, 900, r, 0.04);
       break;
     }
@@ -840,32 +801,23 @@ export function groundTexture(kind: GroundKind): THREE.Texture {
       break;
     }
     case 'b': { // planting bed: dark soil with low leaves and flowers
-      x.fillStyle = vibrant ? '#73503a' : '#8f6a4e'; x.fillRect(0, 0, S, S);
+      x.fillStyle = '#8f6a4e'; x.fillRect(0, 0, S, S);
       noise(x, S, S, 1600, r, 0.08);
-      const leaves = vibrant ? ['#558d41', '#356d49'] : ['#86b56f', '#6e9f5f'];
+      const leaves = ['#86b56f', '#6e9f5f'];
       for (let i = 0; i < 70; i++) {
         x.fillStyle = leaves[r() < 0.5 ? 0 : 1];
         x.beginPath(); x.ellipse(r() * S, r() * S, 7 + r() * 8, 4 + r() * 4, r() * 3, 0, 7); x.fill();
       }
-      if (painted) brushStrokes(x, S, r, 'dab', 0.65, ['#4f843b', '#3e7244', '#719a47']);
-      const flowers = vibrant ? ['#d75638', '#e6b12e', '#8963c4', '#d778a3', '#f5e5b1'] : ['#ec9a86', '#f6d88a', '#c8b5e6', '#f2bcc4', '#fbf7f1'];
-      for (let i = 0; i < (painted ? 15 : 40); i++) {
+      const flowers = ['#ec9a86', '#f6d88a', '#c8b5e6', '#f2bcc4', '#fbf7f1'];
+      for (let i = 0; i < 40; i++) {
         x.fillStyle = flowers[Math.floor(r() * flowers.length)];
-        if (painted) {
-          const px = 16 + r() * (S - 42), py = 16 + r() * (S - 32);
-          for (let k = 0; k < 5; k++) {
-            paintStroke(x, px + (r() - 0.5) * 22, py + (r() - 0.5) * 19, 6 + r() * 8, 3 + r() * 3, (r() - 0.5) * 8);
-          }
-        } else {
-          x.beginPath(); x.arc(r() * S, r() * S, 3 + r() * 2.5, 0, 7); x.fill();
-        }
+        x.beginPath(); x.arc(r() * S, r() * S, 3 + r() * 2.5, 0, 7); x.fill();
       }
       break;
     }
     case 'w': // pond
     case 'o': { // stepping stones: the same water; the stones are meshes (World.buildSteppingStones)
-      x.fillStyle = vibrant ? '#398197' : '#86bfd2'; x.fillRect(0, 0, S, S);
-      if (painted) brushStrokes(x, S, r, 'wash', 0.35, ['#1f5c82', '#479e9c', '#5fa8aa']);
+      x.fillStyle = '#86bfd2'; x.fillRect(0, 0, S, S);
       for (let i = 0; i < 26; i++) {
         x.strokeStyle = `rgba(255,255,255,${0.15 + r() * 0.2})`; x.lineWidth = 2;
         const px = r() * S, py = r() * S, w = 14 + r() * 26;
@@ -874,21 +826,21 @@ export function groundTexture(kind: GroundKind): THREE.Texture {
       break;
     }
     case 'f': { // wildflower meadow: longer, tussocky grass thick with flowers
-      const grass = vibrant ? '#6f9a45' : '#9cc27e';
+      const grass = '#9cc27e';
       x.fillStyle = grass; x.fillRect(0, 0, S, S);
       for (let i = 0; i < 30; i++) {
         const g = x.createRadialGradient(r() * S, r() * S, 0, r() * S, r() * S, 16 + r() * 34);
-        g.addColorStop(0, vibrant ? '#4f7f40aa' : '#86b06aaa');
+        g.addColorStop(0, '#86b06aaa');
         g.addColorStop(1, grass + '00');
         x.fillStyle = g; x.fillRect(0, 0, S, S);
       }
-      for (let i = 0; i < (painted ? 160 : 700); i++) {
+      for (let i = 0; i < 700; i++) {
         const px = r() * S, py = r() * S, len = 5 + r() * 7;
         x.strokeStyle = r() < 0.5 ? 'rgba(60,110,45,0.3)' : 'rgba(215,235,180,0.32)';
         x.lineWidth = 1.3;
         x.beginPath(); x.moveTo(px, py); x.lineTo(px + (r() - 0.5) * 4, py - len); x.stroke();
       }
-      const flowers = vibrant ? ['#f5e5b1', '#e6b12e', '#d778a3', '#8963c4', '#d75638', '#ffffff'] : ['#fbf7f1', '#f6d88a', '#f2bcc4', '#c8b5e6', '#ec9a86', '#ffffff'];
+      const flowers = ['#fbf7f1', '#f6d88a', '#f2bcc4', '#c8b5e6', '#ec9a86', '#ffffff'];
       for (let i = 0; i < 90; i++) {
         const px = r() * S, py = r() * S, rad = 2 + r() * 2.2;
         x.fillStyle = flowers[Math.floor(r() * flowers.length)];
@@ -898,9 +850,9 @@ export function groundTexture(kind: GroundKind): THREE.Texture {
       break;
     }
     case 'a': { // sand: pale, rippled by the wind, with a few shells
-      x.fillStyle = vibrant ? '#e2c48a' : '#f0dcb4'; x.fillRect(0, 0, S, S);
+      x.fillStyle = '#f0dcb4'; x.fillRect(0, 0, S, S);
       noise(x, S, S, 2600, r, 0.07);
-      x.strokeStyle = vibrant ? 'rgba(170,130,70,0.22)' : 'rgba(190,160,110,0.2)'; x.lineWidth = 2;
+      x.strokeStyle = 'rgba(190,160,110,0.2)'; x.lineWidth = 2;
       for (let i = 0; i < 18; i++) {
         const py = r() * S, amp = 3 + r() * 4, ph = r() * 6;
         x.beginPath();
@@ -914,8 +866,8 @@ export function groundTexture(kind: GroundKind): THREE.Texture {
       break;
     }
     case 'p': { // flagstones: big irregular slabs with mossy joints
-      x.fillStyle = vibrant ? '#7f8a6a' : '#a9b293'; x.fillRect(0, 0, S, S);
-      const slabs = vibrant ? ['#b7b0a3', '#a9a294', '#c3bcae', '#9e978a'] : ['#d6d0c4', '#cbc4b6', '#e0dacf', '#c2bbad'];
+      x.fillStyle = '#a9b293'; x.fillRect(0, 0, S, S);
+      const slabs = ['#d6d0c4', '#cbc4b6', '#e0dacf', '#c2bbad'];
       const n = 3, s = S / n;
       for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
         const ox = (j % 2) * s * 0.4;
@@ -928,18 +880,18 @@ export function groundTexture(kind: GroundKind): THREE.Texture {
       break;
     }
     case 'e': { // dirt path: packed earth with ruts and pebbles
-      x.fillStyle = vibrant ? '#a07650' : '#c4a07a'; x.fillRect(0, 0, S, S);
+      x.fillStyle = '#c4a07a'; x.fillRect(0, 0, S, S);
       noise(x, S, S, 2200, r, 0.08);
-      x.strokeStyle = vibrant ? 'rgba(90,60,35,0.18)' : 'rgba(120,90,60,0.16)'; x.lineWidth = 5;
+      x.strokeStyle = 'rgba(120,90,60,0.16)'; x.lineWidth = 5;
       for (const y0 of [S * 0.33, S * 0.66]) { x.beginPath(); x.moveTo(0, y0); x.bezierCurveTo(S * 0.3, y0 + 6, S * 0.7, y0 - 6, S, y0); x.stroke(); }
-      chips(x, S, r, vibrant ? ['#8a6544', '#b8946a', '#7a5a3e'] : ['#ad8a64', '#d6b892', '#9c7b58'], 160, 1.5, 3.5);
+      chips(x, S, r, ['#ad8a64', '#d6b892', '#9c7b58'], 160, 1.5, 3.5);
       break;
     }
     case 't': { // vegetable patch: dark soil in rows, with leafy crops along each row
-      x.fillStyle = vibrant ? '#5f402c' : '#7d5a40'; x.fillRect(0, 0, S, S);
+      x.fillStyle = '#7d5a40'; x.fillRect(0, 0, S, S);
       noise(x, S, S, 1600, r, 0.08);
       const rows = 4, s = S / rows;
-      const leaves = vibrant ? ['#4f8a3c', '#6aa04a', '#3f7a44'] : ['#7fb366', '#9cc77f', '#6aa35f'];
+      const leaves = ['#7fb366', '#9cc77f', '#6aa35f'];
       for (let j = 0; j < rows; j++) {
         x.fillStyle = 'rgba(40,25,15,0.25)'; x.fillRect(0, j * s + s * 0.78, S, s * 0.16);
         for (let px = 10; px < S; px += 22) {
@@ -964,34 +916,24 @@ export function groundTexture(kind: GroundKind): THREE.Texture {
   return t;
 }
 
-const facadeCache = new Map<boolean, THREE.Texture>();
+let facade: THREE.Texture | null = null;
 /** The building's outer brick, for the Court's walls (1×1 world units per canvas). */
 export function facadeTexture(): THREE.Texture {
-  const vibrant = illustrative();
-  const painted = gouache();
-  const cached = facadeCache.get(vibrant);
-  if (cached) return cached;
+  if (facade) return facade;
   const S = 256;
   const [c, x] = canvas(S);
   const r = rng(4242);
-  x.fillStyle = vibrant ? '#bca382' : '#f0dfca'; x.fillRect(0, 0, S, S);
-  const bricks = vibrant ? ['#a8533b', '#b86446', '#c4714c', '#994a3a'] : ['#e3a98a', '#dc9c7d', '#e8b496', '#d8977a'];
+  x.fillStyle = '#f0dfca'; x.fillRect(0, 0, S, S);
+  const bricks = ['#e3a98a', '#dc9c7d', '#e8b496', '#d8977a'];
   const rows = 8, h = S / rows, w = S / 4;
   for (let j = 0; j < rows; j++) for (let i = -1; i < 5; i++) {
     const brick = bricks[Math.floor(r() * bricks.length)];
     const bx = i * w + (j % 2) * w / 2 + 2, by = j * h + 2;
     x.fillStyle = brick;
     roundRect(x, bx, by, w - 4, h - 4, 3); x.fill();
-    if (painted) {
-      x.fillStyle = shade(brick, 0.055);
-      paintStroke(x, bx + 5 + r() * 8, by + 5 + r() * 8, 25 + r() * 19, 5 + r() * 4, (r() - 0.5) * 5);
-      x.fillStyle = shade(brick, -0.045);
-      paintStroke(x, bx + 9 + r() * 15, by + 18, 16 + r() * 18, 3 + r() * 3, (r() - 0.5) * 4);
-    }
   }
-  noise(x, S, S, painted ? 450 : 1400, r, 0.04);
-  const facade = toTexture(c);
-  facadeCache.set(vibrant, facade);
+  noise(x, S, S, 1400, r, 0.04);
+  facade = toTexture(c);
   return facade;
 }
 
