@@ -196,6 +196,7 @@ Personality quizzes live in `shared/personas/` and trivia in `server/data/trivia
 - Personality answers describe behaviour, not the result's imagery: no snow in the Winter answer. Every option is a fair pick, with no obviously better answer.
 - Trivia is pub-quiz hard, with believable wrong answers and checked facts.
 - Run the review steps in section 4d before handing a quiz over.
+- List every new quiz in the plans before handing it over: a row with its quality and rewards ratings in section 2 of `docs/plan-quizzes.md` (or its trivia table), and its keepsakes in `docs/plan-quiz-rewards.md`. Update the counts at the top of both. A quiz that isn't listed hasn't been reviewed.
 
 Outcome IDs are permanent. If a quiz feeds Kiki & Bouba or Wordcel vs Shape Rotator (`shared/quizCombinations.ts`), check the vote table in section 3 of the plan whenever an outcome's meaning changes.
 

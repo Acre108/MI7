@@ -1,6 +1,6 @@
 # Plan: backdrops
 
-**Status:** milestones 1–4 are built: balconies in every place have their backdrop, every home has an address, and moving house gives a fresh balcony. Milestone 5 (the Roof Terrace, the Court and Willow Lane) is still to do.
+**Status:** built in full. Milestones 1–4 gave balconies in every place their backdrop and every home an address, and moving house gives a fresh balcony. Milestone 5 (the Roof Terrace, the Court and Willow Lane) was built through [plan-outdoor-backdrops.md](plan-outdoor-backdrops.md), now closed.
 
 Where the build differs from the plan, the text below has been updated. The main differences:
 - The camera looks along the diagonals, so the next bays along never hide the balcony. Only the north and south sides drop (§2).
@@ -107,7 +107,7 @@ The diorama stays crisp, and the shallow-focus look strengthens the miniature, t
 **Where the backdrop meets the room.**
 - The blur is smallest there.
 - The terrace's wall takes its building's look (`Backdrop.facadeLook`): its brick or render, in the building's colour.
-- The backdrop's materials get the same painted light as the room (`render/illustrative.ts`), so the wall and facade match in colour.
+- The backdrop copies the room’s sky fill and directional light so the wall and façade read under the same light.
 - **Depth.** After the blurred colour goes down, your row (the building, the podium and the neighbours' terraces) is drawn again into the screen's depth buffer only, sharp and full size (`Backdrop.occlude`). The room is then drawn against that depth, so where a neighbour's railing stands in front of your terrace, the railing wins.
 
 **Details that matter:**
@@ -198,7 +198,7 @@ Each house has a glazed door out to its terrace (`balconyDoor` on the shape), an
 2. ✅ **`city-street` in full.** Facade bays, the neighbours' balconies, the street, the opposite row and the rows behind, with night windows, rain, snow, fog and seasons.
 3. ✅ **Addresses and the other balcony backdrops.** Every home resolves to its backdrop and has an address. Moving house gives a fresh balcony.
 4. ✅ **Street life.**
-5. **Other outdoor rooms.** Not started. Planned in full in [plan-outdoor-backdrops.md](plan-outdoor-backdrops.md).
+5. ✅ **Other outdoor rooms.** Built through [plan-outdoor-backdrops.md](plan-outdoor-backdrops.md). The first thinking for each:
    - **Roof Terrace:** neighbouring roofs, chimney pots and water tanks at the same height, glimpses down into street canyons, and the skyline.
    - **The Court:** the block's other wings rising beyond the hedge, with windows facing in. The south and east wings drop on the camera's side.
    - **Willow Lane:** fields, trees and hills beyond the lane. It's sized to the follow camera's full range.

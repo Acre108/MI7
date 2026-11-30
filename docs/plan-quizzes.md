@@ -1,7 +1,7 @@
 # Plan: quiz quality and rewards
 
-**Status:** audited on 28 November 2026. The same day, the quality pass rewrote Four Letters, Nine Points, Season, Element and Houseplant, tidied Which Set, Big Five, Work Compass, Four Styles and Four Humours, and replaced four trivia quizzes' questions. Personality answers now show in a random order. The new quality ratings below are the author's own and still need a playtest. All personality results have their planned keepsakes.
-**Scope:** all 16 personality quizzes (`shared/personas/`), the 5 trivia quizzes (`server/data/trivia/`) and the two quiz combinations (`shared/quizCombinations.ts`).
+**Status:** audited on 28 November 2026. The same day, the quality pass rewrote Four Letters, Nine Points, Season, Element and Houseplant, tidied Which Set, Big Five, Work Compass, Four Styles and Four Humours, and replaced four trivia quizzes' questions. Personality answers now show in a random order. The new quality ratings below are the author's own and still need a playtest. All personality results have their planned keepsakes. A 17th quiz, Whose Rules?, went in on 29 November without being listed here; it was added and rated on 30 November, and needs tidying (step 10).
+**Scope:** all 17 personality quizzes (`shared/personas/`), the 5 trivia quizzes (`server/data/trivia/`) and the two quiz combinations (`shared/quizCombinations.ts`).
 
 Each quiz gets two separate ratings, because a quiz can be well written and pay nothing, or pay well and be dull:
 
@@ -45,6 +45,7 @@ Every personality quiz pays `PERSONA_FIRST_REWARD` pebbles the first time it's t
 | **Lark or Owl** | — | 🟢 | It can't hide what it measures, and doesn't need to: the answer really is the question. | 🟢 | All 3 results earn a garment. |
 | **Social Battery** | — | 🟢 | Same as Lark or Owl. "Find the cat" sets the tone. | 🟢 | All 3 results earn a garment. |
 | **Market Day** | — | 🟢 | Indirect and charming: the results come from what catches your eye. | 🟢 | All 3 results earn a finish. |
+| **Whose Rules?** (`kegan`) | — | 🟠 | Inspired by Kegan's stages of adult development. Specific adult situations, often "same action, different reason" (turning down a promotion), and balanced: all four results in all eight questions. But it fails the fair-pick test. The results are numbered Stage 2 to Stage 5, so they read as a ladder; the Bridge's answers sound like the wise ones ("Secretly delighted. There's always more of me I can't see"); and some Dealmaker answers are embarrassing to pick ("Follow it whenever someone's checking"). The cover test is borderline: each result keeps one recognisable voice. See step 10. | 🟢 | All 4 results earn a finish. |
 | **Star Sign** | — | — | No questions: it reads your birthday. | 🟢 | All 12 results earn one furniture piece and three garments each. |
 
 ### Trivia quizzes
@@ -132,6 +133,7 @@ Run all of these before handing over a quiz:
 - **Fair-pick test:** for each question, ask "would anyone be embarrassed to pick this?" If yes, rewrite it.
 - **Balance check:** count how often each outcome appears. Every outcome should appear equally often.
 - **Combination check:** if the quiz feeds a combination, confirm the vote table in section 3 still makes sense.
+- **List it:** give a new quiz its row and ratings in section 2, and its keepsakes in [plan-quiz-rewards.md](plan-quiz-rewards.md). Update the counts at the top of both plans.
 - Run `npm test`.
 
 ---
@@ -153,6 +155,11 @@ Each step lists the quality work first, then the reward work.
    - Check that results spread across the outcomes rather than piling onto one.
 8. ~~**Finish the remaining 🟠 quality items.**~~ Done: Big Five, Four Styles and Four Humours are now 🟢.
 9. **Personality keepsakes:** implemented. See [plan-quiz-rewards.md](plan-quiz-rewards.md) for the catalogue and pending visual review.
+10. **Tidy Whose Rules?** Keep the outcome IDs; it feeds no combination, so names and blurbs can change freely.
+    - Drop the stage numbers from the result names, or say plainly that no stage is better. A developmental ladder makes the top rung the right answer.
+    - Rewrite the Dealmaker answers so a decent person would happily own them: practical and fair, not rule-dodging ("whenever someone's checking", "the one who signs off my appraisal").
+    - Make the Bridge's answers as plain as the others, so curiosity isn't the flattering choice.
+    - Then run the 4d review and move it to 🟢.
 
 **Also built:** personality answers now show in a random order (`client/src/games/persona.ts`), so an outcome never sits in the same place. Before this, Four Letters always put E, S, T and J first. Scale questions set `ordered: true` to keep their order, as `agree()` does.
 

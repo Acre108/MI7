@@ -1,6 +1,6 @@
 # Plan: homes, corridors and gardens
 
-**Status:** all built and tested (§7), with two follow-ups since: the starter studio is gone, and flats are on every floor. Not yet committed.
+**Status:** all built and tested (§7), with two follow-ups since: the starter studio is gone, and flats are on every floor. Shared streets outside houses were decided on 30 November (open questions).
 
 Where the build differs from the plan:
 - **No shape versions.** `fitLayout` places every saved piece again whenever a room loads, and returns what no longer fits. It's cheap, and it catches every kind of change, so there's nothing to version (§5.3).

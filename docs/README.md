@@ -2,21 +2,24 @@
 
 Pebble Court's design plans, what state each one is in, and the decisions still open. Update this page, and the date, when a plan's status changes.
 
-Last updated 29 November 2026 with the regional shop rollout.
+Last updated 30 November 2026: the backdrop plans are closed, Whose Rules? is listed, and the table games, Werewolf and palette plans are added.
 
 | Plan | Status | Still to do |
 | --- | --- | --- |
 | [Catalogue and shops across the region](plan-catalogue-shops.md) | Implemented | Check the new streets and catalogue-to-shop flow from all four views, with mouse, touch and keyboard. |
 | [Kudos and the work stand](plan-kudos.md) | Implemented | Playtest the weekly allowance, gift limit and first earned reward. |
 | [Pixel Paint](plan-pixel-art.md) | Implemented | Playtest the time to display a framed picture or a repeating rug tile on mouse and touch. |
+| [Games at the Common Room table](plan-table-games.md) | Reversi and Go built (Go with dead-stone marking, agreement and resuming): set out on any tagged table, saved across restarts, with a two-minute reconnect grace and a keepsake for the first win | Chess, then Dots and Boxes, then Halma (the plan's build order). |
+| [Werewolf](plan-werewolf.md) | Steps 1–5 built: evening and slow games, staging in the room, and the post, which now also carries letters between players, postcards and the Pinboard | Step 6 (more roles, push or email, very slow days), the noticeboard piece, a clickable doormat stack, and running games on the "where to?" panel. |
+| [The Lamplight & Plum palette](plan-palette.md) | Built. It's the only palette; the pastel switch is gone | Nothing |
 | [Content expansion](plan-content-expansion.md) | Done and reviewed. A real pre-expansion save is now a test fixture | Nothing |
 | [Weather and outdoor areas](plan-weather.md) | Built in full, with the Roof Terrace and balconies | Nothing. The open questions on seasons and gameplay are listed below. |
-| [Personality quiz rewards](plan-quiz-rewards.md) | Started: 4 of 88 rewards. Rule settled: pebbles on the first take, the keepsake follows the latest result (checked again at every sign-in), retakes are weekly | The rest of the furniture keepsakes (35 planned), clothing (26) and finishes (27). |
-| [Quiz quality and rewards](plan-quizzes.md) | Quality pass done: 10 personality quizzes rewritten or tidied, 4 trivia quizzes rewritten, answers shuffled. Ratings in sections 2–3, style guide for agents in section 4 | Playtest the rewrites. Finish partial rewards (Four Humours, Conflict Style, Kiki & Bouba). Decide the Wordcel/S-N question |
-| [Backdrops](plan-backdrops.md) | Milestones 1–4 built: every balcony looks out on its place's street, out of focus, from its home's own address. Moving house gives a fresh balcony | Milestone 5: backdrops for the Roof Terrace, the Court and Willow Lane |
-| [Homes, corridors and gardens](plan-homes.md) | Built: flats either side of a shared corridor with a lift, houses with a garden or yard and stairs up, a Common Room in every place | Nothing. New players start in a city flat; flats are on floors 1–4 |
-| [Backdrops for the shared outdoor places](plan-outdoor-backdrops.md) | The Court and the Roof Terrace built: the Court in its block with the neighbours' real balconies round it, the Roof Terrace on the quay over the harbour | Willow Lane, after a plan of its own for the village's central space |
-| [Low-poly style](plan-low-poly-style.md) | Stage 1 built, awaiting review. Lighting mostly done | Stages 2–5: shared recipes, avatars and pets, public spaces, and each catalogue theme. Then lighting follow-ups and the release performance check. Its "Remaining items" section lists every item. |
+| [Personality quiz rewards](plan-quiz-rewards.md) | Built for all 17 quizzes: 179 reward items plus the four seasonal umbrellas. Rule settled: pebbles on the first take, the keepsake follows the latest result (checked again at every sign-in), retakes are weekly | The visual review: turn the furniture and outfits through all four views at normal play zoom. |
+| [Quiz quality and rewards](plan-quizzes.md) | Quality pass done: 10 personality quizzes rewritten or tidied, 4 trivia quizzes rewritten, answers shuffled, every result rewarded. Whose Rules? added and rated 🟠. Ratings in sections 2–3, style guide for agents in section 4 | Playtest the rewrites. Tidy Whose Rules? (step 10). Decide the Wordcel/S-N question |
+| [Backdrops](plan-backdrops.md) | Built in full: every balcony looks out on its place's street, out of focus, from its home's own address. Moving house gives a fresh balcony. The shared outdoor places are done through the plan below | Nothing. The open questions are listed below. |
+| [Homes, corridors and gardens](plan-homes.md) | Built: flats either side of a shared corridor with a lift, houses with a garden or yard and stairs up, a Common Room in every place | Shared streets outside houses (decided below). |
+| [Backdrops for the shared outdoor places](plan-outdoor-backdrops.md) | Closed. All three built: the Court in its block with the neighbours' real balconies round it, the Roof Terrace on the quay over the harbour, and Willow Lane | A back flat's view of the real Court (decided below). |
+| [Low-poly style](plan-low-poly-style.md) | Nearly all built: furniture, pets, garments, the avatar body and hair, every floor and wall material, every kind of outdoor ground, and lamp light. Classic stays the default | Review the rest of the catalogue from all four views. Convert the stepping stones, hedge and brick façade. The release performance check on a real device. Look again at the hairline, the checker floor and the disc rule. |
 
 ## Decisions waiting on you
 
@@ -28,6 +31,9 @@ Last updated 29 November 2026 with the regional shop rollout.
 - **Clothing colours:** should reward garments follow the player's chosen colours, or keep fixed signature colours?
 - **Trading or gifting:** would keepsakes ever be traded or given between players?
 
+**Quizzes**
+- **Wordcel vs Shape Rotator:** should Four Letters vote on S/N, as now, or on T/F?
+
 **Weather**
 - ~~Real seasons, or a faster game calendar?~~ Decided: real seasons, for the server's hemisphere, now visible in trees, grass and drifting petals and leaves (see the weather plan's open questions).
 - Should weather ever matter to gameplay? Snowmen are the first step: built together in the snow, dressed with unlocked clothes, and gone when it melts (see the weather plan). Whether to go further, such as skating on frozen ponds, is still open.
@@ -37,10 +43,18 @@ Last updated 29 November 2026 with the regional shop rollout.
 - When someone moves, should their balcony pieces go back to the inventory, or move with them? Built as planned: they go back, matching the home.
 - Should the neighbours' balconies show real neighbours' decorations? They have made-up ones for now.
 - Is the blur right? It's two numbers in `render/backdrop.ts`, easy to make softer or sharper.
+- ~~Should a back flat's balcony in Pebble Court's block look down into the real Court?~~ Decided: yes, with its layout and its people (see the outdoor backdrops plan, open question 5).
 
 **Homes**
 - ~~Corridors, visits, house balconies, the social space, room height, name plates~~ Decided and built (see the plan's open questions).
 - ~~The starter studio~~ Retired: everyone starts in a city flat in Pebble Court's block. Flats are on every floor.
+- ~~Shared streets outside houses~~ Decided: yes. A house's front door opens onto its street, shared by the houses on it (see the homes plan's open questions).
+
+**Werewolf** (defaults as built; say if any should change)
+- **Name and theme:** "Werewolf" everywhere for now. Places could re-skin it later with the same rules.
+- **Revealing roles when a player leaves:** on by default; the host can turn it off.
+- **The dead reading the wolves' chat:** off, so the dead can't tip off the living in a week-long game.
+- **Push or email when a letter arrives:** not built. It needs a consent screen, a way to stop and a privacy note.
 
 ## Ideas that span plans
 

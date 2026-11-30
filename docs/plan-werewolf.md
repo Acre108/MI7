@@ -143,7 +143,7 @@ Slow games tell people what happened by letter. Every home gets a letterbox, and
 - **Private by design.** A letter is addressed to one player and holds only what `viewFor` allows that player, worked out when it's sent. The seer's answer is in the seer's letter and nowhere else.
 - **Kept.** Letters are saved, marked read when opened, and kept until the player throws them away, or `POST_KEEP_DAYS` after the game ends.
 
-The post only reaches people inside the game. Opt-in web push or email ("a letter has arrived") could come later, but needs a consent screen, a way to stop and a privacy note, so it's a separate piece of work.
+Since then the post has grown beyond the game: players write letters and postcards to each other by name, and pin them to a Pinboard in their room (AGENTS.md, "Werewolf and the post"; `tests/post.test.ts`). Opt-in web push or email ("a letter has arrived") could come later, but needs a consent screen, a way to stop and a privacy note, so it's a separate piece of work.
 
 ## Rewards
 
@@ -155,12 +155,12 @@ The post only reaches people inside the game. Opt-in web push or email ("a lette
 
 - **`shared/werewolf.ts`**: rules constants, the `ROLES` table, `dealRoles(players, rng)`, and a pure engine: `step(game, event, now, rng) → game`. Events are `join`, `start`, `vote`, `act`, `say`, `tick`, `leave`, `quiet`. `act` is a night action in an evening game and an order in a slow one; both go through one `resolveNight(game, orders, rng)`, so the night's rules are written once. A slow game's dusk is `resolveVote` then `resolveNight`, with win checks after each. The engine never reads the clock or `Math.random` itself, so every game can be replayed in a test.
 - **`viewFor(game, userId)`** is the only function that turns a game into what a client sees. It strips every role, wolf message and night choice the viewer isn't entitled to. Nothing else sends game state.
-- **`server/minigames/werewolf.ts`**: a `WerewolfGames` class shaped like `BoardTables`. Games live in a `werewolf_games` table (JSON with a revision) and messages in `werewolf_messages`. Each change runs through `step`, is saved, then sent. Actions carry an action ID and the revision they expect, so a retry returns the same answer and a stale action gets a fresh snapshot.
+- **`server/werewolf.ts`**: a `WerewolfHall` class shaped like `BoardTables`. Games live in a `werewolf_games` table (JSON with a revision) and messages in `werewolf_messages`. Each change runs through `step`, is saved, then sent. Actions carry an action ID and the revision they expect, so a retry returns the same answer and a stale action gets a fresh snapshot.
 - **Deadlines** are absolute timestamps on the game. The server's once-a-second tick sends a `tick` to any game past its deadline. After a restart, overdue phases resolve in order, so a slow game whose server was down overnight catches up correctly.
 - **Protocol** (`shared/protocol.ts`): requests `werewolf.host`, `.join`, `.leave`, `.start`, `.vote`, `.act`, `.say`, `.view`, `.list`, `.end`; pushes `werewolf.state` (a per-viewer `viewFor`) and `werewolf.message`. Only "a game is running here" goes room-wide.
 - **The post** (`shared/post.ts`, `server/post.ts`): a `post` table (id, recipient, sender kind, subject, body as structured lines rather than free HTML, a link to the game, sent, read). Requests `post.list`, `post.read`, `post.discard`; a `post.arrived` push with the unread count. The engine returns the letters a step produces, and the server saves them in the same transaction as the game, so a restart can't lose or duplicate a dusk letter. The doormat stack is drawn by the world at the home's front door (`doorTile`), from the unread count in the snapshot.
 - **Listing**: `shared/minigames.ts` gets a party-game listing with a seat range, as the table-games plan describes for multi-seat games, and `card()` writes the rules text from the constants.
-- **Client**: `client/src/games/werewolf/` for the panel, registered in `client/src/games/registry.ts`, and a small staging layer in the world for night, vote tokens and faint figures.
+- **Client**: `client/src/games/werewolf.ts` for the panel, registered in `client/src/games/registry.ts`, and a small staging layer (`client/src/games/werewolfStage.ts`) for night, vote tokens and faint figures.
 - **Words** follow `docs/house-style.md`. The narrator is warm, a bit wry, and never gory: people are "taken in the night" and "sent packing" by the village. One in-joke per screen at most, and none on the role card, which has to be clear to a first-timer.
 
 ## Build order

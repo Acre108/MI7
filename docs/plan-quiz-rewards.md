@@ -1,15 +1,15 @@
 # Plan: a reward for every personality result
 
-**Status:** All 16 personality quizzes have their full set of rewards. Pebbles come with the first take, and the latest result determines the keepsakes. The Keepsakes catalogue shows furniture, clothing and finish swatches with their unlock requirements.
+**Status:** All 17 personality quizzes have their full set of rewards. Pebbles come with the first take, and the latest result determines the keepsakes. The Keepsakes catalogue shows furniture, clothing and finish swatches with their unlock requirements.
 
-**Visual review pending:** rotate the furniture and outfits from all four sides at normal play zoom. Use `/?showroom&sign=aries` for Star Sign or filter furniture with `/?showroom&quiz=nine-points`, `quiz=court-set`, `quiz=houseplant` or `quiz=guest`. The Court Set preview seats a model in the Rocking Chair. Automated checks cover furniture bounds in all three render styles, rewards for every saved outcome and the wardrobe slots.
-**Scope:** 16 personality quizzes, 91 possible results, 175 reward items plus the four seasonal umbrellas. Four Letters and Star Sign each award a bundle for every result: one furniture piece, one chest piece (`top`), one hat and one leg piece (`bottom`). The 63 results from the other quizzes each award one item, and each Which Season? result also earns an umbrella.
+**Visual review pending:** rotate the furniture and outfits from all four sides at normal play zoom. Use `/?showroom&sign=aries` for Star Sign or filter furniture with `/?showroom&quiz=nine-points`, `quiz=court-set`, `quiz=houseplant` or `quiz=guest`. The Court Set preview seats a model in the Rocking Chair. Automated checks cover furniture bounds in both render styles, rewards for every saved outcome and the wardrobe slots.
+**Scope:** 17 personality quizzes, 95 possible results, 179 reward items plus the four seasonal umbrellas. Four Letters and Star Sign each award a bundle for every result: one furniture piece, one chest piece (`top`), one hat and one leg piece (`bottom`). The 67 results from the other quizzes each award one item, and each Which Season? result also earns an umbrella.
 
 | Category | Quizzes | Rewards |
 | --- | --- | --- |
 | **Furniture** (anything placed in a room: floor, table-top or wall) | Four Letters, Star Sign, Nine Points, Which Set Are You?, Which Houseplant?, What Kind of Guest? | 50 |
 | **Clothing** (worn by avatars) | Four Letters, Star Sign, Which Season?, Four Humours, Lark or Owl, Social Battery | 98 |
-| **Materials** (finishes that restyle furniture parts and clothes) | Work Compass, The Big Five, Conflict Style, Your Element, Four Styles, Market Day | 27 |
+| **Materials** (finishes that restyle furniture parts and clothes) | Work Compass, The Big Five, Conflict Style, Your Element, Four Styles, Market Day, Whose Rules? | 31 |
 
 Four Letters and Star Sign get the most visible rewards: furniture for apartment visits and clothes for the Court. The furniture and three garments for each result share a silhouette, motif or palette. Each garment has its own wardrobe entry and can be worn on its own, with everyday clothes or with pieces from another quiz. Nine Points gets a series of distinctive floor lamps. Work Compass turns its trade motifs into finishes.
 
@@ -259,6 +259,14 @@ Each finish lists the part roles it fits. *Fabric* finishes also work on clothes
 | Long-Table Host | **Cherry Picnic Check** | fabric | Broad cherry and cream tablecloth checks |
 | Stall Maker | **Stallboard Pine** | wood | Pale pine planks with darker hinge marks |
 | Early Scout | **Lane Map Print** | fabric, hard | Sky-blue street lines and coral route marks |
+
+#### Whose Rules? (4, implemented)
+| Result | Finish | Roles | Look |
+| --- | --- | --- | --- |
+| Dealmaker | **Ledger Ruling** | fabric, hard | Cream ledger paper with a red ruled grid |
+| Team Player | **Club Colours** | fabric | Navy and gold club stripes |
+| Author | **Marbled Endpaper** | fabric, hard | Cream and slate-blue marbling, like a book's endpaper |
+| Bridge | **Crosscurrent Weave** | fabric, wood | Teal and amber threads crossing in a basket weave |
 
 ---
 

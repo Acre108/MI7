@@ -1,6 +1,6 @@
 # Plan: backdrops for the shared outdoor places
 
-**Status:** the Court and the Roof Terrace are built, with their doors (milestones 1, 2 and 4). Willow Lane is set aside for a plan of its own, as the heart of the village (§5). Not yet committed.
+**Status:** closed (30 November 2026). All three places are built: the Court and the Roof Terrace with their doors (milestones 1, 2 and 4), and Willow Lane, which was settled outside this plan (§5). One question is still open (5, a back flat's own view), and it's listed in the [plans index](README.md).
 
 Decided: the Court's walls are lowered to a storey; the Court's wings show the real neighbours' balconies; the harbour is south of the Roof Terrace.
 
@@ -9,6 +9,7 @@ Where the build differs from the plan:
 - **The wings' balconies are stacked**, four tiles deep, one per bay on every floor, with the floors above standing back behind them. A neighbour's balcony shows their own pieces where they put them.
 - **The Roof Terrace is on the south wing**, the one on the quay, not the north: from the north wing the harbour was eighty tiles off and out of reach of any pan. Now the quay and the water are just below the railing, and the yard is behind, down inside the block.
 - **Shared places refresh from the code** each time the server starts (their layout and address), since nobody owns them.
+- **Willow Lane didn't wait for a plan of its own.** Its backdrop is the `willow-lane` row in `BACKDROPS`, at `level: 'lane'`: two-storey rendered cottages with tiled roofs, the pavement and road, hedgerows, and woods in its windows' views. Both ends of the lane open onto it through a `threshold`, and the camera follows the player. Quay Market and Stoa Promenade reuse the same street (`streetShape` in `shared/village.ts`) with rows of their own.
 
 **Scope:** the out-of-focus scenery round the three shared outdoor places: the Court, the Roof Terrace and Willow Lane. Balconies and gardens already have theirs. The Lantern House, Common Rooms and corridors are indoors, and their windows already paint a view.
 
@@ -87,9 +88,9 @@ On top of the block, five storeys up, reached by the stair tower.
 
 ---
 
-## 5. Willow Lane (set aside)
+## 5. Willow Lane (built)
 
-Willow Lane is the heart of its village, so it needs a plan of its own for how it becomes that central space; its backdrop will follow from that plan. What's below is the first thinking.
+Built outside this plan: what went in is described at the top. What's below is the first thinking, kept for the record.
 
 Dunbar's high street, a market town lane 48 tiles long with shops along the north side.
 
@@ -125,7 +126,7 @@ The HUD's "Up to the roof" and "Down to the Court" chips stay as shortcuts.
 
 1. ✅ **The Court.** East and west cuts, wings turned into place, the four wings round the yard with their balconies and the real neighbours', the wall height.
 2. ✅ **The Roof Terrace.** The roof level, the roofscape, the drop to the quay and the yard, the harbour.
-3. **Willow Lane.** Set aside for its own plan (§5).
+3. ✅ **Willow Lane.** Settled outside this plan (§5).
 4. ✅ **Doors.** The Court's and the roof's doors open the "where to?" panel, with the block's floors.
 
 Each ends with the four-view check (AGENTS.md) by day and night, in rain and snow, and on a phone-shaped screen.
@@ -150,5 +151,5 @@ Each ends with the four-view check (AGENTS.md) by day and night, in rain and sno
 1. ~~The Court's walls~~ Lowered to 6 rows, a storey.
 2. ~~Real neighbours~~ Yes: the Court's wings show the back-flat residents' balconies as they've set them out. They're sent once, when you come into the Court; a change on a balcony shows next time.
 3. ~~The harbour~~ South of the Roof Terrace, which moved to the south wing so it's in reach.
-4. **Willow Lane** waits for its own plan, as the village's central space.
+4. ~~Willow Lane~~ Settled outside this plan (§5).
 5. **A back flat's own view.** The starter block's back flats look down into a generic courtyard (`city-court`), not the actual Court. Should their balconies show the real Court, its layout and its people?
