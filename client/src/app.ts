@@ -27,6 +27,7 @@ export const app = {
       if (snap.weather) state.setWeather(snap.weather);
       state.links = snap.links ?? [];
       state.neighbours = snap.neighbours ?? [];
+      state.court = snap.court ?? null;
       state.editingLocation = editLocation;
       state.setRoom(snap.room, snap.occupants);
       state.setBoardGames(snap.boardGames ?? []);

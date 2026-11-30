@@ -2,7 +2,7 @@
 
 Pebble Court's design plans, what state each one is in, and the decisions still open. Update this page, and the date, when a plan's status changes.
 
-Last updated 30 November 2026: the backdrop plans are closed, Whose Rules? is listed, and the table games, Werewolf and palette plans are added.
+Last updated 30 November 2026: the backdrop plans are closed, Whose Rules? is listed, the table games, Werewolf and palette plans are added. Back flats over the Court now look down into it, and a terraced house's balcony and garden show the front and back of the same house. Shared streets outside houses were tried and dropped.
 
 | Plan | Status | Still to do |
 | --- | --- | --- |
@@ -17,8 +17,8 @@ Last updated 30 November 2026: the backdrop plans are closed, Whose Rules? is li
 | [Personality quiz rewards](plan-quiz-rewards.md) | Built for all 17 quizzes: 179 reward items plus the four seasonal umbrellas. Rule settled: pebbles on the first take, the keepsake follows the latest result (checked again at every sign-in), retakes are weekly | The visual review: turn the furniture and outfits through all four views at normal play zoom. |
 | [Quiz quality and rewards](plan-quizzes.md) | Quality pass done: 10 personality quizzes rewritten or tidied, 4 trivia quizzes rewritten, answers shuffled, every result rewarded. Whose Rules? added and rated 🟠. Ratings in sections 2–3, style guide for agents in section 4 | Playtest the rewrites. Tidy Whose Rules? (step 10). Decide the Wordcel/S-N question |
 | [Backdrops](plan-backdrops.md) | Built in full: every balcony looks out on its place's street, out of focus, from its home's own address. Moving house gives a fresh balcony. The shared outdoor places are done through the plan below | Nothing. The open questions are listed below. |
-| [Homes, corridors and gardens](plan-homes.md) | Built: flats either side of a shared corridor with a lift, houses with a garden or yard and stairs up, a Common Room in every place | Shared streets outside houses (decided below). |
-| [Backdrops for the shared outdoor places](plan-outdoor-backdrops.md) | Closed. All three built: the Court in its block with the neighbours' real balconies round it, the Roof Terrace on the quay over the harbour, and Willow Lane | A back flat's view of the real Court (decided below). |
+| [Homes, corridors and gardens](plan-homes.md) | Built: flats either side of a shared corridor with a lift, houses with a garden or yard and stairs up, and a Common Room in every place. A house's balcony (off its upstairs, on the first floor) and its garden are the front and back of the same two-storey house | Nothing. New players start in a city flat; flats are on floors 1–4 |
+| [Backdrops for the shared outdoor places](plan-outdoor-backdrops.md) | Closed. All three built: the Court in its block with the neighbours' real balconies round it, the Roof Terrace on the quay over the harbour, and Willow Lane. Back flats in the Court's wings now look down into the real Court, people and all | Nothing |
 | [Low-poly style](plan-low-poly-style.md) | Nearly all built: furniture, pets, garments, the avatar body and hair, every floor and wall material, every kind of outdoor ground, and lamp light. Classic stays the default | Review the rest of the catalogue from all four views. Convert the stepping stones, hedge and brick façade. The release performance check on a real device. Look again at the hairline, the checker floor and the disc rule. |
 
 ## Decisions waiting on you
@@ -43,12 +43,12 @@ Last updated 30 November 2026: the backdrop plans are closed, Whose Rules? is li
 - When someone moves, should their balcony pieces go back to the inventory, or move with them? Built as planned: they go back, matching the home.
 - Should the neighbours' balconies show real neighbours' decorations? They have made-up ones for now.
 - Is the blur right? It's two numbers in `render/backdrop.ts`, easy to make softer or sharper.
-- ~~Should a back flat's balcony in Pebble Court's block look down into the real Court?~~ Decided: yes, with its layout and its people (see the outdoor backdrops plan, open question 5).
+- ~~Should a back flat's balcony in Pebble Court's block look down into the real Court?~~ Decided and built: yes, with its layout and its people (see the outdoor backdrops plan, open question 5).
 
 **Homes**
 - ~~Corridors, visits, house balconies, the social space, room height, name plates~~ Decided and built (see the plan's open questions).
 - ~~The starter studio~~ Retired: everyone starts in a city flat in Pebble Court's block. Flats are on every floor.
-- ~~Shared streets outside houses~~ Decided: yes. A house's front door opens onto its street, shared by the houses on it (see the homes plan's open questions).
+- ~~Shared streets outside houses~~ Tried and dropped (30 November): three doors out of one house led to three different-looking streets. A house's front door opens the "where to?" panel, as before; its balcony and garden now show the same building from the front and back.
 
 **Werewolf** (defaults as built; say if any should change)
 - **Name and theme:** "Werewolf" everywhere for now. Places could re-skin it later with the same rules.

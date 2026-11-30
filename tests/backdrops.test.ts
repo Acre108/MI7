@@ -8,11 +8,12 @@ import { LineSegments, Points, PointsMaterial, Texture } from 'three';
 import { BackdropWeather } from '../client/src/render/backdropWeather';
 import {
   addressAt, addressIndex, BACKDROP_GROUND_HALF, BACKDROP_LIST, BACKDROPS, backdropFor, backdropReach,
-  buildingTint, freeAddress, placeBackdrop, sameAddress, STARTER_PLACE, streetLife, sidesIn, floorsIn, floorOf, hasFlats, type Address } from '../shared/backdrops';
+  buildingTint, COURT_WINGS, freeAddress, overlooksCourt, placeBackdrop, sameAddress, STARTER_PLACE, streetLife, sidesIn, floorsIn, floorOf, hasFlats, type Address } from '../shared/backdrops';
 import { balconyShape } from '../shared/balcony';
 import { BACKDROP_MIN_ZOOM, MIN_ZOOM } from '../shared/camera';
 import { GROUND, isGroundKind } from '../shared/ground';
 import { SETTLEMENTS } from '../shared/settlements';
+import { HOUSES } from '../shared/houses';
 import { SHAPES } from '../shared/rooms';
 import { WEATHER_FX } from '../shared/weather';
 import { VILLAGE_STREETS, WILLOW_LANE_PAVEMENT } from '../shared/village';
@@ -60,9 +61,9 @@ test('every place looks out on a backdrop, and every backdrop is somewhere', () 
 test('backdrop rows are well formed', () => {
   const hex = /^#[0-9a-f]{6}$/i;
   for (const def of BACKDROP_LIST) {
-    // A balcony is on the second floor; a garden is at the foot of a house of two or more.
-    if (def.level === 'ground') assert.ok(def.storeys >= 2, `${def.name}: the house behind has an upstairs`);
-    else if (def.level !== 'lane') assert.ok(def.storeys > 2, `${def.name}: there is a storey above the second floor's balcony`);
+    // Every building has an upstairs: a garden is at the foot of a house of two or more, and a
+    // balcony has its home's own storey behind it (checked per place below).
+    if (def.level !== 'lane') assert.ok(def.storeys >= 2, `${def.name}: the building has an upstairs`);
     assert.ok(def.baysPerBuilding >= 1 && def.buildingsPerBlock >= 1);
     for (const c of [...def.facade.tints, def.facade.trim, ...def.facade.doors, ...def.opposite.tints, ...def.opposite.awnings]) assert.match(c, hex, `${def.name}: colour ${c}`);
     assert.ok(def.facade.tints.length && def.facade.doors.length, `${def.name}: facade colours to pick from`);
@@ -102,6 +103,44 @@ test('a balcony takes its backdrop from its home address; other rooms have none'
   }
   assert.ok(backdropFor(balconyShape), 'a balcony with no address yet previews the starter block');
   for (const shape of Object.values(SHAPES)) if (!shape.backdrop) assert.equal(backdropFor(shape), null, `${shape.name} has no backdrop`);
+});
+
+test("a house's balcony and its garden are the front and back of the same building", () => {
+  for (const place of [STARTER_PLACE, ...SETTLEMENTS.map((s) => s.id)]) {
+    const row = placeBackdrop(place);
+    for (const floor of floorsIn(place)) assert.ok(floor < row.storeys, `${place}: a balcony on floor ${floor} has its home's storey behind it`);
+    const s = SETTLEMENTS.find((p) => p.id === place);
+    if (!s || s.house === 'flat') continue;
+    const house = HOUSES[s.house];
+    // A house's balcony comes off its upstairs, the first floor, and the house is two storeys.
+    assert.deepEqual(floorsIn(place), [1], `${s.name}: the balcony is off the upstairs`);
+    assert.equal(floorOf({ place, building: 0, bay: 0 }), 1, `${s.name}: a house's address is on its first floor`);
+    assert.equal(row.storeys, 2, `${s.name}: a ground floor and an upstairs`);
+    if (!house.garden) continue;
+    const address = { place, building: 1, bay: 0 };
+    const front = backdropFor(balconyShape, { address })!.def, back = backdropFor(house.garden, { address })!.def;
+    for (const key of ['storeys', 'storeysVary', 'depth', 'baysPerBuilding', 'buildingsPerBlock', 'facade'] as const) {
+      assert.deepEqual(back[key], front[key], `${s.name}: the garden's house has the balcony's ${key}`);
+    }
+    assert.equal(buildingTint(back, place, 1), buildingTint(front, place, 1), 'and the same colour');
+  }
+});
+
+test("a back flat in the Court's wings looks down into the Court, from a balcony", () => {
+  const back = (place: string, building: number, floor = 2): Address => ({ place, building, bay: 1, side: 'back', floor });
+  for (let building = 0; building < COURT_WINGS; building++) for (const floor of floorsIn(STARTER_PLACE)) {
+    const a = back(STARTER_PLACE, building, floor);
+    assert.ok(overlooksCourt(a), `building ${building}, floor ${floor} is one of the Court's wings`);
+    const view = backdropFor(balconyShape, { address: a })!;
+    assert.ok(view.def.enclosed, 'so its balcony looks into the yard');
+    assert.equal(view.def.level, undefined, "from a balcony's height, not the ground");
+  }
+  // The rest look where they always did.
+  const generic = placeBackdrop(STARTER_PLACE).back!;
+  assert.ok(!overlooksCourt(back(STARTER_PLACE, COURT_WINGS)), 'a building beyond the wings is on the street');
+  assert.equal(backdropFor(balconyShape, { address: back(STARTER_PLACE, COURT_WINGS) })!.def.id, generic);
+  assert.equal(backdropFor(balconyShape, { address: { ...back(STARTER_PLACE, 0), side: undefined } })!.def.id, placeBackdrop(STARTER_PLACE).id, 'a street flat looks onto the street');
+  assert.equal(backdropFor(balconyShape, { address: back('marrowgate', 0) })!.def.id, placeBackdrop('marrowgate').back, "the city's other blocks have courtyards of their own");
 });
 
 test('addresses count along the street, and every resident of a full place gets their own', () => {

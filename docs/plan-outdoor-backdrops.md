@@ -1,6 +1,6 @@
 # Plan: backdrops for the shared outdoor places
 
-**Status:** closed (30 November 2026). All three places are built: the Court and the Roof Terrace with their doors (milestones 1, 2 and 4), and Willow Lane, which was settled outside this plan (§5). One question is still open (5, a back flat's own view), and it's listed in the [plans index](README.md).
+**Status:** closed (30 November 2026). All three places are built: the Court and the Roof Terrace with their doors (milestones 1, 2 and 4), and Willow Lane, which was settled outside this plan (§5). Since then, the last open question is settled and built: a back flat in the Court's wings looks down into the real Court (open question 5).
 
 Decided: the Court's walls are lowered to a storey; the Court's wings show the real neighbours' balconies; the harbour is south of the Roof Terrace.
 
@@ -152,4 +152,9 @@ Each ends with the four-view check (AGENTS.md) by day and night, in rain and sno
 2. ~~Real neighbours~~ Yes: the Court's wings show the back-flat residents' balconies as they've set them out. They're sent once, when you come into the Court; a change on a balcony shows next time.
 3. ~~The harbour~~ South of the Roof Terrace, which moved to the south wing so it's in reach.
 4. ~~Willow Lane~~ Settled outside this plan (§5).
-5. **A back flat's own view.** The starter block's back flats look down into a generic courtyard (`city-court`), not the actual Court. Should their balconies show the real Court, its layout and its people?
+5. ~~A back flat's own view~~ Decided (30 November) and built: yes. A back flat in one of the Court's four wings (`overlooksCourt`) looks down from its balcony into the real Court.
+   - **What it shows.** The Court's ground, hedge and pieces as they're set out, and its people, who walk to where they are each second (`RoomSnapshot.court`, the `court.people` push). Nobody is named, and people you've blocked aren't shown. The neighbours' balconies round the yard are the real ones, as the Court shows them, less your own.
+   - **How it's built.** The balcony gets the Court's row without its `level`, so the room stays a balcony (its pan reaches down to the yard). The block is built in the Court's frame, then turned and moved so the balcony's bay and floor is where the room is (`buildCourt` in `render/backdrop.ts`).
+   - **Seen from all four sides.** The balcony's own wing drops above its floor when the camera is north, as any balcony's building does. The wings either side drop to the same height on their sides. The wing across the yard is too far off to need it. Court pieces taller than the balcony's floor (trees, from the first floor) go when their side faces the camera.
+   - **Where it differs from the Court's own view.** Above the balcony, its wing stands flush behind the room's wall, without balconies: stacked balconies above would hang over the room and hide it.
+   - Back flats beyond the four wings, and in the city's other blocks, keep the generic courtyard (`city-court`).

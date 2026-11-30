@@ -15,7 +15,8 @@
 import { ELEVATION, PORTRAIT_STRETCH, VIEW_HEIGHT, BACKDROP_MIN_ZOOM, panLimit } from './camera';
 import type { GroundKind } from './ground';
 import { SETTLEMENT } from './settlements';
-import type { AddressSide, PlacedItem, RoomShape, Side } from './types';
+import type { AddressSide, AvatarLook, PlacedItem, RoomShape, Side } from './types';
+import type { AvatarShape } from './quizCombinations';
 import type { WindowView } from './windows';
 import type { WeatherFx } from './weather';
 
@@ -107,6 +108,23 @@ export interface BackdropDef {
  *  (building, bay, floor), with the pieces its owner has put out (Game.courtNeighbours). */
 export interface NeighbourBalcony { building: number; bay: number; floor: number; items: PlacedItem[] }
 
+/** Pebble Court's block has four wings round the Court, its first four buildings (north 0,
+ *  east 1, south 2, west 3). Later buildings stand along the street beyond it. */
+export const COURT_WINGS = 4;
+
+/** Does this home's balcony look down into the Court? A back flat in one of its wings does. */
+export function overlooksCourt(a?: Address | null): boolean {
+  return !!a && a.place === STARTER_PLACE && a.side === 'back' && a.building >= 0 && a.building < COURT_WINGS && floorOf(a) >= 1;
+}
+
+/** Someone in the Court, as a balcony above it sees them: where they stand (a tile), the way
+ *  they face, and whether they're sitting. Nobody is named: it's scenery, out of focus. */
+export interface CourtFigure { id: string; avatar: AvatarLook; shape?: AvatarShape | null; x: number; z: number; facing: number; sitY?: number }
+
+/** The Court as a balcony above it sees it: its pieces as they're set out, and who's there.
+ *  Sent with the balcony (RoomSnapshot.court); the people are refreshed while you're out on it. */
+export interface CourtView { items: PlacedItem[]; people: CourtFigure[] }
+
 export const BACKDROPS: Record<BackdropId, BackdropDef> = {
   'city-street': {
     id: 'city-street', name: 'City street',
@@ -145,7 +163,7 @@ export const BACKDROPS: Record<BackdropId, BackdropDef> = {
   },
   'back-gardens': {
     id: 'back-gardens', name: 'Back gardens',
-    storeys: 3, storeysVary: 0, baysPerBuilding: 2, buildingsPerBlock: 6, depth: 8,
+    storeys: 2, storeysVary: 0, baysPerBuilding: 2, buildingsPerBlock: 6, depth: 8,
     facade: { kind: 'brick', tints: ['#ffffff', '#f0d2b0', '#e6c2ae'], trim: '#f3ece0', doors: ['#4f6b3a', '#7a2e2e', '#2c3e63'], roof: 'slate', chimneys: true },
     bands: [
       { ground: 'p', depth: 1.6, use: 'pavement' },
@@ -161,7 +179,7 @@ export const BACKDROPS: Record<BackdropId, BackdropDef> = {
   },
   seafront: {
     id: 'seafront', name: 'Seafront',
-    storeys: 3, storeysVary: 1, baysPerBuilding: 1, buildingsPerBlock: 8, depth: 8,
+    storeys: 2, storeysVary: 1, baysPerBuilding: 1, buildingsPerBlock: 8, depth: 8,
     facade: { kind: 'render', tints: ['#f6d6d0', '#cfe3e8', '#f7e8b5', '#d6e8cf', '#e8d5ea', '#fbfaf5'], trim: '#ffffff', doors: ['#2c5f8a', '#c0533f', '#3f7a5c', '#e0a43b'], roof: 'slate', chimneys: true },
     bands: [
       { ground: 'p', depth: 8, use: 'pavement' },
@@ -176,7 +194,7 @@ export const BACKDROPS: Record<BackdropId, BackdropDef> = {
   },
   'lane-fields': {
     id: 'lane-fields', name: 'Lane and fields',
-    storeys: 3, storeysVary: 0, baysPerBuilding: 2, buildingsPerBlock: 1, depth: 8,
+    storeys: 2, storeysVary: 0, baysPerBuilding: 2, buildingsPerBlock: 1, depth: 8,
     facade: { kind: 'render', tints: ['#efe8d8', '#e4e2cf', '#f1e3cc', '#dfe3d6'], trim: '#f7f3ea', doors: ['#5b6f45', '#8a4b32', '#3c5566'], roof: 'tile', chimneys: true },
     bands: [
       { ground: 'g', depth: 5, use: 'garden' },
@@ -259,7 +277,7 @@ export const BACKDROPS: Record<BackdropId, BackdropDef> = {
   },
   'quay-market': {
     id: 'quay-market', name: 'Beyond Quay Market', level: 'lane',
-    storeys: 3, storeysVary: 0, baysPerBuilding: 2, buildingsPerBlock: 1, depth: 8,
+    storeys: 2, storeysVary: 0, baysPerBuilding: 2, buildingsPerBlock: 1, depth: 8,
     facade: { kind: 'brick', tints: ['#e2b6a5', '#eed2ac'], trim: '#eee0c0', doors: ['#39515a'], roof: 'flat', chimneys: true },
     bands: [{ ground: 'p', depth: 2, use: 'pavement' }, { ground: 'c', depth: 3, use: 'road' }],
     laneSurround: { ground: 'p', waterfront: true },
@@ -292,13 +310,17 @@ export function backdropFor(shape: RoomShape, record?: { address?: Address } | n
   if (shape.backdrop === 'home' || shape.backdrop === 'garden') {
     const address = record?.address ?? { place: STARTER_PLACE, building: 0, bay: 1 };
     const def = placeBackdrop(address.place);
-    // A garden is at ground level behind its house, in the same row: the place's buildings,
-    // bays and facades, with its own view beyond.
+    // A garden is at ground level behind its house, in the same row: the same buildings its
+    // balcony looks out from at the front (storeys, depth, bays and facades), seen from the
+    // back, with its own view beyond.
     if (shape.backdrop === 'garden') {
       const g = BACKDROPS[def.garden ?? 'town-gardens'];
-      return { def: { ...g, baysPerBuilding: def.baysPerBuilding, buildingsPerBlock: def.buildingsPerBlock, facade: def.facade }, address };
+      return { def: { ...g, storeys: def.storeys, storeysVary: def.storeysVary, depth: def.depth, baysPerBuilding: def.baysPerBuilding, buildingsPerBlock: def.buildingsPerBlock, facade: def.facade }, address };
     }
-    // A back flat's balcony looks onto the inside of the block.
+    // A back flat's balcony looks onto the inside of the block. In Pebble Court's own block
+    // that's the Court itself, seen from a balcony up its wing: the Court's row, but a
+    // balcony's backdrop (no `level`), so the room is a terrace, not a patch of ground.
+    if (overlooksCourt(address)) return { def: { ...BACKDROPS.court, level: undefined }, address };
     return { def: address.side === 'back' && def.back ? BACKDROPS[def.back] : def, address };
   }
   // A shared place: its own row, at the address it stands at (the Court and the roof are in
@@ -331,15 +353,19 @@ export function sidesIn(place: string): 1 | 2 {
   return hasFlats(place) ? 2 : 1;
 }
 
+/** A house's balcony (a terraced house's, off its upstairs) is on its first floor, over the
+ *  ground floor: the same two-storey house its garden looks back at. */
+export const HOUSE_BALCONY_STOREY = 1;
+
 /** The floors a place's homes can be on: every storey of a block of flats but the ground
- *  floor, lowest first; a house only the one. */
+ *  floor, lowest first; a house only its upstairs. */
 export function floorsIn(place: string): number[] {
-  if (!hasFlats(place)) return [BALCONY_STOREY];
+  if (!hasFlats(place)) return [HOUSE_BALCONY_STOREY];
   return Array.from({ length: placeBackdrop(place).storeys - 1 }, (_, i) => i + 1);
 }
 
-/** The floor a home is on. */
-export const floorOf = (a: Address) => a.floor ?? BALCONY_STOREY;
+/** The floor a home is on. A flat saved before flats had floors is on the second. */
+export const floorOf = (a: Address) => a.floor ?? (hasFlats(a.place) ? BALCONY_STOREY : HOUSE_BALCONY_STOREY);
 
 /** Addresses count along the street, a building at a time. Within a building, a floor at a
  *  time from the lowest, and on each floor the street bays, then (where flats have backs)

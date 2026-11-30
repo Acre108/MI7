@@ -20,7 +20,7 @@ import { GROUND, groundMask, isGroundKind, type GroundKind } from '../shared/gro
 import { Game } from '../server/game';
 import { Store } from '../server/store';
 import { CORRIDOR_SHAPE_ID, corridorAddress, corridorIdFor, corridorLayout, corridorShape } from '../shared/corridor';
-import { BALCONY_STOREY, BAY_WIDTH, floorOf, floorsIn, STARTER_PLACE, STOREY_HEIGHT } from '../shared/backdrops';
+import { BALCONY_STOREY, BAY_WIDTH, COURT_WINGS, floorOf, floorsIn, STARTER_PLACE, STOREY_HEIGHT } from '../shared/backdrops';
 import { PANEL } from '../shared/links';
 import { COMMON_ROOM_SHAPE_ID, commonRoomIdFor, commonRoomLayout } from '../shared/commonRoom';
 import { VILLAGE_STREETS, villageLayout } from '../shared/village';
@@ -680,6 +680,53 @@ test("the Court sits in its block, with the neighbours' balconies round it as th
     assert.deepEqual(roof.room.address, PUBLIC_ADDRESS[rooftopShape.id], 'the Roof Terrace is on top of the same block');
     assert.deepEqual(roof.links!.map((l) => [l.kind, l.to]), [['out', PANEL]], 'and its door leads down');
     assert.equal(SHAPES[COURT_ID].wallRows * WALL_ROW_HEIGHT, STOREY_HEIGHT, "the Court's walls are a storey high: the wings' ground floor");
+  } finally { game.stop(); store.db.close(); }
+});
+
+test('a back flat in the Court’s block looks down into the Court: its pieces, its people as they move, and the balconies round it', async () => {
+  const store = new Store(':memory:');
+  const game = new Game(store);
+  try {
+    const flat = (id: string, side: 'street' | 'back', building: number, floor: number) => store.saveRoom({ id, kind: 'apartment', ownerId: id.slice(4), ownerName: id.slice(4), name: 'Flat', shape: shapeForSide(HOUSES.flat.shape.id, side), access: 'open',
+      layout: emptyLayout(), createdAt: 0, address: { place: STARTER_PLACE, building, bay: 1, floor, ...(side === 'back' ? { side } : {}) } });
+    const balcony = (home: string, items: { uid: string; def: string; x: number; z: number; rot: 0 }[]) => store.saveRoom({ id: balconyIdFor(home), kind: 'balcony', ownerId: home.slice(4), ownerName: home.slice(4), name: 'Balcony', shape: BALCONY_SHAPE_ID, access: 'open', createdAt: 0, address: store.room(home)!.address, layout: { ...balconyLayout(), items } });
+    const chair = [{ uid: 'c', def: 'wicker-chair', x: 2, z: 2, rot: 0 as const }];
+    flat('apt-Xan', 'back', 2, 2); balcony('apt-Xan', chair);
+    flat('apt-Yu', 'back', 0, 3); balcony('apt-Yu', chair);
+    flat('apt-Zed', 'street', 2, 2);
+    flat('apt-Abe', 'back', COURT_WINGS, 2);
+    const xan = signIn(game, store, 'Xan', testUser(0));
+    const wes = signIn(game, store, 'Wes', testUser(0));
+    const tick = () => { for (const fn of game.onTick) fn(Date.now(), game.rooms); };
+    const arrive = () => { game.rooms.get(COURT_ID)!.occupants.get('Wes')!.start -= 60_000; };
+    await game.handlers['room.enter'](wes.client, { roomId: COURT_ID });
+    arrive();
+    const view = await game.handlers['room.enter'](xan.client, { roomId: balconyIdFor('apt-Xan') });
+    assert.deepEqual(view.court!.items.map((i) => i.uid), store.room(COURT_ID)!.layout.items.map((i) => i.uid), "the Court's pieces, as they're set out");
+    assert.deepEqual(view.court!.people.map((p) => [p.id, p.x, p.z]), [['Wes', 1, 3]], 'and who is in it, where they stand');
+    assert.deepEqual(view.neighbours, [{ building: 0, bay: 1, floor: 3, items: chair }], 'the balconies round it, but not your own');
+    // Someone walks across the Court: the balcony hears where they are at the next tick, once.
+    await requests(wes)('move', { x: 8, z: 5 });
+    arrive();
+    xan.sent.length = 0;
+    tick(); tick();
+    const moves = xan.sent.filter((m) => m.t === 'court.people');
+    assert.equal(moves.length, 1, 'one update per change');
+    assert.deepEqual(moves[0].t === 'court.people' && moves[0].people.map((p) => [p.id, p.x, p.z]), [['Wes', 8, 5]], 'with their new place');
+    // Leaving takes them out of the view, and blocking keeps them out of it.
+    await game.handlers['room.enter'](wes.client, { roomId: balconyIdFor('apt-Yu') });
+    tick();
+    assert.deepEqual(xan.sent.filter((m) => m.t === 'court.people').at(-1), { t: 'court.people', roomId: balconyIdFor('apt-Xan'), people: [] }, 'they go when they leave');
+    await game.handlers['room.enter'](wes.client, { roomId: COURT_ID });
+    await requests(xan)('safety.block', { userId: 'Wes' });
+    const blocked = await game.handlers['room.enter'](xan.client, { roomId: balconyIdFor('apt-Xan') });
+    assert.deepEqual(blocked.court!.people, [], "someone you've blocked isn't shown");
+    // Only back flats in the Court's four wings look into it.
+    const street = await game.handlers['room.enter'](wes.client, { roomId: balconyIdFor('apt-Zed') });
+    assert.equal(street.court, undefined, 'a street flat looks onto the street');
+    assert.equal(street.neighbours, undefined);
+    const beyond = await game.handlers['room.enter'](wes.client, { roomId: balconyIdFor('apt-Abe') });
+    assert.equal(beyond.court, undefined, 'a back flat beyond the wings looks into a courtyard of its own');
   } finally { game.stop(); store.db.close(); }
 });
 

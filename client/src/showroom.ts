@@ -13,12 +13,12 @@ import { World } from './render/world';
 import { h } from './ui/dom';
 import { HOUSES } from '../../shared/houses';
 import { SETTLEMENT, SETTLEMENTS } from '../../shared/settlements';
-import { isFloorTile, PUBLIC_ADDRESS, PUBLIC_LAYOUTS, SHAPES } from '../../shared/rooms';
+import { courtLayout, isFloorTile, PUBLIC_ADDRESS, PUBLIC_LAYOUTS, SHAPES } from '../../shared/rooms';
 import { VILLAGE_STREETS } from '../../shared/village';
 import { RAMP_MS, seasonAt } from '../../shared/weather';
 import { BALCONY_SHAPE_ID, balconyLayout, windowsSeenFrom } from '../../shared/balcony';
 import { ROOFTOP_ID } from '../../shared/rooftop';
-import { backdropFor, outlook, placeBackdrop, STARTER_PLACE } from '../../shared/backdrops';
+import { backdropFor, outlook, overlooksCourt, placeBackdrop, STARTER_PLACE, type CourtFigure } from '../../shared/backdrops';
 import { CORRIDOR_SHAPE_ID, corridorLayout } from '../../shared/corridor';
 import { COMMON_ROOM_SHAPE_ID, commonRoomLayout } from '../../shared/commonRoom';
 
@@ -86,8 +86,14 @@ function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
   const labels = shape.id === CORRIDOR_SHAPE_ID ? Object.fromEntries((shape.doors ?? []).map((d, i) => [`${d.wall}:${d.u}`, `${['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Flo', 'Gus', 'Hal'][i % 8]}'s flat`])) : {};
   // The Court's wings show a few made-up neighbours' balconies, as residents might set them out.
   const view = backdropFor(shape, { address });
-  const neighbours = view?.def.enclosed ? [[0, 1, 2], [0, 3, 3], [3, 0, 1], [1, 2, 2], [2, 1, 4]].map(([building, bay, floor]) => ({ building, bay, floor, items: sampleBalcony().items })) : [];
-  world.setRoom(shape, layout, 'a', view && { ...view, neighbours }, outlook(shape, address), labels);
+  const neighbours = view?.def.enclosed ? [[0, 1, 2], [0, 3, 3], [3, 0, 1], [1, 2, 2], [2, 1, 4], [2, 2, 2], [2, 0, 1]].map(([building, bay, floor]) => ({ building, bay, floor, items: sampleBalcony().items })) : [];
+  // A back balcony over the Court (&side=back, in the starter block) looks down on it as it's
+  // laid out, with a few people about: walking, standing, and one on a bench.
+  const people: CourtFigure[] = [[6, 5, 0.4], [10, 3, 2.2], [12, 10, -1], [5, 9, 1.4], [9, 12, 3]]
+    .map(([x, z, facing], i) => ({ id: `p${i}`, avatar: randomLook(i / 5 + 0.07), x, z, facing }));
+  people.push({ id: 'sitter', avatar: randomLook(0.93), x: 5, z: 1, facing: 0, sitY: 0.42 });
+  const court = view && overlooksCourt(address) ? { items: courtLayout().items, people } : undefined;
+  world.setRoom(shape, layout, 'a', view && { ...view, neighbours, court }, outlook(shape, address), labels);
   // The windows of the home behind, as a new resident of that place has them.
   const home = shape.id === BALCONY_SHAPE_ID ? SETTLEMENT[from] && HOUSES[SETTLEMENT[from].house] : null;
   if (home) world.setSeenWindows(windowsSeenFrom(home.shape));

@@ -213,6 +213,4 @@ All settled:
 5. **The starter studio** was left at first, then retired: everyone starts in a flat.
 6. **Height:** the backdrop's storeys are now 3.0, the rooms' height.
 7. **Name plates** are on.
-
-Still to decide:
-- **Shared streets.** A house's front door opens the "where to?" panel; the street itself isn't a room.
+8. **Shared streets:** tried on 30 November and dropped. With a street outside, one house had three doors out onto three different-looking streets. The front door opens the "where to?" panel. Instead, a terraced house's balcony and its garden now show the same building: the balcony is on the first floor, off the upstairs (`HOUSE_BALCONY_STOREY`), and the garden's house takes the place row's storeys, depth, bays and facade, so the two are its front and back.

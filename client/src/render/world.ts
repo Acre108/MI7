@@ -37,7 +37,7 @@ import { Pond } from './pond';
 import { AirDoodads } from './airDoodads';
 import { Backdrop, renderTexture } from './backdrop';
 import { AmbientPeople } from './ambientPeople';
-import { backdropFor, floorOf, GARDEN_LANE_DROP, type Address, type BackdropDef, type NeighbourBalcony } from '../../../shared/backdrops';
+import { backdropFor, floorOf, GARDEN_LANE_DROP, type Address, type BackdropDef, type CourtFigure, type CourtView, type NeighbourBalcony } from '../../../shared/backdrops';
 import { WILLOW_LANE_ROAD } from '../../../shared/village';
 import { BACKDROP_MIN_ZOOM, ELEVATION, FOLLOW_MIN_ZOOM, MAX_ZOOM, MIN_ZOOM, PORTRAIT_STRETCH, VIEW_HEIGHT, panLimit } from '../../../shared/camera';
 
@@ -49,8 +49,9 @@ const STRIDE = 0.3;
 const BREATH_COLD = 0.55;
 
 /** What a room looks out on (shared/backdrops.ts). */
-/** What a room looks out on: its backdrop row and address, and in the Court the neighbours' balconies. */
-export type RoomView = { def: BackdropDef; address: Address; neighbours?: NeighbourBalcony[] } | null;
+/** What a room looks out on: its backdrop row and address, and in the Court (or over it) the
+ *  neighbours' balconies; from a balcony over the Court, the Court itself. */
+export type RoomView = { def: BackdropDef; address: Address; neighbours?: NeighbourBalcony[]; court?: CourtView } | null;
 
 
 /** A bevelled box for the room's own pieces: rounded in the classic style, a single flat
@@ -393,7 +394,7 @@ export class World {
     base.position.set(W / 2 - WALL_T / 2 + 0.075 + (ex - exW) / 2, -slab / 2 - 0.001, D / 2 - WALL_T / 2 + 0.075 + ex / 2);
     base.receiveShadow = true;
     this.roomGroup.add(base);
-    if (this.view) this.backdrop.build(this.view.def, this.view.address, { width: W, depth: D, height: H, base: new THREE.Box3().setFromObject(base) }, this.view.neighbours ?? []);
+    if (this.view) this.backdrop.build(this.view.def, this.view.address, { width: W, depth: D, height: H, base: new THREE.Box3().setFromObject(base) }, this.view.neighbours ?? [], this.view.court);
     else this.backdrop.clear();
 
     // Floor tiles (supports masked shapes): one textured plane per row run.
@@ -675,6 +676,11 @@ export class World {
       this.roomGroup.add(holder);
       this.backWalls.push({ g, nx, nz, cut: -1, items, side: doors.length ? side : null });
     }
+  }
+
+  /** On a balcony over the Court: who's down there now (the backdrop walks them over). */
+  setCourtPeople(people: CourtFigure[]) {
+    this.backdrop.setCourtPeople(people);
   }
 
   /** The home's windows seen from its balcony, in the wall behind (shared/balcony.ts). They

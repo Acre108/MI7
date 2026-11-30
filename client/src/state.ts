@@ -6,7 +6,7 @@ import type { WeatherState } from '../../shared/weather';
 import type { SnowmanState } from '../../shared/snowman';
 import type { SeenWindow } from '../../shared/balcony';
 import type { Link } from '../../shared/links';
-import type { NeighbourBalcony } from '../../shared/backdrops';
+import type { CourtFigure, CourtView, NeighbourBalcony } from '../../shared/backdrops';
 import type { KudosAllowance } from '../../shared/creative';
 import type { RoomBoards } from '../../shared/boardGame';
 import type { Shop, StockItem } from '../../shared/shops';
@@ -43,6 +43,7 @@ type Events = {
   weather: WeatherState;
   snowman: SnowmanState | null;
   windows: SeenWindow[];
+  courtPeople: CourtFigure[];
 };
 
 class Emitter<E extends Record<string, any>> {
@@ -91,8 +92,14 @@ export class GameState extends Emitter<Events> {
   windows: SeenWindow[] = [];
   /** Where this room's doors lead (shared/links.ts), set on entry. */
   links: Link[] = [];
-  /** In the Court, the balconies round it (shared/backdrops.ts: NeighbourBalcony). */
+  /** In the Court, or on a balcony over it, the balconies round it (shared/backdrops.ts: NeighbourBalcony). */
   neighbours: NeighbourBalcony[] = [];
+  /** On a balcony over the Court, the Court below: its pieces and its people. */
+  court: CourtView | null = null;
+  setCourtPeople(people: CourtFigure[]) {
+    if (this.court) this.court = { ...this.court, people };
+    this.emit('courtPeople', people);
+  }
   setWindows(w: SeenWindow[]) { this.windows = w; this.emit('windows', w); }
   /** Your own Kudos left to give this week; null until the server has said. */
   kudos: KudosAllowance | null = null;

@@ -27,7 +27,7 @@ import { arrivalDoor, LINK_LABEL, PANEL, type Link } from '../shared/links';
 import { CORRIDOR_SHAPE_ID, corridorAddress, corridorIdFor, corridorLayout } from '../shared/corridor';
 import { BOARD_GAMES, COMMON_ROOM_SHAPE_ID, commonRoomIdFor, commonRoomLayout, commonRoomPlace, commonRoomShape, gameTableFurniture, LOCAL_SLOTS } from '../shared/commonRoom';
 import { ANNEX_KINDS, annexIdFor, annexOf, balconyHome, balconyIdFor, balconyLayout, balconyShape, windowsSeenFrom, type AnnexKind, type SeenWindow } from '../shared/balcony';
-import { BACKDROPS, floorOf, floorsIn, freeAddress, hasFlats, sameAddress, STARTER_PLACE, type Address, type BackdropId, type NeighbourBalcony } from '../shared/backdrops';
+import { BACKDROPS, floorOf, floorsIn, freeAddress, hasFlats, overlooksCourt, sameAddress, STARTER_PLACE, type Address, type BackdropId, type CourtFigure, type CourtView, type NeighbourBalcony } from '../shared/backdrops';
 import type { Access, ChatMessage, DirectoryEntry, Occupant, PlacedItem, RoomLayout, RoomRecord, RoomShape, Rot } from '../shared/types';
 import { answerQuiz, markPlaySeen, playerQuizResults, previewPersona, quizList, releaseQuiz, seedPlaySeen, settleRewards, startQuiz, stripKeepsakes, submitPersona, sweepQuizzes, type LostKeepsakes } from './activities';
 import { BoardGameError, GAME_HANDLERS, GAME_OPS, goTables, goView, releasePlayer, reversiTables, sweepSessions, type GameOp, type Player } from './minigames';
@@ -52,6 +52,8 @@ interface Client {
   roomId: string | null;
   blocked: Set<string>;
   corridorLinks?: string;
+  /** Out on a balcony over the Court: the people last sent, so a change goes out once. */
+  courtPeople?: string;
   locationDraft?: LiveRoom;
 }
 
@@ -158,6 +160,20 @@ export class Game {
         if (c.corridorLinks === key) continue;
         c.corridorLinks = key;
         this.send(c, { t: 'room.links', roomId: room.record.id, links });
+      }
+    });
+    // Out on a balcony over the Court, you see who's down there as they come and go.
+    this.onTick.push(() => {
+      let people: CourtFigure[] | null = null;
+      for (const c of this.clients.values()) {
+        const room = c.roomId ? this.rooms.get(c.roomId) : undefined;
+        if (!room || !this.overCourt(room.record)) continue;
+        people ??= this.courtPeople();
+        const seen = people.filter((p) => !c.blocked.has(p.id));
+        const key = JSON.stringify(seen);
+        if (c.courtPeople === key) continue;
+        c.courtPeople = key;
+        this.send(c, { t: 'court.people', roomId: room.record.id, people: seen });
       }
     });
     this.onTick.push((now, rooms) => {
@@ -883,23 +899,58 @@ export class Game {
     }
     this.broadcast(r, { t: 'presence.join', occupant: this.occupantView(r, occ) }, (o) => o !== c);
     const visible = [...r.occupants.values()].map((o) => this.occupantView(r, o));
+    const overCourt = this.overCourt(r.record);
+    const court = overCourt ? this.courtView() : undefined;
+    if (court) {
+      court.people = court.people.filter((p) => !c.blocked.has(p.id));
+      c.courtPeople = JSON.stringify(court.people);
+    }
     return { room: r.record, pets: [...r.pets.motions.values()], occupants: visible, you: c.user.id, serverTime: Date.now(), weather: weatherAt(Date.now(), this.weather), snowman: this.snowmen.get(r.record.id) ?? null, windows: this.balconyWindows(r.record.id), links, werewolf: this.werewolf.inRoom(r.record.id)?.id ?? null,
       boardGames: this.roomBoards(r),
-      ...(r.shape.backdrop && BACKDROPS[r.shape.backdrop as BackdropId]?.enclosed ? { neighbours: this.courtNeighbours(r.record) } : {}) };
+      ...(overCourt || (r.shape.backdrop && BACKDROPS[r.shape.backdrop as BackdropId]?.enclosed) ? { neighbours: this.courtNeighbours(r.record) } : {}),
+      ...(court ? { court } : {}) };
+  }
+
+  /** Is this a balcony that looks down into the Court (a back flat's, in one of its wings)? */
+  private overCourt(record: RoomRecord): boolean {
+    return annexOf(record.id)?.kind === 'balcony' && overlooksCourt(record.address);
   }
 
   /** The balconies that look down into a block's yard: its back flats in the buildings that
-   *  make up its four wings, each as its owner has set it out. Empty balconies are left out. */
-  private courtNeighbours(court: RoomRecord): NeighbourBalcony[] {
-    const place = court.address?.place;
+   *  make up its four wings, each as its owner has set it out. Empty balconies are left out,
+   *  and so is the one you're on, which is the room itself. */
+  private courtNeighbours(from: RoomRecord): NeighbourBalcony[] {
+    const place = from.address?.place;
     if (!place) return [];
     const out: NeighbourBalcony[] = [];
     for (const { id, address } of this.store.addressesIn(place)) {
-      if (address.side !== 'back' || address.building > 3) continue;
+      if (!overlooksCourt(address) || sameAddress(address, from.address)) continue;
       const balconyId = balconyIdFor(id);
       const balcony = this.rooms.get(balconyId)?.record ?? this.store.room(balconyId);
       if (!balcony?.layout.items.length) continue;
       out.push({ building: address.building, bay: address.bay, floor: floorOf(address), items: balcony.layout.items.slice(0, 40) });
+    }
+    return out;
+  }
+
+  /** The Court as a balcony above it sees it: its pieces, and who's in it. */
+  private courtView(): CourtView | undefined {
+    const court = this.rooms.get(COURT_ID)?.record ?? this.store.room(COURT_ID);
+    if (!court) return undefined;
+    return { items: court.layout.items, people: this.courtPeople() };
+  }
+
+  /** Who's in the Court now: the tile each stands on (or is stepping onto), facing which way. */
+  private courtPeople(): CourtFigure[] {
+    const room = this.rooms.get(COURT_ID);
+    if (!room) return [];
+    const out: CourtFigure[] = [];
+    for (const o of room.occupants.values()) {
+      const u = this.clients.get(o.userId)?.user;
+      if (!u) continue;
+      const [x, z] = this.tileNow(o);
+      out.push({ id: o.userId, avatar: u.data.avatar, shape: avatarShapeForTraits(u.data.traits), x, z, facing: o.facing,
+        ...(o.state === 'sit' && o.sit ? { sitY: o.sit.y } : {}) });
     }
     return out;
   }

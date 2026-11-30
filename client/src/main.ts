@@ -70,6 +70,9 @@ function handle(ev: ServerEvent) {
         app.world?.setDoorLabels(corridorLabels());
       }
       break;
+    case 'court.people':
+      if (state.room?.id === ev.roomId) state.setCourtPeople(ev.people);
+      break;
     case 'presence.join':
       state.occupants.set(ev.occupant.userId, ev.occupant);
       state.emit('join', ev.occupant);
@@ -155,9 +158,10 @@ function startGame() {
     // A balcony looks out from its home's address (shared/backdrops.ts).
     // Its windows show what each side of the home looks onto, from its address.
     // A corridor's flat doors carry their homes' names.
-    // The Court's backdrop shows the neighbours' balconies round it.
+    // The Court's backdrop shows the neighbours' balconies round it, and a balcony over the
+    // Court shows the Court below, with whoever's in it.
     const view = backdropFor(state.shape!, room);
-    world.setRoom(state.shape!, room.layout, state.you, view && { ...view, neighbours: state.neighbours }, outlook(state.shape!, room.address), corridorLabels());
+    world.setRoom(state.shape!, room.layout, state.you, view && { ...view, neighbours: state.neighbours, court: state.court ?? undefined }, outlook(state.shape!, room.address), corridorLabels());
     for (const o of state.occupants.values()) world.addAvatar(o, app.serverOffset);
   });
   state.on('layout', (l) => world.setLayout(l));
@@ -170,6 +174,7 @@ function startGame() {
   state.on('weather', (w) => world.weather.setWeather(w));
   state.on('snowman', (s) => world.setSnowman(s));
   state.on('windows', (w) => world.setSeenWindows(w));
+  state.on('courtPeople', (people) => world.setCourtPeople(people));
   world.setSnowman(state.snowman);
   if (state.weather) world.weather.setWeather(state.weather);
   world.onFrame.push((dt) => ambience.update(world.weather.fx, world.weather.isOutdoor, world.sheltered(state.you), dt));

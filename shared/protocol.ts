@@ -12,7 +12,7 @@ import type { SnowmanSlot, SnowmanState } from './snowman';
 import type { AvatarShape } from './quizCombinations';
 import type { SeenWindow } from './balcony';
 import type { Link } from './links';
-import type { NeighbourBalcony } from './backdrops';
+import type { CourtFigure, CourtView, NeighbourBalcony } from './backdrops';
 import type { ReversiAction, ReversiMatch } from './reversi';
 import type { GoAction, GoView } from './go';
 import type { BoardLocation, RoomBoards } from './boardGame';
@@ -38,8 +38,11 @@ export interface RoomSnapshot {
   windows?: SeenWindow[];
   /** Where the room's doors lead, for you (shared/links.ts). */
   links?: Link[];
-  /** The Court: the balconies of the back flats round it, as their owners have them. */
+  /** The Court, and a balcony overlooking it: the balconies of the back flats round it, as
+   *  their owners have them. */
   neighbours?: NeighbourBalcony[];
+  /** A balcony overlooking the Court: the Court below, its pieces and its people. */
+  court?: CourtView;
   /** The Werewolf game in this room, if one is on. */
   werewolf?: string | null;
 }
@@ -204,6 +207,8 @@ export type ServerEvent =
   | { t: 'pet.greet'; roomId: string; uid: string }
   | { t: 'room.meta'; room: RoomRecord }
   | { t: 'room.links'; roomId: string; links: Link[] }
+  /** Out on a balcony over the Court: who's down there now, and where. */
+  | { t: 'court.people'; roomId: string; people: CourtFigure[] }
   | { t: 'presence.join'; occupant: Occupant }
   | { t: 'presence.leave'; userId: string }
   | { t: 'avatar.move'; userId: string; from: [number, number]; path: [number, number][]; start: number; sit?: { y: number; facing: number } }
