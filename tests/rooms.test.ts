@@ -10,7 +10,8 @@ import { windowDef } from '../shared/windows';
 import { lanternHouseShape } from '../shared/lanternHouse';
 import { areaAt, defaultApartmentLayout, doorFor, doorFrame, doorTile, doorways, stairLanding, isFloorTile, PUBLIC_LAYOUTS, SHAPES, wallBetween, PUBLIC_ADDRESS, COURT_ID, DOOR_ROWS, WALL_ROW_HEIGHT } from '../shared/rooms';
 import type { RoomLayout, Side } from '../shared/types';
-import { HOME_SHAPES, HOUSES, shapeForSide } from '../shared/houses';
+import { HOME_SHAPES, HOUSES, PLOT_GARDENS, shapeForSide } from '../shared/houses';
+import { houseAt, placeMap } from '../shared/placeMaps';
 import { SETTLEMENTS } from '../shared/settlements';
 import { addPlayer, emptyLayout, requests, signIn, testUser } from './helpers';
 import { annexIdFor, BALCONY_SHAPE_ID, balconyHome, balconyIdFor, balconyLayout, balconyShape, windowsSeenFrom } from '../shared/balcony';
@@ -551,6 +552,33 @@ test('a home saved before its redesign keeps what still fits, and the rest goes 
   } finally { game.stop(); store.db.close(); }
 });
 
+test('a garden saved before its place was mapped becomes its plot, keeping what still fits', async () => {
+  const store = new Store(':memory:');
+  const game = new Game(store);
+  try {
+    const terrace = HOUSES.terrace, old = terrace.garden!;
+    const address = { place: 'fernhollow', building: 0, bay: 0 };
+    const plot = PLOT_GARDENS[houseAt(placeMap('fernhollow')!, address)!.size];
+    assert.notEqual(plot.id, old.id);
+    assert.ok(plot.width < old.width, 'the plot is narrower than the old garden, so something falls off its edge');
+    store.saveRoom({ id: 'apt-Rue', kind: 'apartment', ownerId: 'Rue', ownerName: 'Rue', name: "Rue's house", shape: terrace.shape.id, access: 'open',
+      layout: { ...emptyLayout(), ...terrace.layout() }, createdAt: 0, address });
+    // Its old garden, with a fern on the patio by the house and another past the plot's edge.
+    const gardenId = annexIdFor('apt-Rue', 'garden');
+    store.saveRoom({ id: gardenId, kind: 'garden', ownerId: 'Rue', ownerName: 'Rue', name: "Rue's back garden", shape: old.id, access: 'open', createdAt: 0, address,
+      layout: { ...balconyLayout(), items: [
+        { uid: 'near', def: 'potted-fern', x: 1, z: 0, rot: 0 },
+        { uid: 'far', def: 'potted-fern', x: old.width - 1, z: 0, rot: 0 },
+      ] } });
+    const { client } = signIn(game, store, 'Rue', testUser(0, { apartmentId: 'apt-Rue', settlement: 'fernhollow' }));
+    const snap = await game.handlers['room.enter'](client, { roomId: gardenId });
+    assert.equal(snap.room.shape, plot.id, 'the garden takes its plot\'s shape');
+    assert.equal(store.room(gardenId)!.shape, plot.id, 'and is saved that way');
+    assert.deepEqual(snap.room.layout.items.map((i) => i.uid), ['near'], 'what still fits stays where it was');
+    assert.equal(store.userById('Rue')!.data.inventory['potted-fern'], 1, 'and the rest goes back to the inventory');
+  } finally { game.stop(); store.db.close(); }
+});
+
 test('a house leads out to its garden and up its stairs, each way arriving at the right door', async () => {
   const store = new Store(':memory:');
   const game = new Game(store);
@@ -577,7 +605,7 @@ test('a house leads out to its garden and up its stairs, each way arriving at th
     assert.deepEqual(kinds, ['garden', 'out', 'upstairs'], 'a house: its front door out, the back door to the garden, the stairs up');
     assert.equal(home.snap.links!.find((l) => l.kind === 'out')!.to, PANEL, 'the front door opens the "where to?" panel');
     const garden = await at(annexIdFor('apt-Ned', 'garden'));
-    assert.equal(garden.snap.room.shape, terrace.garden!.id, 'its garden is made the first time anyone goes out');
+    assert.equal(garden.snap.room.shape, PLOT_GARDENS[houseAt(placeMap('fernhollow')!, home.snap.room.address!)!.size].id, 'its garden is made the first time anyone goes out, filling its plot on the map');
     assert.deepEqual(garden.snap.room.address, home.snap.room.address, 'at the home\'s address');
     assert.deepEqual(garden.snap.room.layout.items, [], 'and it starts bare');
     const back = await at('apt-Ned');

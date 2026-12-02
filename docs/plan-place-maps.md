@@ -1,0 +1,238 @@
+# Plan: a map of every place
+
+**Status:** milestone 1 (Dunbar's homes) is built: every balcony and garden in Dunbar is a spot on one map of the town, with three sizes of house. Its first visual pass is done too (§9.1). Its green spaces and trees are done (§9.2–9.3). Milestones 2–4 are still to do, and so are the civic buildings (§9.4) and the country round the town (§9.5).
+
+## 1. The problem
+
+Every outdoor room builds its own scenery from scratch. `render/backdrop.ts` has a builder for each kind of room: balconies, gardens, the Court, the Roof Terrace and the high streets. Each builder reads a row of `BACKDROPS` and makes up a street round the room.
+
+Nothing makes those builders agree with each other. A terraced house's balcony showed a three-storey building, and its garden a two-storey one. When the front door also led to a street, one house had three doors out onto three different-looking streets. Each fix so far has been a patch that made two builders agree on one more number.
+
+## 2. The idea
+
+Each place gets one map: every building, street, yard, garden and lane in it. The map is scenery. Nobody walks on it, clicks it, saves it or sends it, as with backdrops now.
+
+Every outdoor room is a spot on its place's map: a position, a height and a way it faces. The room is drawn sharp, as a diorama. The map round it is drawn out of focus, as backdrops are now.
+
+Two rooms at the same place then always agree, because they're looking at the same thing:
+- A house's balcony is on the front of its house, on the first floor.
+- Its garden is behind the same house, at ground level.
+- The street a balcony looks over is the one the houses opposite face.
+
+## 3. The map
+
+**Made by rules, not drawn by hand.** A place has to hold its resident cap: Dunbar 150 houses, Port Schelling 400 flats. So a generator lays each map out (`shared/placeMaps.ts`). It's deterministic, so every client gets the same map, and the tests can check it.
+
+**Addresses don't move.** A home's address is saved, so the map is built round the addresses, not the other way round. House `i` on the map is the home whose `addressIndex` is `i`. A new map, or a redesign, moves houses about without changing anyone's address.
+
+**One style table.** The rows of `BACKDROPS` stay, as each place's style: brick or render, colours, roofs, doors, street furniture and street life. The map says where things are. The row says what they look like.
+
+**What a map holds:**
+- buildings: footprint, storeys, which way they face, colour, door colour, roof, and which address each house is
+- bands of ground running the length of the map: pavements, roads, back lanes
+- plots: each house's garden behind it, hedged from its neighbours'; each shop's yard, fenced
+- dressing: lamps along the pavements (one kind per town), trees in gardens and down the side streets, a few things in each garden and yard (`things`), and its green spaces, each dressed by its kind (`greens`)
+
+## 4. Drawing a spot
+
+`Backdrop.buildMap` builds the map round one spot:
+- **The frame.** The map is built in its own frame, then turned and moved so the spot is where the room is. This is what the Court view does for the balconies round the Court.
+- **Only what's near.** Buildings further than about 100 units from the spot are left out. The fog and blur hide where it stops.
+- **Seen from all four sides, by rule.** Each piece of a building is sorted by where it stands from the room. Behind the room's back wall is north, in front of its edge is south, otherwise east or west. A piece is cut when it's taller above the room's floor than the sight line allows at its distance (`SIGHT`). A cut piece drops to the room's floor, onto a floor-plan cap, as walls and backdrops do now.
+- **The room's own house.** It stands behind a balcony and drops when the camera's north, as before. Behind a garden, it's the whole house that drops.
+- **Depth.** Everything but the ground goes into the room's depth (`OCCLUDE_LAYER`), so the room tucks in behind a neighbour's railing or fence.
+- **Life.** Walkers use the room's own pavement, or its back lane.
+
+## 5. Dunbar (milestone 1)
+
+Dunbar is a market town of terraced houses, 150 at most. Its map is town-shaped, not rows (`dunbar()` in `shared/placeMaps.ts`):
+- **The high street at its heart.** Willow Lane stands on the map as it is: its own ground, its shops, stalls, trees and pond. The main street runs on from both ends of it, lined with shops (57 in all, with a different awning colour each).
+- **Blocks of terraces round it.** Houses face the streets from both sides of each block, with their gardens back to back across a lane down the middle. The rows of blocks get shorter towards the edges of town, so it's roughly round, and side streets cut through them at staggered points. 155 houses, enough for the cap.
+- **A shop on the odd corner.** Now and then the house at the end of a run is a shop instead, its window stepping out to the pavement.
+- **Bigger buildings in their own places:** the town hall on the main street, across the green from Willow Lane; the church in its churchyard, with a tower and spire, headstones and yews; and the school, with a bell on its roof. They're set out in `dunbar()`, so there's room for more.
+- **Three sizes of house**, picked by the house's number, so neighbours vary:
+
+  | Size | Width | Depth | Storeys | Share |
+  | --- | --- | --- | --- | --- |
+  | Cottage | 7 | 7 | 2 | about a third |
+  | Terraced house | 8 | 8 | 2 | about a half |
+  | Townhouse | 11 | 9 | 3 | the rest |
+
+- **Every house has a front terrace.** The ground floor steps forward to the pavement with the front door in it, and the first-floor terrace sits on its roof, as the balconies already do. The playable balcony is the terrace of its own house.
+- **Every house has a back garden**, hedged from the neighbours' with the same low hedge as the playable garden, down to a back lane. The gardens back onto the next street's gardens across the lane. The playable garden fills its own plot (`PLOT_GARDENS`, one per size), half a tile in from the fences so its hedge stays inside them. Gardens made before the map take their plot's shape when they load, and anything that no longer fits goes back to the inventory.
+- **The balcony fits its terrace.** A balcony's slab is just big enough for its railings (`World.buildRoom`), and the terrace step below is exactly as big.
+- **Colours** come from Dunbar's row: brick, slate roofs, chimneys, painted doors. Next-door houses never share a colour.
+
+**Not in milestone 1:** Willow Lane is on the map, but it is still played on its own builder (milestone 2 makes it a spot). The shops and civic buildings are scenery, with nothing inside yet. The Common Room's view is unchanged.
+
+**The homes inside stay one design for now.** The townhouse is bigger outside than the terraced house's rooms. Bigger and smaller house shapes, matched to the map, are a separate piece of work (§8).
+
+## 6. Milestones
+
+1. ✅ **Dunbar's homes.** The generator, the spots for balconies and gardens, the renderer and the tests.
+2. **Willow Lane on the map.** The high street becomes a spot too, with the shops' interiors facing it. The residential streets lead off it.
+   - ✅ **The town round it.** Standing on Willow Lane, the map is drawn round the street in place of its old surround (`buildLane`): the green to the south, the allotments behind the shops, and the main street, its shops and the town beyond at either end. The street's coordinates are the map's, so the spot is the street's corner (`Backdrop.build`). The map leaves a hole for the street's own ground and draws none of its pieces, and the walkers are the street's own. The map uses the place's own style row, as the balconies and gardens do.
+   - Still to do: the shops' interiors facing the map, and the scale question (§8.4). On the map, the street's buildings are drawn 1.2 times bigger than in the room, so the main street's shops next door are bigger than Willow Lane's.
+3. **Pebble Court's block.** The Court, the Roof Terrace and every flat's balcony become spots on one map of the block. The Court's own builder retires.
+4. **The other places**, one at a time, each retiring the builder it used: Stoa-on-Sea, then the villages and farms, then the rest of Port Schelling.
+
+Each milestone ends with the four-view check (AGENTS.md) by day and night, in rain and snow, on the rooms it moves.
+
+## 7. Checks
+
+**Tests** (`tests/placeMaps.test.ts`):
+- every address up to the cap has a house, and no plot stands on another, on a street or lane, or on the high street
+- the high street is near the middle of town, shops line the main street and stand on the odd corner, there's one church, town hall and school, and the edge of town is narrower than its middle
+- all three sizes are used, and next-door houses differ in colour
+- the same map comes out every time
+- every balcony fits on its house's terrace, and every garden in its plot
+- a house's balcony and its garden face opposite ways, from the same house
+- the things in each garden and yard stay inside its hedges and clear of each other, nothing tall stands under a garden's tree, and gardens differ
+- the high street's buildings grow without their roofs meeting, and the map's own lamps keep off the high street
+- every green is dressed by its kind, with its paths, things and trees on it and clear of each other; every kind of green and of tree is used; neighbouring trees differ
+
+**In the browser:**
+- `/?showroom&map=fernhollow` shows the whole map, sharp, to walk round: drag or WASD to move, the wheel to zoom, Q/E to turn. Each house shows its number, and the card opens that house's balcony or garden.
+- `/?showroom&house=balcony&place=fernhollow&building=<n>&bay=<n>` and `&house=garden-plot-<size>`, through all four views.
+
+## 8. Open questions
+
+1. **Homes to match the map.** Should a townhouse's rooms be bigger inside, and a cottage's smaller? That needs two more house designs (ground floor, upstairs, garden) and a rule for which address gets which. Old saves fit themselves to a new shape (`fitLayout`), so nothing is lost.
+2. **Real neighbours everywhere.** The Court shows its neighbours' real balconies. A map could show every neighbour's terrace and garden as they've set them out. It's more to send on entry, so it's worth asking whether it's wanted.
+3. **Windows.** Indoor rooms' windows could show the map from their spot, instead of a painted view.
+4. **Willow Lane's scale.** On the map its buildings are drawn 1.2 times their size, so they stand level with the houses (§9.1). The playable street still uses them at their own size. Milestone 2 makes the street a spot on the map, and the two have to agree by then. Either the street's buildings grow in the room too (their doors, frontages and the shops' interiors with them), or the map's houses shrink to match.
+
+## 9. Making the town look lived in
+
+A visual review of Dunbar (November 2026) found the map right in layout but thin in detail. The houses are the right size, and they set the scale for everything else.
+
+### 9.1 Done in the first pass
+
+- **Willow Lane at the town's scale.** Its buildings were drawn at room scale, about half the houses' size. On the map they now grow towards the map's storey height (`STOREY_HEIGHT / HIGH_STREET_STOREY`), as far as their roofs can go without meeting their neighbours' (`highStreetScale`). In practice that's 1.2. Each keeps its front wall where it was. The street's ground, stalls, benches, trees and lamps stay at their own size.
+- **Hedges, not fences, between gardens.** Every house's garden is hedged from its neighbours' and from the lane, with the low hedge round the playable garden. The hedges round your own plot are left out, because the room's own hedge stands in for them. Shops' yards keep their fences.
+- **A few things in every neighbour's garden.** These are picked by the plot's seed (`yardThings`): a table on the patio, a washing line, a flower border along one hedge, and at the far end a shed, vegetable beds or a compost bin. Shops' yards get bins, and now and then a stack of crates. Nothing tall stands under a garden's tree. Your own garden shows none of this, because you fill it yourself, and neighbours' gardens could later show what their owners have set out (§8.2).
+- **One lamp per town.** The map's lamps are now the lamp post that stands on its high street (Willow Lane's `lamp-post`), lantern lit after dark. The map's own lamps keep off the high street, which has its own. Each place's map uses its high street's lamp as it's mapped.
+- **The pond.** Willow Lane's duck pond was drawn under the grass laid beneath the map, so only its sandy edge showed, as a jagged ring. It shows now. Its outline still follows the tiles. Smoothing it to the oval it's made from is a small job for later.
+
+### 9.2 The green spaces ✅
+
+The green across from Willow Lane was a big empty lawn holding two stalls, a bird bath and a handful of trees. The yards behind Willow Lane's shops, the school's playground and the grass left at the ends of short runs were bare too.
+
+**A table of green spaces.** Every kind of green space is a row in `GREENS` (`shared/placeMaps.ts`), as ground and backdrops are. Each green rect names its kind, and `dressGreen` lays out its paths, things and trees by the kind's rules, seeded by place and green so it's the same for everyone (`PlaceMap.greens`):
+
+| Kind | Where in Dunbar | Paths | Things | Trees |
+| --- | --- | --- | --- | --- |
+| Village green | across from Willow Lane | two gravel paths crossing in the middle | a bandstand or a war memorial where they meet, benches facing the long path with a bin by each pair, four flower beds round the middle | oaks, limes and birches round the edge |
+| Pocket park | grass left at the end of a run, or before a bigger building (any gap at least `POCKET_MIN` wide), from the pavement to the lane | a flagstone path through, if it's wide enough | a flower bed, and a bench and bin beside the path where there's room | cherries, birches and apples on alternate sides, none beside the houses' walls |
+| Allotments | behind Willow Lane's shops | a dirt spine down the long way | a row of plots, each a pair of beds with a shed, water butt or compost bin at its far end; a compost corner and a shed on the other side | apples and cherries along the other side |
+
+The churchyard and the playground belong to their buildings' plots, so they're dressed with them. The churchyard's trees are yews (`MapPlot.tree`). The school's yard has a painted court, a climbing frame and a bike shelter (`yardThings`). The rest of the churchyard (a path, a lychgate, more headstones) comes with the church (§9.4).
+
+**Rules, so it reads from all four views:**
+- Tall pieces (the bandstand, trees, sheds) keep to a green's edges or its middle. They follow the sight-line rule (`SIGHT`) like everything else, so any that would hide a room drop by its side.
+- Paths are ground letters from `GROUND`, drawn as rects just over the grass, never tile staircases.
+- Benches are the high street's own `park-bench`. Everything else is low-poly scenery built in `buildMap`.
+
+**Tests:** every green rect has a kind and its dressing, and every kind is used. Paths and things stay on their green, things don't share ground or stand on a path (except the bandstand or memorial where the paths meet), and no tree stands on a path or a thing. A green's trees are kinds it takes, never two of a kind side by side. Pocket parks never stand on a plot, and there are a few round town.
+
+### 9.3 Tree variety ✅
+
+The map had one tree shape (a round crown on a trunk) in three greens, about one per block.
+
+- **A tree table** (`MAP_TREES`): oak (broad and lumpy), lime and plane (tall and oval), silver birch (narrow, a pale trunk with dark marks), Scots pine (two dark tiers) and yew (one low dark cone), apple and cherry (small, round, with fruit). Each row has a crown shape, a height range, a spread, its colours, and whether it's deciduous. Deciduous trees turn with the seasons through their leaf material, as the catalogue's do. The birch and pine match the catalogue's `silver-birch` and `scots-pine`.
+- **Picked by place.** Each green kind lists the trees it takes. Gardens take apples, cherries, birches and the odd pine (`GARDEN_TREES`), the churchyard takes yews, and the green takes oaks, limes and birches. Street trees, planes and limes in turn, stand down the side streets' pavements, staggered across the road. The main street's pavements are too narrow for them, and no balcony looks straight down a side street.
+- **No two the same side by side.** That holds on each green, between next-door gardens, and in turn along a street. Sizes vary by seed within each kind's range.
+- **More of them.** About a third of gardens have a tree (`GARDEN_TREE_SHARE`, up from 30%), and every green has trees round its edge or along its side.
+
+**Tests:** every kind is used somewhere, some are deciduous and some evergreen, every tree's height is within its kind's range, next-door gardens never share a kind, about a third of gardens have a tree, and street trees stand on pavements and never on the high street.
+
+**Still to do:** blossom on the cherries and apples in spring, the way leaves already turn in autumn.
+
+### 9.4 The civic buildings
+
+These get their proper look when they're filled out: when each has an interior or a role in the game. Until then, here's what each needs.
+
+**Town hall** (main street, across the green from Willow Lane): it reads as a flat brown slab with a small turret.
+- A hipped slate roof, or a parapet with a cornice, so it has a skyline.
+- A columned porch with steps up to the door, and taller first-floor windows than the houses have.
+- A clock face on every side of the turret, not just one (rule 4: never rely on one side), and a flagpole.
+- Stone that's lighter and warmer than the houses' brick, with darker dressings at the corners.
+
+**Church** (south of the main street, in its churchyard): it's stubby, and its long walls are bare.
+- A taller, longer nave, with buttresses between tall pointed windows down both sides.
+- A porch on the side facing the street, and a big window over the west door.
+- A spire tall enough to be the town's landmark from every balcony, kept inside the sight-line rule by distance.
+- The churchyard from §9.2: path, lychgate, yews, more headstones.
+
+**School** (north of the main street): it has a bell turret and nothing else to set it apart from the houses.
+- Wide, tall classroom windows in bands, and separate entrances with their own little roofs.
+- The playground from §9.2, behind railings.
+- A low wing to one side, so it isn't one box.
+
+**Main-street shops** (the 57 generated ones): only their awning colours differ.
+- Some kinds of shopfront: a bay window, a pub with a hanging sign, a bank in stone, a café with tables out front.
+- Some roof variety: dormers, a gable to the street, the odd three-storey shop with a parapet.
+- No text that only one side shows; the shopfront's shape tells you what it is.
+
+**Willow Lane's buildings** settle with milestone 2 (§8.4).
+
+### 9.5 The country round the town
+
+**The problem.** Past the last houses, Dunbar stops at flat grass that runs out to the fog.
+- The two edge rows (41 houses) have gardens that back straight onto it, with no lane behind. Their gardens look out on nothing.
+- The rows get shorter towards the edges, so the town's corners are empty grass.
+- The main street runs on about 30 units past the last shops and stops in the grass.
+- The side streets through the edge rows end at the last garden.
+
+Whoever stands in an edge garden, at a row's end or on the main street sees this. Later, every village and farm will be mostly this kind of land (§6, milestone 4), so it's worth building as a system rather than as Dunbar's scenery.
+
+**The idea: a ring of countryside, laid out by rules.** Between the town's outline and an outer edge, the map gets a ring of land. Roads out of town divide it into parcels, and each parcel is a kind from a table (`OUTSKIRTS` in `shared/placeMaps.ts`), as green spaces are from `GREENS`. The map holds the parcels (`PlaceMap.outskirts`), each with its kind, rect, hedges, trees and things, seeded by place and parcel so they're the same for everyone.
+
+**Parcel kinds:**
+
+| Kind | What's in it | Height | Where it goes |
+| --- | --- | --- | --- |
+| Paddock | grass, a field shelter, a horse or two, post-and-rail fencing | low | next to the gardens |
+| Allotments | the green-space kind (§9.2), at the town's edge | low | next to the gardens |
+| Recreation ground | a mown pitch, a cricket square, a small pavilion, benches round the edge | low, with a short pavilion | near town, by a road |
+| Meadow | long grass and wildflowers, a footpath across, a bench | low | anywhere |
+| Pasture | grass, sheep or cows, a water trough, a gate | low | the middle ring |
+| Arable field | crops in rows that follow the season: ploughed in winter, green in spring, gold in late summer, stubble in autumn | low | the middle and outer rings |
+| Orchard | fruit trees in a grid (apple and cherry from `MAP_TREES`), long grass | medium | the middle ring |
+| Copse | a clump of oak, birch and pine, thick in the middle, with a path into it | tall | the outer ring only |
+| Stream | a winding strip of water with reeds, a footbridge where a path crosses, willows | low, with taller willows | crossing the ring once, if the place's row says so |
+
+**How it's laid out:**
+1. **The outline.** Walk round the outside of the plots: the edge rows' garden ends, the row ends, and the corners where the rows step in. The ring starts there and runs out to the outer edge, about `BACKDROP_GROUND_HALF` past the town's bounds.
+2. **Roads out.** The main street carries on east and west as a country road, narrowing to a lane with grass verges and hedges either side. Each side street through an edge row carries on as a footpath, with a stile or kissing gate where it leaves town. These split the ring into sectors.
+3. **The soft edge.** A back lane runs behind the edge rows' gardens, as it does between every other pair of rows, so the last gardens back onto a lane and a hedge rather than straight onto a field. The town's corners fill with paddocks and allotments.
+4. **Parcels.** Each sector is cut across into parcels of a field's size, roughly 20–40 units a side, by seed. Each parcel picks its kind from the table, weighted by how far it is from town: low kinds in the near ring (paddock, allotments, rec ground), the farmed kinds in the middle, copses only in the outer ring.
+5. **Hedgerows.** Every parcel edge that isn't a road gets a hedgerow: taller than the garden hedge (about 1.2), darker (the backdrops' `#5f8a4a`), with a gap and a gate where a path or track goes through. Now and then a hedgerow tree (oak or birch) stands in it.
+6. **The place's style.** The place's backdrop row sets its weights: a market town has more paddocks and a rec ground, a village more fields, a farm mostly pasture and arable, a seaside town dunes and the shore on one side. One table serves every place.
+
+**Rules, so it reads from all four views:**
+- **Low near, tall far.** Anything tall (a copse, a pavilion, a stand of willows) has to sit far enough out to stay under the sight line from the nearest garden (`SIGHT`), or it drops by side like everything else. The near ring holds only low kinds, so the gardens' views stay open.
+- **Fields aren't ground letters.** Every letter in `GROUND` has to be laid out in a playable room (`tests/rooms.test.ts`), and nobody walks on a field. So crop rows, ploughed earth and stubble are map-only surfaces in the renderer, coloured by the season (`SEASON_LOOK`). Paths and tracks use real letters (`e`, `s`), so a future walkable lane can reuse them.
+- **Seasons and weather.** Crops change through the year. Snow lies on fields and hedgerows like everywhere else. Deciduous hedgerow and copse trees turn with the leaves.
+- **Life.** Sheep and cows graze the pasture, in small groups that wander slowly inside their hedges. A tractor works an arable field by day. Birds already cross the sky (`AIR_DOODADS`), and meadows get the growing-ground flyers. Animals and vehicles thin out at night and in bad weather, as street life does (`streetLife`).
+
+**Drawing it without the cost.** The ring is far bigger than the town. Round a spot, `buildMap` builds the near ring in full and the rest as flat coloured parcels, hedgerow lines and simple trees, which the fog and blur hide. The map explorer draws it all.
+
+**What the tests check** (`tests/placeMaps.test.ts`):
+- parcels never overlap each other, a plot, a street or a green, and they cover the ring with no gaps
+- every kind is used somewhere, the near ring holds only low kinds, and copses are only in the outer ring
+- every edge garden backs onto a lane, and then a low parcel
+- the roads out join the main street and the side streets, and every parcel can be reached by a road, a track or a footpath
+- the same ring comes out every time
+
+**Steps:**
+1. The outline, the back lane behind the edge rows, and the roads out.
+2. Parcels and hedgerows, with the near-ring kinds (paddock, allotments, rec ground, meadow).
+3. The farmed kinds (pasture, arable, orchard) with the seasons, then copses and the stream.
+4. Life: grazing animals and the tractor.
+5. Each new map (milestone 4) picks its weights from its row, and the villages and farms are mostly ring.
+
+**Open questions:**
+1. **Neighbouring places on the horizon.** The region map puts every place at a point (`SETTLEMENT.at`). The far edge could show a faint church spire or a farmhouse in the direction of the nearest neighbour, so the world hangs together. Is that wanted, or is the fog enough?
+2. **Walking out.** Should the roads out ever be walkable, as a lane between places, or stay scenery? If they might be, the country road should be laid out at room scale from the start.
+3. **How far.** On a clear day the fog closes in about 200 units out (`fog.far`), and much nearer in mist. The ring could stop there, or go out to the explorer's view of the whole place.

@@ -7,6 +7,7 @@
 
 import { HOUSES } from '../../../shared/houses';
 import { SETTLEMENTS } from '../../../shared/settlements';
+import { placeMap } from '../../../shared/placeMaps';
 import { app } from '../app';
 import { net } from '../net';
 import { h, NO_AUTOFILL, toast } from './dom';
@@ -81,8 +82,12 @@ function menuBody(editor: HTMLElement | null) {
         link('Open', `/?showroom&house=${house.id}`, 'btn small')),
       h('div', { class: 'row tight wrap' }, ...places.map((s) => link(`${s.name} · ${s.home}`, `/?showroom&house=${s.id}`))));
   });
+  // A button for each place that has a map (shared/placeMaps.ts), to walk round it.
+  const mapped = SETTLEMENTS.filter((s) => placeMap(s.id));
   return h('div', { class: 'stack debug-menu' },
     editor,
+    mapped.length ? h('div', { class: 'row tight wrap' },
+      ...mapped.map((s) => link(mapped.length > 1 ? `Show map · ${s.name}` : 'Show map', `/?showroom&map=${s.id}`, 'btn small'))) : null,
     h('p', { class: 'muted-text' }, 'Previews open in a new tab and don’t need the server. Q/E turns them; add &turn=1 to 3 to the address to start turned.'),
     timeOfDay(),
     seasonSection(),

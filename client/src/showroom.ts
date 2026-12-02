@@ -1,6 +1,10 @@
 // Dev showroom: open /?showroom to see every catalogue item laid out in one
 // room, with no server or account needed. Handy when authoring new furniture.
 
+import * as THREE from 'three';
+import { Backdrop } from './render/backdrop';
+import { HOUSE_SIZES, placeMap } from '../../shared/placeMaps';
+import { ELEVATION, VIEW_HEIGHT } from '../../shared/camera';
 import { FURNITURE_LIST } from '../../shared/catalogue';
 import { blockedTiles, checkFloor, checkWall, dims } from '../../shared/placement';
 import { findPath } from '../../shared/pathfinding';
@@ -11,14 +15,14 @@ import { starSignGarments } from '../../shared/starSignClothing';
 import { starSignFurniture } from '../../shared/furniture/starSign';
 import { World } from './render/world';
 import { h } from './ui/dom';
-import { HOUSES } from '../../shared/houses';
+import { HOUSES, PLOT_GARDENS } from '../../shared/houses';
 import { SETTLEMENT, SETTLEMENTS } from '../../shared/settlements';
 import { courtLayout, isFloorTile, PUBLIC_ADDRESS, PUBLIC_LAYOUTS, SHAPES } from '../../shared/rooms';
 import { VILLAGE_STREETS } from '../../shared/village';
 import { RAMP_MS, seasonAt } from '../../shared/weather';
 import { BALCONY_SHAPE_ID, balconyLayout, windowsSeenFrom } from '../../shared/balcony';
 import { ROOFTOP_ID } from '../../shared/rooftop';
-import { backdropFor, outlook, overlooksCourt, placeBackdrop, STARTER_PLACE, type CourtFigure } from '../../shared/backdrops';
+import { backdropFor, outlook, overlooksCourt, placeBackdrop, STARTER_PLACE, STOREY_HEIGHT, type CourtFigure } from '../../shared/backdrops';
 import { CORRIDOR_SHAPE_ID, corridorLayout } from '../../shared/corridor';
 import { COMMON_ROOM_SHAPE_ID, commonRoomLayout } from '../../shared/commonRoom';
 
@@ -48,7 +52,9 @@ function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
         ...(hd.upstairs ? [[hd.upstairs.shape.id, () => ({ ...hd.upstairs!.layout(), floor: at.floor, wall: at.wall })]] : []),
         ...(hd.garden ? [[hd.garden.id, sampleBalcony]] : []),
       ];
-    })) };
+    })),
+    // A garden filling its plot on a place's map (&house=garden-plot-townhouse&place=fernhollow).
+    ...Object.fromEntries(Object.values(PLOT_GARDENS).map((s) => [s.id, sampleBalcony])) };
   const publicLayout = Object.hasOwn(previews, key) ? previews[key] : undefined;
   const place = starter || publicLayout ? null : SETTLEMENT[key] ?? SETTLEMENTS.find((s) => s.house === key) ?? SETTLEMENTS[0];
   const shape = place ? HOUSES[place.house].shape : publicLayout ? SHAPES[key] : HOUSES.flat.shape;
@@ -189,12 +195,110 @@ function showStarSign(root: HTMLElement, sign: string) {
   stage.addEventListener('wheel', (e) => world.zoomBy(e.deltaY < 0 ? 1.1 : 1 / 1.1));
 }
 
+/** /?showroom&map=<place>: walk round a place's whole map (shared/placeMaps.ts), sharp and
+ *  uncut, to review it. Drag or WASD/arrows to move, the wheel to zoom, Q/E to turn. Each house
+ *  has its number over it; open its balcony or garden from the card. */
+function showMap(root: HTMLElement, place: string) {
+  const map = placeMap(place);
+  root.replaceChildren();
+  if (!map) {
+    root.append(h('div', { class: 'card', style: { margin: '20px', padding: '14px' } }, `${SETTLEMENT[place]?.name ?? place} doesn’t have a map yet.`));
+    return;
+  }
+  const stage = h('div', { id: 'stage' });
+  root.append(stage);
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(2, devicePixelRatio));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  stage.append(renderer.domElement);
+  const scene = new Backdrop().buildWholeMap(placeBackdrop(place), map);
+  scene.background = new THREE.Color('#cfe0e6');
+  const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 2000);
+  // Start over the high street, in the middle of town.
+  const view = { x: map.street ? map.street.x + 24 : (map.bounds.x0 + map.bounds.x1) / 2, z: map.street ? map.street.z + 9 : (map.bounds.z0 + map.bounds.z1) / 2, zoom: 0.3, turn: 0 };
+  const counts = Object.keys(HOUSE_SIZES).map((s) => `${map.houses.filter((hs) => hs.size === s).length} ${s}s`).join(', ');
+  // House numbers over the roofs: the address index, which the balcony and garden links take.
+  const labels = h('div', { style: { position: 'fixed', inset: '0', pointerEvents: 'none' } });
+  const tags = map.houses.map((hs) => {
+    const tag = h('div', { class: 'debug-chip', style: { position: 'fixed', transform: 'translate(-50%, -50%)', fontSize: '11px', padding: '1px 6px' } }, String(hs.index));
+    labels.append(tag);
+    return { tag, at: new THREE.Vector3((hs.x0 + hs.x1) / 2, hs.storeys * STOREY_HEIGHT + 2.6, hs.front - (hs.facing * hs.depth) / 2) };
+  });
+  const bays = placeBackdrop(place).baysPerBuilding;
+  const input = h('input', { type: 'number', min: '0', max: String(map.houses.length - 1), value: '0', style: { width: '64px' } }) as HTMLInputElement;
+  const open = (room: string) => {
+    const i = Math.max(0, Number(input.value) || 0);
+    location.search = `?showroom&house=${room}&place=${place}&building=${Math.floor(i / bays)}&bay=${i % bays}`;
+  };
+  root.append(labels, h('div', { class: 'card', style: { position: 'fixed', top: '14px', left: '14px', padding: '10px 14px', maxWidth: '320px' } },
+    h('b', null, `${SETTLEMENT[place]?.name ?? place} · map`),
+    h('div', { class: 'muted-text' }, `${map.houses.length} houses: ${counts}`),
+    h('div', { class: 'muted-text' }, 'Drag or WASD to move · wheel to zoom · Q/E to turn'),
+    h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginTop: '8px' } }, 'House', input,
+      h('button', { class: 'debug-chip', type: 'button', onclick: () => open(BALCONY_SHAPE_ID) }, 'Balcony'),
+      h('button', { class: 'debug-chip', type: 'button', onclick: () => open(PLOT_GARDENS[map.houses[Math.max(0, Number(input.value) || 0)]?.size ?? 'terrace'].id) }, 'Garden'))));
+  const resize = () => renderer.setSize(innerWidth, innerHeight);
+  addEventListener('resize', resize);
+  resize();
+  // Moving follows the screen, whichever way the view is turned.
+  const az = () => Math.PI / 4 + view.turn * (Math.PI / 2);
+  const move = (right: number, up: number) => {
+    const a = az(), s = 1 / view.zoom;
+    view.x += (Math.cos(a) * right - (Math.sin(a) * up) / Math.sin(ELEVATION)) * s;
+    view.z += (-Math.sin(a) * right - (Math.cos(a) * up) / Math.sin(ELEVATION)) * s;
+  };
+  let drag: { x: number; y: number } | null = null;
+  stage.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY }; });
+  addEventListener('pointerup', () => { drag = null; });
+  addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const k = VIEW_HEIGHT / innerHeight;
+    move(-(e.clientX - drag.x) * k, (e.clientY - drag.y) * k);
+    drag = { x: e.clientX, y: e.clientY };
+  });
+  stage.addEventListener('wheel', (e) => { view.zoom = Math.min(3, Math.max(0.08, view.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); }, { passive: true });
+  const held = new Set<string>();
+  addEventListener('keydown', (e) => {
+    if (e.target === input) return;
+    if (e.key === 'q' || e.key === 'Q') view.turn = (view.turn + 3) % 4;
+    else if (e.key === 'e' || e.key === 'E') view.turn = (view.turn + 1) % 4;
+    else held.add(e.key.toLowerCase());
+  });
+  addEventListener('keyup', (e) => held.delete(e.key.toLowerCase()));
+  const key = (k: string) => (held.has(k) ? 1 : 0);
+  let last = performance.now();
+  const frame = (now: number) => {
+    const dt = Math.min(0.1, (now - last) / 1000);
+    last = now;
+    const speed = 14 * dt * view.zoom;
+    move((key('d') + key('arrowright') - key('a') - key('arrowleft')) * speed, (key('w') + key('arrowup') - key('s') - key('arrowdown')) * speed);
+    const a = az(), aspect = innerWidth / innerHeight, half = VIEW_HEIGHT / view.zoom / 2;
+    Object.assign(camera, { left: -half * aspect, right: half * aspect, top: half, bottom: -half });
+    camera.updateProjectionMatrix();
+    camera.position.set(view.x + Math.sin(a) * Math.cos(ELEVATION) * 500, Math.sin(ELEVATION) * 500, view.z + Math.cos(a) * Math.cos(ELEVATION) * 500);
+    camera.lookAt(view.x, 0, view.z);
+    renderer.render(scene, camera);
+    const show = view.zoom > 0.22;
+    for (const { tag, at } of tags) {
+      const p = at.clone().project(camera);
+      const on = show && Math.abs(p.x) < 1.05 && Math.abs(p.y) < 1.05;
+      tag.style.display = on ? '' : 'none';
+      if (on) Object.assign(tag.style, { left: `${((p.x + 1) / 2) * innerWidth}px`, top: `${((1 - p.y) / 2) * innerHeight}px` });
+    }
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
 export function startShowroom(root: HTMLElement) {
   const params = new URLSearchParams(location.search);
   const sign = params.get('sign');
   if (sign !== null) return showStarSign(root, sign);
   const home = params.get('house');
   if (home) return showHouse(root, home, params);
+  const mapped = params.get('map');
+  if (mapped !== null) return showMap(root, mapped || 'fernhollow');
   const theme = params.get('theme');
   const quiz = params.get('quiz');
   // &items=id,id picks pieces by id (for close review, with &zoom=1.6 and Q/E).

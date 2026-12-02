@@ -39,6 +39,7 @@ import { Backdrop, renderTexture } from './backdrop';
 import { AmbientPeople } from './ambientPeople';
 import { backdropFor, floorOf, GARDEN_LANE_DROP, type Address, type BackdropDef, type CourtFigure, type CourtView, type NeighbourBalcony } from '../../../shared/backdrops';
 import { WILLOW_LANE_ROAD } from '../../../shared/village';
+import { placeMap, SLAB_MARGIN, spotFor } from '../../../shared/placeMaps';
 import { BACKDROP_MIN_ZOOM, ELEVATION, FOLLOW_MIN_ZOOM, MAX_ZOOM, MIN_ZOOM, PORTRAIT_STRETCH, VIEW_HEIGHT, panLimit } from '../../../shared/camera';
 
 const WALL_T = 0.22;
@@ -387,11 +388,21 @@ export class World {
     // A garden's is the ground itself, barely above the lane; a balcony's a real slab.
     const earthenBase = this.view?.def.level === 'ground' || this.view?.def.level === 'lane';
     const slab = shape.backdrop === 'garden' ? GARDEN_LANE_DROP + 0.02 : earthenBase ? 0.12 : this.view ? 0.4 : 0.5;
-    const base = new THREE.Mesh(roomBox(W + WALL_T + 0.3 + ex + exW, slab, D + WALL_T + 0.3 + ex, this.view ? 0.05 : 0.12, 3),
+    // A balcony's slab is just big enough for its railings, so it sits on the terrace below; a
+    // garden's earth fills its plot to the neighbours' fences. Both line up with the map
+    // (shared/placeMaps.ts), so only a home on a mapped place gets them; the others keep the
+    // slab their row backdrops are built round.
+    const spotKind = shape.backdrop === 'garden' ? 'garden' : 'balcony';
+    const map = this.view && (shape.backdrop === 'home' || shape.backdrop === 'garden') ? placeMap(this.view.address.place) : null;
+    const fitted = !!(map && this.view && spotFor(map, this.view.address, spotKind));
+    const m = SLAB_MARGIN[spotKind], back = WALL_T + 0.075, front = shape.backdrop === 'garden' ? 0.5 : 0.38;
+    const [bw, bd] = fitted ? [W + 2 * m, D + back + front] : [W + WALL_T + 0.3 + ex + exW, D + WALL_T + 0.3 + ex];
+    const base = new THREE.Mesh(roomBox(bw, slab, bd, this.view ? 0.05 : 0.12, 3),
       // A garden's is earth; a balcony's the building's concrete.
       // Dusk sets indoor rooms on a plum plinth, like a piece on a stage (docs/plan-palette.md).
       new THREE.MeshStandardMaterial({ color: earthenBase ? '#9c7d5a' : this.view ? '#cbc3b8' : shape.outdoor ? '#cdb594' : '#5d3a66', roughness: 0.9 }));
-    base.position.set(W / 2 - WALL_T / 2 + 0.075 + (ex - exW) / 2, -slab / 2 - 0.001, D / 2 - WALL_T / 2 + 0.075 + ex / 2);
+    if (fitted) base.position.set(W / 2, -slab / 2 - 0.001, (D + front - back) / 2);
+    else base.position.set(W / 2 - WALL_T / 2 + 0.075 + (ex - exW) / 2, -slab / 2 - 0.001, D / 2 - WALL_T / 2 + 0.075 + ex / 2);
     base.receiveShadow = true;
     this.roomGroup.add(base);
     if (this.view) this.backdrop.build(this.view.def, this.view.address, { width: W, depth: D, height: H, base: new THREE.Box3().setFromObject(base) }, this.view.neighbours ?? [], this.view.court);

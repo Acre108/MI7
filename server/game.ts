@@ -22,7 +22,8 @@ import { FINISHES, fitsFurniture, validGarmentFinishes } from '../shared/finishe
 import { ownsLook, validLook } from '../shared/avatar';
 import { avatarShapeForTraits } from '../shared/quizCombinations';
 import { SETTLEMENT, SETTLEMENTS, settleError, type SettlementDef } from '../shared/settlements';
-import { homeDesign, houseOfShape, HOUSES, shapeForSide } from '../shared/houses';
+import { homeDesign, houseOfShape, HOUSES, PLOT_GARDENS, shapeForSide } from '../shared/houses';
+import { houseAt, placeMap } from '../shared/placeMaps';
 import { arrivalDoor, LINK_LABEL, PANEL, type Link } from '../shared/links';
 import { CORRIDOR_SHAPE_ID, corridorAddress, corridorIdFor, corridorLayout } from '../shared/corridor';
 import { BOARD_GAMES, COMMON_ROOM_SHAPE_ID, commonRoomIdFor, commonRoomLayout, commonRoomPlace, commonRoomShape, gameTableFurniture, LOCAL_SLOTS } from '../shared/commonRoom';
@@ -375,6 +376,7 @@ export class Game {
     const record = this.store.room(id) ?? this.newAnnex(id) ?? this.newCorridor(id);
     if (!record) return null;
     this.settleAddress(record);
+    this.settleGarden(record);
     const shape = SHAPES[record.shape];
     if (!shape) return null;
     this.fitLayout(record, shape);
@@ -536,11 +538,28 @@ export class Game {
     return record;
   }
 
+  /** A garden made before its place was mapped, or before its house moved, takes the shape of its
+   *  plot. Anything that no longer fits goes back to its owner (fitLayout). */
+  private settleGarden(record: RoomRecord) {
+    const annex = annexOf(record.id);
+    if (annex?.kind !== 'garden') return;
+    const home = this.rooms.get(annex.home)?.record ?? this.store.room(annex.home);
+    const shape = home && this.annexShape(home, 'garden');
+    if (!shape || shape.id === record.shape) return;
+    record.shape = shape.id;
+    this.store.saveRoom(record);
+  }
+
   /** The shape of a home's balcony, garden or upstairs, or null if it has none: a house has a
    *  garden and an upstairs, a flat a balcony, a terraced house a balcony off its upstairs. */
   private annexShape(home: RoomRecord, kind: AnnexKind): RoomShape | null {
     const house = houseOfShape(home.shape);
-    if (kind === 'garden') return house?.garden ?? null;
+    if (kind === 'garden') {
+      // On a place's map, a garden fills its house's plot (shared/placeMaps.ts).
+      const map = house?.garden && home.address ? placeMap(home.address.place) : null;
+      const plot = map ? houseAt(map, home.address!) : null;
+      return plot ? PLOT_GARDENS[plot.size] : house?.garden ?? null;
+    }
     if (kind === 'upstairs') return house?.upstairs?.shape ?? null;
     // Every home has a balcony but the houses that gave theirs up for a garden (and the starter studio has one without a door).
     if (!house) return balconyShape;

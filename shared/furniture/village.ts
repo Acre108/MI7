@@ -7,6 +7,10 @@ import { SHOP_COUNTER } from '../shops';
 const cream = '#fff0d3', slate = '#4e626b', glass = '#8cb5ba', brick = '#b46a54';
 /** The same two-unit opening used by the room doors. */
 export const HIGH_STREET_DOOR_HEIGHT = 2;
+/** How tall each storey of a high street building is, ground floor to upper floor. */
+export const HIGH_STREET_STOREY = 2.32;
+/** How deep a high street building's walls are, front to back, centred on its footprint. */
+export const HIGH_STREET_DEPTH = 3.6;
 const DOOR_X = 1.43;
 const DOOR_Z = 1.95;
 export const highStreetEntrance: Record<string, [number, number]> = {};
@@ -79,7 +83,7 @@ function house(id: string, name: string, plaster: string, trim: string, roof: st
   const h = twoStoreys ? 4.64 : 3.08;
   const chimneyTop = h + roofHeight + .42;
   const parts: Part[] = [
-    box([4.72, h, 3.6], [0, 0, 0], plaster),
+    box([4.72, h, HIGH_STREET_DEPTH], [0, 0, 0], plaster),
     box([4.8, 0.18, 3.68], [0, 0, 0], slate),
     flatRoof ? box([5, roofHeight, 3.95], [0, h, 0], roof)
       : { s: 'gable', size: [5, roofHeight, 3.95], at: [0, h, 0], c: roof },
@@ -103,7 +107,7 @@ function house(id: string, name: string, plaster: string, trim: string, roof: st
     ...otherWalls, { wall: 's', at: -1.24, kind: 'upper' }, { wall: 's', at: 1.24, kind: 'upper' },
   ]);
   highStreetArchitecture[id] = {
-    entry: DOOR_X * widthScale, width: 4.72 * widthScale, depth: 3.6,
+    entry: DOOR_X * widthScale, width: 4.72 * widthScale, depth: HIGH_STREET_DEPTH,
     floors: floors.map(floor => floor.map(bay => ({
       ...bay, at: bay.at * (bay.wall === 'n' || bay.wall === 's' ? widthScale : 1),
     }))),
@@ -114,7 +118,7 @@ function house(id: string, name: string, plaster: string, trim: string, roof: st
       const yaw = yawByWall[wall];
       const bay = BAY[kind];
       const x = wall === 'n' || wall === 'e' ? -at : at;
-      const y = bay.y + level * 2.32;
+      const y = bay.y + level * HIGH_STREET_STOREY;
       parts.push(...windowBay(x, y, bay).map(part => {
         if (!yaw) return part;
         const [px, py, pz] = part.at;

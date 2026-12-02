@@ -2,7 +2,7 @@
 
 Pebble Court's design plans, what state each one is in, and the decisions still open. Update this page, and the date, when a plan's status changes.
 
-Last updated 30 November 2026: the backdrop plans are closed, Whose Rules? is listed, the table games, Werewolf and palette plans are added. Back flats over the Court now look down into it, and a terraced house's balcony and garden show the front and back of the same house. Shared streets outside houses were tried and dropped.
+Last updated 30 November 2026: the place-maps plan is added, with Dunbar mapped. Back flats over the Court look down into it. Shared streets outside houses were tried and dropped.
 
 | Plan | Status | Still to do |
 | --- | --- | --- |
@@ -19,6 +19,7 @@ Last updated 30 November 2026: the backdrop plans are closed, Whose Rules? is li
 | [Backdrops](plan-backdrops.md) | Built in full: every balcony looks out on its place's street, out of focus, from its home's own address. Moving house gives a fresh balcony. The shared outdoor places are done through the plan below | Nothing. The open questions are listed below. |
 | [Homes, corridors and gardens](plan-homes.md) | Built: flats either side of a shared corridor with a lift, houses with a garden or yard and stairs up, and a Common Room in every place. A house's balcony (off its upstairs, on the first floor) and its garden are the front and back of the same two-storey house | Nothing. New players start in a city flat; flats are on floors 1–4 |
 | [Backdrops for the shared outdoor places](plan-outdoor-backdrops.md) | Closed. All three built: the Court in its block with the neighbours' real balconies round it, the Roof Terrace on the quay over the harbour, and Willow Lane. Back flats in the Court's wings now look down into the real Court, people and all | Nothing |
+| [A map of every place](plan-place-maps.md) | Milestone 1 built: Dunbar is mapped as a town, with Willow Lane at its heart, shops along the main street and on the odd corner, a church, a town hall and a school, and cottages, terraced houses and townhouses. Every balcony and garden is a spot on it. Walk round it at `/?showroom&map=fernhollow` | Willow Lane on the map, then Pebble Court's block, then the other places. Decide whether homes inside should match their size on the map. |
 | [Low-poly style](plan-low-poly-style.md) | Nearly all built: furniture, pets, garments, the avatar body and hair, every floor and wall material, every kind of outdoor ground, and lamp light. Classic stays the default | Review the rest of the catalogue from all four views. Convert the stepping stones, hedge and brick façade. The release performance check on a real device. Look again at the hairline, the checker floor and the disc rule. |
 
 ## Decisions waiting on you
@@ -44,6 +45,10 @@ Last updated 30 November 2026: the backdrop plans are closed, Whose Rules? is li
 - Should the neighbours' balconies show real neighbours' decorations? They have made-up ones for now.
 - Is the blur right? It's two numbers in `render/backdrop.ts`, easy to make softer or sharper.
 - ~~Should a back flat's balcony in Pebble Court's block look down into the real Court?~~ Decided and built: yes, with its layout and its people (see the outdoor backdrops plan, open question 5).
+
+**Place maps**
+- **Homes to match the map:** should a townhouse be bigger inside, and a cottage smaller? It needs two more house designs.
+- **Real neighbours everywhere:** should every neighbour's terrace and garden show as they've set it out, as the Court's balconies do?
 
 **Homes**
 - ~~Corridors, visits, house balconies, the social space, room height, name plates~~ Decided and built (see the plan's open questions).

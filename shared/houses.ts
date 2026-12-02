@@ -9,6 +9,7 @@
 // go in the scenery walls along the south and east edges too.
 
 import { groundMask } from './ground';
+import { HOUSE_SIZES, PLOT_GARDEN_SHORT, plotDepth, type HouseSize } from './placeMaps';
 import type { AddressSide, Doorway, PlacedItem, PlacedWallItem, RoomLayout, RoomShape, Rot } from './types';
 
 export type HouseId = 'flat' | 'terrace' | 'cottage' | 'farmhouse';
@@ -387,3 +388,17 @@ export function houseOfShape(shapeId: string): HouseDef | undefined {
 
 /** Every home shape: both sides of the block, upstairs and gardens. */
 export const HOME_SHAPES: RoomShape[] = Object.values(HOUSES).flatMap((h) => [h.shape, h.back?.shape, h.upstairs?.shape, h.garden].filter((s): s is RoomShape => !!s));
+
+/** Gardens on a place's map (shared/placeMaps.ts) fill their house's plot, from the back wall
+ *  to just short of the back lane, so the hedge runs where the neighbours' hedges do. A patio by the
+ *  house, a path down the middle of the lawn, beds along the sides and the bottom. */
+export const PLOT_GARDENS = Object.fromEntries((Object.keys(HOUSE_SIZES) as HouseSize[]).map((size) => {
+  // A tile narrower than the plot, half a tile in from each fence, and PLOT_GARDEN_SHORT short
+  // of the lane: its hedge stands inside the plot, where the map puts the neighbours' hedges.
+  const width = HOUSE_SIZES[size].width - 1, depth = plotDepth(size) - PLOT_GARDEN_SHORT, path = 3;
+  const rows = Array.from({ length: depth }, (_, z) => Array.from({ length: width }, (_, x) =>
+    z < 2 || x === path ? 'p' : z === depth - 1 || x === 0 || x === width - 1 ? 'b' : 'g').join(''));
+  return [size, garden(`garden-plot-${size}`, 'Back garden', rows)];
+})) as Record<HouseSize, RoomShape>;
+
+HOME_SHAPES.push(...Object.values(PLOT_GARDENS));

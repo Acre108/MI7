@@ -18,10 +18,15 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import {
   BACKDROP_GROUND_HALF, BAY_START, BAY_WIDTH, BALCONY_STOREY, GARDEN_LANE_DROP, STOREY_HEIGHT, STREET_LEVEL, floorOf,
-  buildingSeed, buildingStoreys, buildingTint, overlooksCourt, sideStreetAfter, streetLife,
+  buildingSeed, buildingStoreys, buildingTint, overlooksCourt, placeBackdrop, sideStreetAfter, streetLife,
   type Address, type BackdropDef, type CourtFigure, type CourtView, type NeighbourBalcony,
 } from '../../../shared/backdrops';
 import { COURT_ID, SHAPES } from '../../../shared/rooms';
+import { balconyShape } from '../../../shared/balcony';
+import { gardenTree, highStreetScale, MAP_TREES, placeMap, PLOT_GARDEN_SHORT, SLAB_MARGIN, SPOT_INSET, spotFor, TERRACE_DEPTH, treeHeight, type GreenThing, type GreenThingKind, type MapSpot, type MapTree, type PlaceMap } from '../../../shared/placeMaps';
+import { HIGH_STREET_DEPTH } from '../../../shared/furniture/village';
+import { PAL } from '../../../shared/furniture/parts';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { WALK_SPEED } from '../../../shared/protocol';
 import { ELEVATION } from '../../../shared/camera';
 import { GROUND, type GroundKind } from '../../../shared/ground';
@@ -35,8 +40,8 @@ import { passerbyLook } from './ambientPeople';
 import { settings } from '../audio';
 import { buildFurniture } from './models';
 import { FURNITURE } from '../../../shared/catalogue';
-import { footprintCentre } from '../../../shared/placement';
-import { WILLOW_LANE_PAVEMENT } from '../../../shared/village';
+import { dims, footprintCentre } from '../../../shared/placement';
+import { VILLAGE_STREETS, villageLayout, WILLOW_LANE_PAVEMENT } from '../../../shared/village';
 
 /** Debug menu: draw the backdrop blurred (as players see it), sharp (to check the geometry) or not at all. */
 export const backdropDebug = { mode: 'blurred' as 'blurred' | 'sharp' | 'off' };
@@ -58,6 +63,8 @@ const LATERAL = 90;
 const SIGHT = Math.tan(ELEVATION) * Math.SQRT2;
 /** How tall a dropped building's walls stay, round its section. */
 const STUB = 0.14;
+/** The low hedge round a garden, as round the playable one (World: the room's hedge). */
+const HEDGE_W = 0.42, HEDGE_H = 0.55;
 /** The flat roof of the storeys under the terraces, just below the terrace slabs. */
 const PODIUM_TOP = -0.45;
 /** How far a balcony's railing stands out past its last row of tiles (World's railings). */
@@ -499,7 +506,17 @@ export class Backdrop {
     // A block's yard, and its roof, are built their own way.
     if (def.enclosed) return this.buildCourt(def, address, neighbours, court);
     if (def.level === 'roof') return this.buildRoof(def, address);
+    // A place with a map: the room is a spot on it (docs/plan-place-maps.md). A high street
+    // that stands on its place's map is drawn round by the town, in the place's own style.
+    const map = placeMap(address.place);
+    const high = def.level === 'lane' && map?.street ? VILLAGE_STREETS.find((s) => s.id === map.street!.id) : undefined;
+    if (map?.street && high && high.shape.width === room.width && high.shape.depth === room.depth) {
+      const nobody = { ...map.houses[0], index: -1, x0: NaN, x1: NaN };
+      return this.buildMap(placeBackdrop(address.place), map, { house: nobody, facing: 1, x0: map.street.x, wall: map.street.z, y: 0 }, true, false, true);
+    }
     if (def.level === 'lane') return this.buildLane(def, address);
+    const spot = map && spotFor(map, address, ground ? 'garden' : 'balcony');
+    if (map && spot) return this.buildMap(def, map, spot, ground);
     const fixed = new Kit();
     // Your row: everything that stands right round the terrace, so it also goes into the
     // room's depth (see `occlude`) and the room tucks in behind it where it should.
@@ -595,6 +612,557 @@ export class Backdrop {
     }
     for (const g of occluders) g.traverse((o) => o.layers.enable(OCCLUDE_LAYER));
     this.buildLife(def, bandAt, address);
+  }
+
+  /** A home's balcony or garden as a spot on its place's map (shared/placeMaps.ts). The map is
+   *  built in its own frame, then turned and moved so the spot is where the room is.
+   *
+   *  Seen from all four sides, by rule: each piece is sorted by where it stands from the room
+   *  (behind its wall is north, past its edge south, otherwise east or west), and drops when
+   *  its side faces the camera if it's taller above the room's floor than the sight line allows
+   *  at its distance. It drops to just under the room's floor (to the ground behind a garden),
+   *  where a floor-plan cap shows. */
+  private buildMap(def: BackdropDef, map: PlaceMap, spot: MapSpot, garden: boolean, whole = false, street = false) {
+    const f = spot.facing;
+    // The room's frame: its wall where the spot's wall is; a balcony's sits at the building's
+    // front face (FZ), a garden's at the house's back wall (GARDEN_FRONT).
+    const wallZ = garden ? GARDEN_FRONT : FZ;
+    const O = new THREE.Vector3(spot.x0, spot.y, spot.wall - f * wallZ);
+    const toRoom = (x: number, z: number): [number, number] => [f * (x - O.x), f * (z - O.z)];
+    const yard = new THREE.Group();
+    yard.rotation.y = f > 0 ? 0 : Math.PI;
+    yard.position.set(-f * O.x, -O.y, -f * O.z);
+    // Where each cut drops to, in the map's frame, and the room's footprint in its own.
+    const pivot = O.y + (garden ? 0 : PODIUM_TOP);
+    const room = { x0: -0.4, x1: this.room.width + 0.4, z0: wallZ - 0.05, z1: this.room.depth + 0.35 };
+    const ground = new Kit(), lower = new Kit(), caps = new Kit();
+    const cutKits: Partial<Record<CutSide, { body: Kit; roof: Kit; top: number }>> = {};
+    // Only what's near the room is built; the explorer builds the lot.
+    const R = whole ? 1e4 : BACKDROP_GROUND_HALF + 20;
+
+    /** Which side of the room a piece stands on, and whether it has to drop when the camera's
+     *  that side: null if it never stands in the way. */
+    const cutFor = (x0: number, z0: number, x1: number, z1: number, top: number): CutSide | null => {
+      const [ax, az] = toRoom(x0, z0), [bx, bz] = toRoom(x1, z1);
+      const lo = { x: Math.min(ax, bx), z: Math.min(az, bz) }, hi = { x: Math.max(ax, bx), z: Math.max(az, bz) };
+      const above = top - O.y;
+      if (whole || above <= 0.05) return null;
+      let side: CutSide, gap: number;
+      if (hi.z <= room.z0 + 0.05) { side = 'n'; gap = room.z0 - hi.z; }
+      else if (lo.z >= room.z1 - 0.05) { side = 's'; gap = lo.z - room.z1; }
+      else if (lo.x >= room.x1 - 0.05) { side = 'e'; gap = lo.x - room.x1; }
+      else if (hi.x <= room.x0 + 0.05) { side = 'w'; gap = room.x0 - hi.x; }
+      else {
+        // Overlapping the room's edge (a tree's crown, say): the side its middle stands on.
+        const cx = (lo.x + hi.x) / 2, cz = (lo.z + hi.z) / 2;
+        side = cz >= room.z1 ? 's' : cx >= room.x1 ? 'e' : cx <= room.x0 ? 'w' : 'n';
+        gap = 0;
+      }
+      return above > SIGHT * gap - 0.5 ? side : null;
+    };
+    /** Something to build: its boxes go below the cut, or into its side's dropping group, and so
+     *  do whole models (Willow Lane's buildings). */
+    const objects: { obj: THREE.Object3D; side: CutSide | null }[] = [];
+    const piece = (x0: number, z0: number, x1: number, z1: number, top: number) => {
+      const side = cutFor(x0, z0, x1, z1, top);
+      const kit = side ? (cutKits[side] ??= { body: new Kit(), roof: new Kit(), top: 0 }) : null;
+      if (kit) kit.top = Math.max(kit.top, top);
+      return {
+        cut: !!kit,
+        box: (m: THREE.Material, bx0: number, y0: number, bz0: number, bx1: number, y1: number, bz1: number, uv?: UV) => {
+          const [za, zb] = bz0 < bz1 ? [bz0, bz1] : [bz1, bz0];
+          if (!kit || y1 <= pivot) lower.box(m, bx0, y0, za, bx1, y1, zb, uv);
+          else if (y0 >= pivot) kit.body.box(m, bx0, y0, za, bx1, y1, zb, uv);
+          else { lower.box(m, bx0, y0, za, bx1, pivot, zb, uv); kit.body.box(m, bx0, pivot, za, bx1, y1, zb, uv); }
+        },
+        add: (m: THREE.Material, g: Geo, roof = false) => (kit ? (roof ? kit.roof : kit.body) : lower).add(m, g),
+        object: (obj: THREE.Object3D) => objects.push({ obj, side }),
+      };
+    };
+    const nearby = (x0: number, z0: number, x1: number, z1: number) => x1 > O.x - R && x0 < O.x + R && z1 > O.z - R && z0 < O.z + R;
+
+    // The ground: grass everywhere, then the streets, side streets, back lanes and greens, and
+    // each plot's garden or yard.
+    const flat = { w: 2, h: 2, ox: 0, oy: 0 };
+    ground.box(groundMat('g'), O.x - R, -1.2, O.z - R, O.x + R, -0.02, O.z + R, flat);
+    // Standing on the high street itself, its own ground is the room's: the map's leaves a hole.
+    const hole = street && map.street ? { x0: map.street.x, z0: map.street.z, x1: map.street.x + this.room.width, z1: map.street.z + this.room.depth } : null;
+    const outside = <B extends { x0: number; x1: number; z0: number; z1: number }>(b: B): B[] => {
+      if (!hole || b.x1 <= hole.x0 || b.x0 >= hole.x1 || b.z1 <= hole.z0 || b.z0 >= hole.z1) return [b];
+      return [
+        { ...b, z1: Math.min(b.z1, hole.z0) }, { ...b, z0: Math.max(b.z0, hole.z1) },
+        { ...b, z0: Math.max(b.z0, hole.z0), z1: Math.min(b.z1, hole.z1), x1: Math.min(b.x1, hole.x0) },
+        { ...b, z0: Math.max(b.z0, hole.z0), z1: Math.min(b.z1, hole.z1), x0: Math.max(b.x0, hole.x1) },
+      ].filter((r) => r.x1 - r.x0 > 0.01 && r.z1 - r.z0 > 0.01);
+    };
+    for (const band of map.bands) for (const b of outside(band)) {
+      if (!nearby(b.x0, b.z0, b.x1, b.z1)) continue;
+      const y = b.use === 'pavement' ? 0.12 : b.use === 'lane' ? -GARDEN_LANE_DROP : 0.004;
+      ground.box(groundMat(b.kind), Math.max(b.x0, O.x - R), -1, Math.max(b.z0, O.z - R), Math.min(b.x1, O.x + R), y, Math.min(b.z1, O.z + R), flat);
+    }
+    const kind = def.facade.kind, trim = def.facade.trim;
+    const slab = plain('#cbc3b8', 0.85), metal = plain('#5f6b66', 0.5, 0.4), cap = plain('#e9e1d2', 0.8);
+    const fence = plain('#9a7a55', 0.9), ledge = plain(trim, 0.8), stone = plain('#cfc4ae', 0.9);
+    const slate = plain(def.facade.roof === 'tile' ? '#a85f43' : '#5f6872', 0.8);
+    const sectionCap = (x0: number, z0: number, x1: number, z1: number) =>
+      caps.box(sectionMat(), x0 + 0.03, pivot + STUB, Math.min(z0, z1) + 0.03, x1 - 0.03, pivot + STUB + 0.02, Math.max(z0, z1) - 0.03, { w: BW, h: 1, ox: 0, oy: 0 });
+    /** A tree, its trunk and its crown. */
+    /** A tree of its kind (shared/placeMaps.ts: MAP_TREES), its crown by the kind's shape.
+     *  Trees go whole when their side faces the camera, as roofs do, rather than squashing. */
+    const tree = (mt: MapTree) => {
+      const def = MAP_TREES[mt.kind], H = treeHeight(mt), R = def.spread * (0.9 + mt.size * 0.2);
+      const { x: tx, z: tz } = mt;
+      const t = piece(tx - R, tz - R, tx + R, tz + R, H);
+      const leaves = leafy(def.leaf, def.deciduous ? 'deciduous' : 'evergreen'), bark = plain(def.trunk, 0.9);
+      const blob = (r: number, x: number, y: number, z: number, sy = 1) => {
+        const g = new THREE.IcosahedronGeometry(r, 1); g.scale(1, sy, 1); g.translate(x, y, z); t.add(leaves, g, true);
+      };
+      const trunk = (r: number, top: number) => {
+        const g = new THREE.CylinderGeometry(r * 0.75, r, top, 7); g.translate(tx, top / 2, tz); t.add(bark, g, true);
+      };
+      switch (def.crown) {
+        case 'broad': // an oak: a thick trunk and a wide, lumpy crown
+          trunk(0.24, H * 0.55);
+          blob(R * 0.62, tx, H - R * 0.7, tz, 0.85);
+          blob(R * 0.5, tx + R * 0.45, H - R * 0.95, tz + R * 0.2, 0.85);
+          blob(R * 0.5, tx - R * 0.42, H - R * 0.9, tz - R * 0.25, 0.85);
+          blob(R * 0.45, tx + R * 0.1, H - R * 0.85, tz - R * 0.5, 0.85);
+          break;
+        case 'oval': // a lime or a plane: a tall trunk and a tall rounded crown
+          trunk(0.18, H * 0.5);
+          blob(R * 0.85, tx, H - R * 1.15, tz, 1.35);
+          blob(R * 0.55, tx + R * 0.35, H - R * 1.6, tz - R * 0.3);
+          break;
+        case 'narrow': // a birch: a pale trunk with dark marks, a slim crown in two lumps
+          trunk(0.1, H * 0.75);
+          for (const y of [0.3, 0.45, 0.6]) t.add(plain('#3d3a36', 0.9), boxGeo(tx - 0.11, H * y, tz - 0.11, tx + 0.11, H * y + 0.08, tz + 0.11), true);
+          blob(R * 0.75, tx, H - R * 1.6, tz, 1.4);
+          blob(R * 0.6, tx + R * 0.15, H - R * 0.6, tz - R * 0.1, 1.3);
+          break;
+        case 'cone': { // a pine or a yew: a dark cone, in two tiers for the tall ones
+          const tall = H > 4.6;
+          trunk(tall ? 0.14 : 0.18, tall ? H * 0.45 : H * 0.25);
+          const tiers = tall ? [[H * 0.35, H * 0.4, R], [H * 0.62, H * 0.38, R * 0.72]] : [[H * 0.15, H * 0.85, R]];
+          for (const [y, h, r] of tiers) {
+            const g = new THREE.ConeGeometry(r, h, 7); g.translate(tx, y + h / 2, tz); t.add(leaves, g, true);
+          }
+          break;
+        }
+        case 'small': // an apple or a cherry: a short trunk, a round crown, fruit or blossom
+          trunk(0.12, H * 0.45);
+          blob(R * 0.8, tx, H - R * 0.8, tz, 0.9);
+          if (def.fruit) for (let k = 0; k < 5; k++) {
+            const a = k * 1.26 + mt.size * 3, f = new THREE.IcosahedronGeometry(0.11, 0);
+            f.translate(tx + Math.cos(a) * R * 0.72, H - R * 0.8 + ((k % 3) - 1) * 0.3, tz + Math.sin(a) * R * 0.72);
+            t.add(plain(def.fruit, 0.7), f, true);
+          }
+          break;
+      }
+    };
+    /** A length of the low garden hedge, as round your own garden. */
+    const hedgeMat = leafy('#80aa66', 'evergreen');
+    const hedgeGeo = (x0: number, z0: number, x1: number, z1: number) => {
+      const g = new RoundedBoxGeometry(x1 - x0, HEDGE_H, z1 - z0, 2, 0.16);
+      g.translate((x0 + x1) / 2, HEDGE_H / 2, (z0 + z1) / 2);
+      return g;
+    };
+    /** Something in a neighbour's garden or a shop's yard (shared/placeMaps.ts: yardThings). */
+    const timber = plain('#8a6d52', 0.9), darkTimber = plain('#5d4a3a', 0.9), felt = plain('#4a4f55', 0.85), soil = plain('#6b4f3a', 0.95);
+    const greens = leafy('#6f9a58'), clump = leafy('#5e8a4c');
+    const cloths = ['#e9e1d2', '#b8483e', '#3e5c8a', '#d9a441', '#8fb0a0', '#c98a9a'];
+    const TOPS: Record<GreenThingKind, number> = {
+      shed: 2.1, 'washing-line': 1.8, 'veg-beds': 0.5, table: 0.9, 'flower-border': 0.45, compost: 0.9, bins: 1.05, crates: 1.1,
+      'climbing-frame': 2.2, 'court-markings': 0.05, 'bike-shelter': 2.1, bandstand: 4.2, memorial: 3.2, bench: 0.95, 'flower-bed': 0.5, bin: 0.85, 'water-butt': 1,
+    };
+    const yardThing = (t: GreenThing, n: number) => {
+      const cx = (t.x0 + t.x1) / 2, cz = (t.z0 + t.z1) / 2;
+      const k = piece(t.x0, t.z0, t.x1, t.z1, TOPS[t.kind]);
+      switch (t.kind) {
+        case 'bench': { // the park bench that stands on the high street
+          const fd = FURNITURE['park-bench'];
+          if (!fd) break;
+          const obj = buildFurniture(fd);
+          obj.position.set(cx, 0, cz);
+          obj.rotation.y = ((t.rot ?? 0) * Math.PI) / 2;
+          k.object(obj);
+          break;
+        }
+        case 'bandstand': { // an eight-sided stand: a stone plinth, posts, and a green roof
+          const r = (t.x1 - t.x0) / 2;
+          const plinth = new THREE.CylinderGeometry(r, r, 0.5, 8); plinth.translate(cx, 0.25, cz);
+          k.add(plain('#d8cfbf', 0.9), plinth);
+          const deck = new THREE.CylinderGeometry(r - 0.1, r - 0.1, 0.06, 8); deck.translate(cx, 0.53, cz);
+          k.add(timber, deck);
+          for (let i = 0; i < 8; i++) {
+            const a = (i / 8) * Math.PI * 2 + Math.PI / 8, px = cx + Math.cos(a) * (r - 0.35), pz = cz + Math.sin(a) * (r - 0.35);
+            k.box(plain('#e9e1d2', 0.6), px - 0.06, 0.5, pz - 0.06, px + 0.06, 3.0, pz + 0.06);
+            if (i % 2) k.box(plain('#e9e1d2', 0.6), px - 0.04, 0.95, pz - 0.04, px + 0.04, 1.0, pz + 0.04);
+          }
+          const roof = new THREE.ConeGeometry(r + 0.3, 1.1, 8); roof.rotateY(Math.PI / 8); roof.translate(cx, 3.55, cz);
+          k.add(plain('#5f8a76', 0.6, 0.2), roof, true);
+          const tip = new THREE.SphereGeometry(0.14, 8, 6); tip.translate(cx, 4.15, cz);
+          k.add(plain(PAL.brass, 0.4, 0.6), tip, true);
+          break;
+        }
+        case 'memorial': // a stepped stone plinth and a tall shaft
+          k.box(plain('#cfc4ae', 0.9), t.x0, 0, t.z0, t.x1, 0.25, t.z1);
+          k.box(plain('#cfc4ae', 0.9), t.x0 + 0.35, 0.25, t.z0 + 0.35, t.x1 - 0.35, 0.5, t.z1 - 0.35);
+          k.box(plain('#d8cfbf', 0.9), cx - 0.4, 0.5, cz - 0.4, cx + 0.4, 1.2, cz + 0.4);
+          k.box(plain('#d8cfbf', 0.9), cx - 0.22, 1.2, cz - 0.22, cx + 0.22, 3.0, cz + 0.22);
+          k.box(plain('#d8cfbf', 0.9), cx - 0.32, 3.0, cz - 0.32, cx + 0.32, 3.2, cz + 0.32);
+          break;
+        case 'flower-bed': { // a raised bed, edged in stone, full of flowers
+          k.box(plain('#cfc4ae', 0.9), t.x0, 0, t.z0, t.x1, 0.18, t.z1);
+          k.box(soil, t.x0 + 0.12, 0.18, t.z0 + 0.12, t.x1 - 0.12, 0.2, t.z1 - 0.12);
+          const flowers = ['#d9667a', '#f4dc6b', '#e9e1d2', '#a77bc0', '#e8915a'];
+          let i = 0;
+          for (let x = t.x0 + 0.35; x < t.x1 - 0.2; x += 0.45) for (let z = t.z0 + 0.35; z < t.z1 - 0.2; z += 0.45, i++) {
+            k.box(clump, x - 0.18, 0.2, z - 0.18, x + 0.18, 0.36, z + 0.18);
+            if ((n + i) % 3 !== 2) k.box(plain(flowers[(Math.abs(n) + i) % flowers.length], 0.8), x - 0.09, 0.36, z - 0.09, x + 0.09, 0.46, z + 0.09);
+          }
+          break;
+        }
+        case 'bin':
+          k.box(plain('#2f4a3a', 0.6, 0.2), t.x0 + 0.05, 0, t.z0 + 0.05, t.x1 - 0.05, 0.8, t.z1 - 0.05);
+          k.box(plain('#2f3437', 0.6), t.x0, 0.8, t.z0, t.x1, 0.85, t.z1);
+          break;
+        case 'water-butt': {
+          const g = new THREE.CylinderGeometry(0.34, 0.3, 0.95, 10); g.translate(cx, 0.48, cz);
+          k.add(plain('#3f5a48', 0.6), g);
+          break;
+        }
+        case 'court-markings': { // painted lines on the playground: a court and a hopscotch
+          const line = plain('#f4efe3', 0.7), y = 0.012, wl = 0.08;
+          k.box(line, t.x0, 0, t.z0, t.x1, y, t.z0 + wl); k.box(line, t.x0, 0, t.z1 - wl, t.x1, y, t.z1);
+          k.box(line, t.x0, 0, t.z0, t.x0 + wl, y, t.z1); k.box(line, t.x1 - wl, 0, t.z0, t.x1, y, t.z1);
+          k.box(line, cx - wl / 2, 0, t.z0, cx + wl / 2, y, t.z1);
+          const ring = new THREE.RingGeometry(0.9, 0.98, 24); ring.rotateX(-Math.PI / 2); ring.translate(cx, y, cz);
+          k.add(line, ring);
+          break;
+        }
+        case 'climbing-frame': { // a red frame of bars, a platform, and a slide down one side
+          const bar = plain('#b8483e', 0.5, 0.3), w = t.x1 - t.x0;
+          for (const x of [t.x0 + 0.1, t.x1 - 0.1]) for (const z of [t.z0 + 0.1, t.z1 - 0.1]) k.box(bar, x - 0.05, 0, z - 0.05, x + 0.05, 2.0, z + 0.05);
+          for (const y of [0.7, 1.4, 2.0]) {
+            k.box(bar, t.x0 + 0.1, y - 0.04, t.z0 + 0.06, t.x1 - 0.1, y + 0.04, t.z0 + 0.14);
+            k.box(bar, t.x0 + 0.1, y - 0.04, t.z1 - 0.14, t.x1 - 0.1, y + 0.04, t.z1 - 0.06);
+          }
+          k.box(timber, t.x0 + 0.1, 1.2, t.z0 + 0.1, t.x0 + w * 0.55, 1.28, t.z1 - 0.1);
+          const slide = new THREE.BoxGeometry(0.6, 0.06, 2.2); slide.rotateX(0.55); slide.translate(t.x1 - 0.5, 0.65, cz);
+          k.add(plain('#d9a441', 0.5), slide);
+          break;
+        }
+        case 'bike-shelter': // a lean-to roof on posts, bikes beneath
+          for (const x of [t.x0 + 0.1, t.x1 - 0.1]) for (const z of [t.z0 + 0.1, t.z1 - 0.1]) k.box(metal, x - 0.04, 0, z - 0.04, x + 0.04, z === t.z0 + 0.1 ? 2.0 : 1.7, z + 0.04);
+          k.add(plain('#cfe0e6', 0.3), boxGeo(t.x0 - 0.1, 1.95, t.z0 - 0.1, t.x1 + 0.1, 2.05, t.z1 + 0.1), true);
+          for (let x = t.x0 + 0.5; x < t.x1 - 0.3; x += 0.6) k.box(plain(cloths[Math.abs(Math.round(x * 3 + n)) % cloths.length], 0.6), x - 0.03, 0.2, cz - 0.55, x + 0.03, 0.85, cz + 0.55);
+          break;
+        case 'shed':
+          k.box(timber, t.x0, 0, t.z0, t.x1, 1.85, t.z1);
+          k.add(felt, boxGeo(t.x0 - 0.12, 1.85, t.z0 - 0.12, t.x1 + 0.12, 2.0, t.z1 + 0.12), true);
+          for (const [a, b] of [[t.z0 - 0.03, t.z0], [t.z1, t.z1 + 0.03]]) {
+            k.box(darkTimber, cx - 0.36, 0, a, cx + 0.36, 1.6, b);
+            k.box(plain('#cfe0e6', 0.3), t.x1 - 0.7, 1.0, a, t.x1 - 0.25, 1.45, b);
+          }
+          break;
+        case 'washing-line': {
+          for (const z of [t.z0 + 0.05, t.z1 - 0.05]) k.box(darkTimber, cx - 0.04, 0, z - 0.04, cx + 0.04, 1.8, z + 0.04);
+          k.box(plain('#e9e1d2', 0.6), cx - 0.012, 1.74, t.z0 + 0.05, cx + 0.012, 1.76, t.z1 - 0.05);
+          const len = t.z1 - t.z0, count = 2 + (Math.abs(n) % 3);
+          for (let i = 0; i < count; i++) {
+            const z = t.z0 + len * ((i + 1) / (count + 1)), half = 0.2 + ((n + i) % 3) * 0.08, drop = 0.4 + ((n + i * 2) % 3) * 0.12;
+            k.box(plain(cloths[(Math.abs(n) + i) % cloths.length], 0.9), cx - 0.02, 1.74 - drop, z - half, cx + 0.02, 1.74, z + half);
+          }
+          break;
+        }
+        case 'veg-beds':
+          for (const [a, b] of [[t.x0, cx - 0.3], [cx + 0.3, t.x1]]) {
+            k.box(timber, a, 0, t.z0, b, 0.3, t.z1);
+            k.box(soil, a + 0.08, 0.3, t.z0 + 0.08, b - 0.08, 0.32, t.z1 - 0.08);
+            for (let x = a + 0.35; x < b - 0.2; x += 0.55) k.box(greens, x - 0.15, 0.32, t.z0 + 0.2, x + 0.15, 0.5, t.z1 - 0.2);
+          }
+          break;
+        case 'table':
+          k.box(timber, cx - 0.45, 0.68, cz - 0.45, cx + 0.45, 0.74, cz + 0.45);
+          k.box(darkTimber, cx - 0.05, 0, cz - 0.05, cx + 0.05, 0.68, cz + 0.05);
+          for (const s of [-1, 1]) {
+            k.box(timber, cx + s * 0.75 - 0.2, 0.4, cz - 0.2, cx + s * 0.75 + 0.2, 0.45, cz + 0.2);
+            k.box(timber, cx + s * 0.95 - 0.03, 0.45, cz - 0.2, cx + s * 0.95 + 0.03, 0.9, cz + 0.2);
+            k.box(darkTimber, cx + s * 0.75 - 0.03, 0, cz - 0.03, cx + s * 0.75 + 0.03, 0.4, cz + 0.03);
+          }
+          break;
+        case 'flower-border': {
+          k.box(soil, t.x0, 0, t.z0, t.x1, 0.1, t.z1);
+          const flowers = ['#d9667a', '#f4dc6b', '#e9e1d2', '#a77bc0', '#e8915a'];
+          for (let z = t.z0 + 0.3, i = 0; z < t.z1 - 0.2; z += 0.5, i++) {
+            k.box(clump, cx - 0.28, 0.1, z - 0.22, cx + 0.28, 0.32, z + 0.22);
+            if ((n + i) % 3 !== 2) k.box(plain(flowers[(Math.abs(n) + i) % flowers.length], 0.8), cx - 0.12, 0.32, z - 0.1, cx + 0.12, 0.44, z + 0.1);
+          }
+          break;
+        }
+        case 'compost':
+          k.box(darkTimber, t.x0 + 0.05, 0, t.z0 + 0.05, t.x1 - 0.05, 0.85, t.z1 - 0.05);
+          k.box(soil, t.x0 + 0.12, 0.85, t.z0 + 0.12, t.x1 - 0.12, 0.88, t.z1 - 0.12);
+          break;
+        case 'bins':
+          for (const [a, b] of [[t.x0 + 0.05, cx - 0.1], [cx + 0.1, t.x1 - 0.05]]) {
+            k.box(plain(n % 2 ? '#3f5a48' : '#3f4a5a', 0.7), a, 0, t.z0 + 0.05, b, 0.95, t.z1 - 0.05);
+            k.box(plain('#2f3437', 0.7), a - 0.03, 0.95, t.z0 + 0.02, b + 0.03, 1.03, t.z1 - 0.02);
+          }
+          break;
+        case 'crates':
+          k.box(timber, t.x0, 0, t.z0, cx - 0.05, 0.5, t.z1);
+          k.box(darkTimber, cx + 0.05, 0, t.z0, t.x1, 0.5, t.z1);
+          k.box(timber, t.x0 + 0.3, 0.5, t.z0 + 0.1, t.x1 - 0.3, 1.0, t.z1 - 0.1);
+          break;
+      }
+    };
+    /** A street lamp, the town's one kind: the same lamp post as stands on its high street
+     *  (shared/furniture/court.ts: lamp-post), its lantern glowing after dark. */
+    const iron = plain(PAL.charcoal, 0.5, 0.4);
+    const lampPost = (lx: number, lz: number) => {
+      const y = 0.12;
+      const lamp = piece(lx - 0.2, lz - 0.2, lx + 0.2, lz + 0.2, y + 2.8);
+      const cyl = (r0: number, r1: number, h: number, at: number) => { const g = new THREE.CylinderGeometry(r1, r0, h, 8); g.translate(lx, y + at + h / 2, lz); return g; };
+      lamp.add(iron, cyl(0.17, 0.136, 0.16, 0));
+      lamp.add(iron, cyl(0.045, 0.045, 2.0, 0.14));
+      lamp.add(iron, cyl(0.09, 0.09, 0.1, 2.1));
+      lamp.add(lampHead(), boxGeo(lx - 0.14, y + 2.2, lz - 0.14, lx + 0.14, y + 2.52, lz + 0.14));
+      const capG = new THREE.ConeGeometry(0.21 * Math.SQRT2, 0.22, 4); capG.rotateY(Math.PI / 4); capG.translate(lx, y + 2.61, lz);
+      lamp.add(iron, capG);
+      const knob = new THREE.SphereGeometry(0.04, 6, 4); knob.translate(lx, y + 2.74, lz);
+      lamp.add(plain(PAL.brass, 0.4, 0.6), knob);
+    };
+
+    for (const p of map.plots) {
+      const back = p.front - p.facing * p.depth;
+      if (!nearby(p.x0, Math.min(p.front, p.plotEnd) - 6, p.x1, Math.max(p.front, p.plotEnd) + 6)) continue;
+      const mine = p === spot.house;
+      const H = p.storeys * S, w = p.x1 - p.x0;
+      const out = (z: number, d: number) => z + p.facing * d; // `d` further out from the front
+      const brick = facadeMat(kind, 'blank', p.tint, trim), windows = facadeMat(kind, 'window', p.tint, trim);
+      const doors = facadeMat(kind, 'door', p.tint, trim, p.door, p.door);
+      const panes = Math.max(2, Math.round(w / 3.5));
+      const winUV: UV = { w: w / panes, h: S, ox: p.x0, oy: 0 }, doorUV: UV = { w, h: S, ox: p.x0, oy: 0 };
+      const roofH = p.depth * 0.38;
+      const z0 = Math.min(p.front, back), z1 = Math.max(p.front, back);
+
+      // The garden or yard behind. Gardens are hedged from the neighbours' and from the lane
+      // with the same low hedge as your own (World: the room's hedge), which stands in for the
+      // hedges round your plot; yards are fenced.
+      ground.box(groundMat(p.kind === 'house' ? 'g' : p.kind === 'church' ? 'g' : 'p'), p.x0, -0.6, back, p.x1, 0, p.plotEnd, flat);
+      const z0y = Math.min(back, p.plotEnd), z1y = Math.max(back, p.plotEnd);
+      if (p.kind === 'house' && back !== p.plotEnd) {
+        const yardPiece = piece(p.x0 - HEDGE_W / 2, z0y, p.x1, z1y, HEDGE_H);
+        // The hedge on its west side is shared with the plot next door: left out if that's yours.
+        const westMine = garden && spot.house.x1 === p.x0 && spot.house.facing === p.facing && spot.house.plotEnd === p.plotEnd;
+        if (!(mine && garden) && !westMine) yardPiece.add(hedgeMat, hedgeGeo(p.x0 - HEDGE_W / 2, z0y, p.x0 + HEDGE_W / 2, z1y));
+        // The bottom hedge stands where a playable garden's does: just past its last tiles,
+        // PLOT_GARDEN_SHORT in from the lane (World: the room's hedge, 0.06 past its tiles).
+        const hIn = out(p.plotEnd, PLOT_GARDEN_SHORT - 0.06), hOut = out(p.plotEnd, PLOT_GARDEN_SHORT - 0.06 - HEDGE_W);
+        if (!(mine && garden)) yardPiece.add(hedgeMat, hedgeGeo(p.x0 + HEDGE_W / 2, Math.min(hIn, hOut), p.x1 - HEDGE_W / 2, Math.max(hIn, hOut)));
+      } else if (p.kind !== 'church' && back !== p.plotEnd) {
+        const yardPiece = piece(p.x0, z0y, p.x1, z1y, 1.05);
+        yardPiece.box(fence, p.x0 - 0.04, 0, back, p.x0 + 0.04, 1.05, p.plotEnd);
+        yardPiece.box(fence, p.x0, 0, out(p.plotEnd, 0.05), p.x1, 1.05, out(p.plotEnd, -0.05));
+      }
+      const tt = gardenTree(p);
+      if (tt && !(mine && garden)) tree(tt);
+      if (!(mine && garden)) for (const t of p.things) yardThing(t, p.index * 7 + (p.x0 | 0));
+
+      if (p.kind === 'church') {
+        // A churchyard behind a low stone wall: a nave running back from the street, its west
+        // tower and spire at the front, and a yew or two.
+        const yard = piece(p.x0, z0, p.x1, z1, 0.8);
+        yard.box(stone, p.x0, 0, p.front, p.x1, 0.8, out(p.front, -0.3));
+        yard.box(stone, p.x0, 0, p.front, p.x0 + 0.3, 0.8, back);
+        yard.box(stone, p.x1 - 0.3, 0, p.front, p.x1, 0.8, back);
+        const cx = (p.x0 + p.x1) / 2, navW = 7, navH = 6.5, tw = 4.2;
+        const nf = out(p.front, -2 - tw), nb = out(back, 2);
+        const nave = piece(cx - navW / 2, Math.min(nf, nb), cx + navW / 2, Math.max(nf, nb), navH + navW * 0.75);
+        nave.box(stone, cx - navW / 2, 0, nf, cx + navW / 2, navH, nb);
+        const roof = gableGeo(Math.min(nf, nb) - 0.3, Math.max(nf, nb) + 0.3, navH, cx + navW / 2 + 0.3, cx - navW / 2 - 0.3, navW * 0.75);
+        // gableGeo runs its ridge along x: turn it to run along the nave.
+        roof.translate(-(nf + nb) / 2, 0, -cx); roof.rotateY(Math.PI / 2); roof.translate(cx, 0, (nf + nb) / 2);
+        nave.add(slate, roof, true);
+        for (let k = 0; k < 4; k++) {
+          const zz = nf + (nb - nf) * (0.2 + k * 0.2);
+          for (const sx of [-1, 1]) nave.box(plain('#4a5560', 0.4), cx + sx * (navW / 2 + 0.02) - 0.03, 2, zz - 0.4, cx + sx * (navW / 2 + 0.02) + 0.03, 4.6, zz + 0.4);
+        }
+        const tf = out(p.front, -2), tb = out(p.front, -2 - tw), towerH = 13;
+        const tower = piece(cx - tw / 2, Math.min(tf, tb), cx + tw / 2, Math.max(tf, tb), towerH + 6);
+        tower.box(stone, cx - tw / 2, 0, tf, cx + tw / 2, towerH, tb);
+        tower.box(plain('#3d4148', 0.5), cx - 0.6, towerH - 3, out(tf, 0.03), cx + 0.6, towerH - 1.2, out(tf, -0.03));
+        const spire = new THREE.ConeGeometry(tw * 0.62, 6, 4); spire.rotateY(Math.PI / 4); spire.translate(cx, towerH + 3, (tf + tb) / 2);
+        tower.add(slate, spire, true);
+        tree({ kind: p.tree ?? 'yew', x: p.x0 + 2, z: out(back, 3), size: 0.3 });
+        tree({ kind: p.tree ?? 'yew', x: p.x1 - 2, z: out(back, 5), size: 0.8 });
+        // Headstones in rows either side of the nave.
+        const graves = piece(p.x0, z0, p.x1, z1, 0.7);
+        for (let k = 0; k < 6; k++) for (const gx of [p.x0 + 1.2, p.x1 - 1.6]) {
+          const gz = out(back, 4 + k * 2.2);
+          graves.box(plain('#b9b2a6', 0.9), gx, 0, gz - 0.12, gx + 0.5, 0.6, gz + 0.12);
+        }
+        continue;
+      }
+
+      // Every other building: walls all round, its front and back faced with windows.
+      const tall = p.kind === 'town-hall' ? 2.4 : roofH + 1.4;
+      const body = piece(p.x0, z0, p.x1, z1, H + tall);
+      const face = p.kind === 'town-hall' ? facadeMat(kind, 'window', '#efe4cf', trim) : windows;
+      const groundFace = p.kind === 'shop' && !p.step ? facadeMat(kind, 'shop', p.tint, trim, p.door, p.door) : p.kind === 'town-hall' ? facadeMat(kind, 'door', '#efe4cf', trim, p.door, p.door) : doors;
+      body.box(p.kind === 'town-hall' ? stone : brick, p.x0 + 0.04, 0, back, p.x1 - 0.04, H, p.front);
+      body.box(groundFace, p.x0, 0, p.front, p.x1, S, out(p.front, 0.05), doorUV);
+      body.box(face, p.x0, S, p.front, p.x1, H, out(p.front, 0.05), winUV);
+      body.box(face, p.x0, 0, back, p.x1, H, out(back, -0.05), winUV);
+      for (let k = 1; k < p.storeys; k++) body.box(ledge, p.x0, k * S - 0.07, p.front, p.x1, k * S + 0.07, out(p.front, 0.12));
+      if (body.cut) sectionCap(p.x0, z0, p.x1, z1);
+      if (p.kind === 'town-hall') {
+        // A flat roof behind a parapet, a pediment over the door, and a clock turret.
+        body.add(plain('#8d8781', 0.9), boxGeo(p.x0, H, z0, p.x1, H + 0.15, z1), true);
+        body.add(stone, boxGeo(p.x0 - 0.05, H, p.front, p.x1 + 0.05, H + 0.9, out(p.front, -0.35)), true);
+        const cx = (p.x0 + p.x1) / 2;
+        body.add(stone, gableGeo(cx - 3.2, cx + 3.2, H + 0.9, out(p.front, 0.1), out(p.front, -0.8), 1.4), true);
+        const tz = (p.front + back) / 2;
+        body.add(stone, boxGeo(cx - 1.3, H, tz - 1.3, cx + 1.3, H + 3.6, tz + 1.3), true);
+        body.add(plain('#f4efe3', 0.6), boxGeo(cx - 0.75, H + 2.1, out(tz, 1.32), cx + 0.75, H + 3.3, out(tz, 1.36)), true);
+        const dome = new THREE.ConeGeometry(1.7, 2, 8); dome.translate(cx, H + 4.6, tz);
+        body.add(plain('#6f8f86', 0.6, 0.3), dome, true);
+        continue;
+      }
+      body.add(slate, gableGeo(p.x0 - 0.06, p.x1 + 0.06, H, out(p.front, 0.3), out(back, -0.3), roofH), true);
+      const zc = (p.front + back) / 2 - p.facing * 0.4;
+      body.add(brick, boxGeo(p.x0 - 0.5, H + roofH - 1.1, zc - 0.42, p.x0 + 0.5, H + roofH + 1.2, zc + 0.42), true);
+      body.add(ledge, boxGeo(p.x0 - 0.57, H + roofH + 1.2, zc - 0.49, p.x0 + 0.57, H + roofH + 1.32, zc + 0.49), true);
+      if (p.kind === 'school') {
+        // A bell on the roof, and a playground behind.
+        const cx = (p.x0 + p.x1) / 2, ridge = H + roofH, zm = (p.front + back) / 2;
+        body.add(stone, boxGeo(cx - 0.5, ridge - 0.4, zm - 0.5, cx + 0.5, ridge + 1.2, zm + 0.5), true);
+        body.add(slate, gableGeo(cx - 0.7, cx + 0.7, ridge + 1.2, zm + 0.7, zm - 0.7, 0.7), true);
+      }
+      // A shop: its awning, over the window.
+      if (p.kind === 'shop') {
+        const awn = new THREE.BoxGeometry(w - 0.6, 0.06, 1.4);
+        awn.rotateX(p.facing > 0 ? 0.35 : -0.35);
+        awn.translate((p.x0 + p.x1) / 2, S - 0.55, out(p.front + (p.step ? p.facing * p.step : 0), 0.65));
+        const shopPiece = piece(p.x0, z0, p.x1, z1, S);
+        shopPiece.add(plain(['#b8483e', '#2f6f5e', '#d9a441', '#3e5c8a'][Math.abs(p.x0 | 0) % 4], 0.9), awn);
+      }
+
+      // The ground floor steps forward: a house's under its terrace (the room itself, on your
+      // own house), a corner shop's as its shop window.
+      if (!p.step) continue;
+      const shop = p.kind === 'shop';
+      // Exactly under the room's slab: SLAB_MARGIN past its tiles each side (World.setRoom).
+      const near = SPOT_INSET - SLAB_MARGIN.balcony, far = SPOT_INSET + balconyShape.width + SLAB_MARGIN.balcony;
+      const [t0, t1] = shop ? [p.x0, p.x1] : p.facing > 0 ? [p.x0 + near, p.x0 + far] : [p.x1 - far, p.x1 - near];
+      const tEnd = out(p.front, p.step);
+      const step = piece(t0, Math.min(p.front, tEnd), t1, Math.max(p.front, tEnd), mine && !garden ? S - 0.45 : shop ? S : S + 0.9);
+      step.box(brick, t0, 0, p.front, t1, S - 0.45, out(tEnd, -0.05));
+      step.box(shop ? facadeMat(kind, 'shop', p.tint, trim, p.door, p.door) : doors, t0, 0, out(tEnd, -0.05), t1, S - 0.6, tEnd, { w: t1 - t0, h: S, ox: t0, oy: 0 });
+      step.box(ledge, t0 - 0.05, S - 0.57, p.front, t1 + 0.05, S - 0.45, out(tEnd, 0.06));
+      if (shop) { step.box(plain('#8d8781', 0.9), t0, S - 0.45, p.front, t1, S - 0.35, tEnd); continue; }
+      if (!mine || garden) {
+        step.box(slab, t0, S - 0.4, p.front, t1, S, tEnd);
+        // A railing along the front and both sides, as on the room's own terrace.
+        const rail = out(tEnd, -0.12), H2 = 0.78;
+        for (let x = t0 + 0.1; x <= t1 - 0.05; x += 0.5) step.box(metal, x - 0.035, S, rail - 0.035, x + 0.035, S + H2, rail + 0.035);
+        step.box(cap, t0 + 0.05, S + H2 - 0.035, rail - 0.035, t1 - 0.05, S + H2 + 0.035, rail + 0.035);
+        for (const x of [t0 + 0.1, t1 - 0.1]) step.box(cap, x - 0.035, S + H2 - 0.035, p.front, x + 0.035, S + H2 + 0.035, rail);
+      }
+    }
+
+    // The high street, as it stands: its own ground and its buildings, trees and stalls.
+    const high = !street && map.street && VILLAGE_STREETS.find((s) => s.id === map.street!.id);
+    if (high && map.street && nearby(map.street.x, map.street.z, map.street.x + high.shape.width, map.street.z + high.shape.depth)) {
+      const { x: hx, z: hz } = map.street;
+      (high.shape.ground ?? []).forEach((row, z) => {
+        for (let x = 0; x < row.length;) {
+          const k = row[x] as GroundKind;
+          let end = x + 1;
+          while (end < row.length && row[end] === k) end++;
+          const g = GROUND[k];
+          // Water sits just over the grass laid under everything, or the grass hides it.
+          ground.box(groundMat(g?.water ? 'w' : k), hx + x, -0.6, hz + z, hx + end, g?.water ? 0.002 : (g?.raised ?? 0) + 0.006, hz + z + 1, flat);
+          x = end;
+        }
+      });
+      // Its buildings grow to the town's scale, front walls where they were (highStreetScale);
+      // everything else on it stays as it is.
+      const frontages = new Set(high.frontages.map((f) => f.def)), grow = highStreetScale(high.id);
+      for (const it of villageLayout(high).items) {
+        const fd = FURNITURE[it.def];
+        if (!fd || fd.kind !== 'floor') continue;
+        const [cx, cz] = footprintCentre(fd, it.x, it.z, it.rot);
+        const [sx, sz] = dims(fd, it.rot);
+        const k = frontages.has(it.def) ? grow : 1;
+        const obj = buildFurniture(fd);
+        obj.scale.setScalar(k);
+        obj.position.set(hx + cx, 0, hz + cz + (HIGH_STREET_DEPTH / 2) * (1 - k));
+        obj.rotation.y = (it.rot * Math.PI) / 2;
+        const spread = (sx * (k - 1)) / 2;
+        piece(hx + it.x - spread, hz + cz + HIGH_STREET_DEPTH / 2 - (sz / 2 + HIGH_STREET_DEPTH / 2) * k, hx + it.x + sx + spread, hz + it.z + sz, fd.height * k).object(obj);
+      }
+    }
+    for (const [lx, lz] of map.lamps) if (nearby(lx, lz, lx, lz)) lampPost(lx, lz);
+    // The green spaces, dressed by their kind (shared/placeMaps.ts: GREENS): their paths just
+    // over the grass, their things, and their trees; then the street trees.
+    map.greens.forEach((g, gi) => {
+      if (!nearby(g.x0, g.z0, g.x1, g.z1)) return;
+      for (const pth of g.paths) ground.box(groundMat(pth.kind), pth.x0, -0.6, pth.z0, pth.x1, 0.01, pth.z1, flat);
+      g.things.forEach((t, i) => yardThing(t, gi * 31 + i));
+      for (const t of g.trees) tree(t);
+    });
+    for (const t of map.trees) if (nearby(t.x, t.z, t.x, t.z)) tree(t);
+
+    yard.add(ground.build(), caps.build());
+    const lowerG = lower.build();
+    lowerG.traverse((o) => o.layers.enable(OCCLUDE_LAYER));
+    yard.add(lowerG);
+    const cutGroups: Partial<Record<CutSide, THREE.Group>> = {};
+    for (const [side, kit] of Object.entries(cutKits) as [CutSide, { body: Kit; roof: Kit; top: number }][]) {
+      const bodyG = kit.body.build(pivot), roofG = kit.roof.build(pivot);
+      cutGroups[side] = bodyG;
+      yard.add(bodyG, roofG);
+      this.cuts.push({ side, body: bodyG, roof: roofG, stub: STUB / Math.max(0.5, kit.top - pivot), cut: 1 });
+    }
+    for (const { obj, side } of objects) {
+      const into = side ? cutGroups[side]! : yard;
+      if (side) obj.position.y -= pivot;
+      into.add(obj);
+    }
+    for (const g of Object.values(cutGroups)) g!.traverse((o) => o.layers.enable(OCCLUDE_LAYER));
+    for (const c of this.cuts) c.roof.traverse((o) => o.layers.enable(OCCLUDE_LAYER));
+    this.root.add(yard);
+
+    // The high street has its own walkers.
+    if (whole || street) return;
+    // Walkers on the room's own pavement out front, or along the back lane behind a garden.
+    const bands: { z0: number; z1: number; use: string; ground: GroundKind }[] = [];
+    for (const b of map.bands) {
+      const [ax, az] = toRoom(b.x0, b.z0), [bx, bz] = toRoom(b.x1, b.z1);
+      const z0 = Math.min(az, bz), z1 = Math.max(az, bz);
+      // Running across in front of the room, along its x.
+      if (Math.min(ax, bx) > room.x0 || Math.max(ax, bx) < room.x1) continue;
+      if (z0 < room.z1 - 1 || z0 > room.z1 + 20) continue;
+      if (garden ? b.use === 'lane' : b.use === 'pavement' || b.use === 'road') bands.push({ z0, z1, use: b.use, ground: b.kind });
+    }
+    this.buildLife(def, bands, { place: map.place, building: spot.house.index, bay: 0 });
+  }
+
+  /** The whole of a place's map, sharp and uncut, in daylight, for looking round it (the
+   *  showroom's map explorer, /?showroom&map=<place>). Returns the scene to draw. */
+  buildWholeMap(def: BackdropDef, map: PlaceMap): THREE.Scene {
+    this.clear();
+    this.def = def;
+    this.room = { width: 6, depth: 4, height: 3 };
+    // A spot on no house, at the map's origin, so the map is drawn where it is.
+    const nobody = { ...map.houses[0], index: -1 };
+    this.buildMap(def, map, { house: nobody, facing: 1, x0: 0, wall: FZ, y: 0 }, false, true);
+    this.hemi.color.set('#fff4e6'); this.hemi.groundColor.set('#a08a6c'); this.hemi.intensity = 1.6;
+    this.sun.color.set('#fff0d6'); this.sun.intensity = 2.2; this.sun.position.set(30, 60, 20);
+    this.scene.fog = null;
+    return this.scene;
   }
 
   /** The buildings of your row, left to right, with a gap at each side street. */

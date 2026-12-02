@@ -138,6 +138,10 @@ The renderer builds it, blurs it more the further each pixel is from the room, a
 
   `settlements` and `saves` check addresses on the server.
 
+## Places are mapped, one at a time
+
+A place with a map (`shared/placeMaps.ts`, `docs/plan-place-maps.md`) has every house, street, garden and lane laid out by rules, the same for everyone. A home's balcony and garden are spots on it (`spotFor`): the balcony on the first-floor terrace on its house's front, the garden behind the same house. The renderer builds the map round the spot (`Backdrop.buildMap`) instead of a row's made-up street, and cuts each piece by rule: by its side of the room, if it's taller above the floor than `SIGHT` allows at its distance. House `i` is the home whose `addressIndex` is `i`, so never renumber either. Dunbar is mapped, with three sizes of house (`HOUSE_SIZES`); its gardens fill their plots (`PLOT_GARDENS`). Neighbours' gardens are hedged like the playable one and get a few things by seed (`MapPlot.things`), which your own garden leaves out. A map's lamps are its high street's lamp post, one kind per town, and its high street's buildings grow to the houses' scale (`highStreetScale`). A high street on its place's map (Willow Lane) is a spot too: the town is drawn round it, with a hole for the street's own ground. Green spaces are rows in `GREENS` and trees rows in `MAP_TREES`: add a kind there, never by hand in the renderer, and keep neighbouring trees different kinds. Walk round a map with `/?showroom&map=fernhollow`. The other places still use their rows until their milestone; a new map goes in `MAPPED`, and `tests/placeMaps.test.ts` checks every address has a house, nothing overlaps, and each balcony and garden fit their house.
+
 ## Air doodads live in one table
 
 Butterflies, bees, dragonflies, moths, fireflies, robins and passing flocks of birds are air doodads, defined in `AIR_DOODADS` in `shared/airDoodads.ts`. Each kind sets:
@@ -237,6 +241,7 @@ Werewolf is the party game hosted in a room (`docs/plan-werewolf.md`). An evenin
   - `settlements`: resident caps, moving in, and addresses
   - `saves`: old saves still load, sign-in settles each player's rewards, and old homes get addresses
   - `backdrops`: the backdrop table, addresses and street life
+  - `placeMaps`: maps of places, their houses and the spots on them
   - `daytime`, `renderStyle`
   - `palette`: dusk partners, skin, and interface contrast
 - Shared fixtures are in `tests/helpers.ts`. Use them rather than writing new ones:
