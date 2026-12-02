@@ -212,11 +212,14 @@ function showMap(root: HTMLElement, place: string) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   stage.append(renderer.domElement);
-  const scene = new Backdrop().buildWholeMap(placeBackdrop(place), map);
+  const backdrop = new Backdrop();
+  const scene = backdrop.buildWholeMap(placeBackdrop(place), map);
   scene.background = new THREE.Color('#cfe0e6');
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 2000);
-  // Start over the high street, in the middle of town.
-  const view = { x: map.street ? map.street.x + 24 : (map.bounds.x0 + map.bounds.x1) / 2, z: map.street ? map.street.z + 9 : (map.bounds.z0 + map.bounds.z1) / 2, zoom: 0.3, turn: 0 };
+  // Start over the high street, in the middle of town, or where `&x=&z=&zoom=` say.
+  const at = new URLSearchParams(location.search), num = (k: string) => (at.has(k) && Number.isFinite(Number(at.get(k))) ? Number(at.get(k)) : null);
+  const view = { x: num('x') ?? (map.street ? map.street.x + 24 : (map.bounds.x0 + map.bounds.x1) / 2), z: num('z') ?? (map.street ? map.street.z + 9 : (map.bounds.z0 + map.bounds.z1) / 2),
+    zoom: Math.min(3, Math.max(0.08, num('zoom') ?? 0.3)), turn: 0 };
   const counts = Object.keys(HOUSE_SIZES).map((s) => `${map.houses.filter((hs) => hs.size === s).length} ${s}s`).join(', ');
   // House numbers over the roofs: the address index, which the balcony and garden links take.
   const labels = h('div', { style: { position: 'fixed', inset: '0', pointerEvents: 'none' } });
@@ -278,6 +281,7 @@ function showMap(root: HTMLElement, place: string) {
     camera.updateProjectionMatrix();
     camera.position.set(view.x + Math.sin(a) * Math.cos(ELEVATION) * 500, Math.sin(ELEVATION) * 500, view.z + Math.cos(a) * Math.cos(ELEVATION) * 500);
     camera.lookAt(view.x, 0, view.z);
+    backdrop.graze(dt);
     renderer.render(scene, camera);
     const show = view.zoom > 0.22;
     for (const { tag, at } of tags) {

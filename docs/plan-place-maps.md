@@ -1,6 +1,6 @@
 # Plan: a map of every place
 
-**Status:** milestone 1 (Dunbar's homes) is built: every balcony and garden in Dunbar is a spot on one map of the town, with three sizes of house. Its first visual pass is done too (§9.1). Its green spaces and trees are done (§9.2–9.3). Milestone 2 has started: the town is drawn round Willow Lane, its main street meets the lane, and the lane's scale is decided (the shops grow, §8.4). The rest of milestone 2, milestones 3–4, the civic buildings (§9.4) and the country round the town (§9.5) are still to do.
+**Status:** milestone 1 (Dunbar's homes) is built: every balcony and garden in Dunbar is a spot on one map of the town, with three sizes of house. Its first visual pass is done too (§9.1). Its green spaces and trees are done (§9.2–9.3). Milestone 2 has started: the town is drawn round Willow Lane, its main street meets the lane, and the lane's scale is decided (the shops grow, §8.4). The country round the town is built, its animals wandering, all but the tractor (§9.5). The rest of milestone 2, milestones 3–4 and the civic buildings (§9.4) are still to do. Mapping the other places is planned in §10.
 
 ## 1. The problem
 
@@ -94,7 +94,7 @@ Each milestone ends with the four-view check (AGENTS.md) by day and night, in ra
 - every green is dressed by its kind, with its paths, things and trees on it and clear of each other; every kind of green and of tree is used; neighbouring trees differ
 
 **In the browser:**
-- `/?showroom&map=fernhollow` shows the whole map, sharp, to walk round: drag or WASD to move, the wheel to zoom, Q/E to turn. Each house shows its number, and the card opens that house's balcony or garden.
+- `/?showroom&map=fernhollow` shows the whole map, sharp, to walk round: drag or WASD to move, the wheel to zoom, Q/E to turn. Each house shows its number, and the card opens that house's balcony or garden. Add `&x=&z=&zoom=` to open it somewhere else, such as `&x=126&z=200&zoom=0.35` for the stream.
 - `/?showroom&house=balcony&place=fernhollow&building=<n>&bay=<n>` and `&house=garden-plot-<size>`, through all four views.
 
 ## 8. Open questions
@@ -185,6 +185,22 @@ These get their proper look when they're filled out: when each has an interior o
 
 ### 9.5 The country round the town
 
+**Built (2 December 2026): steps 1–3, and the animals wandering their fields.** `layoutCountry` in `shared/placeMaps.ts` lays it out and `PlaceMap.country` holds it. How it came out, where it differs from the plan below:
+- **Rings and tracks.** A lane runs right round the town box, so every edge garden backs onto a lane. Further out come the near fields, a farm track, the middle fields, another track, and the outer fields, out to `BACKDROP_GROUND_HALF` past the town. Each strip of fields is cut along its track into parcels about 30 long, each running the strip's full depth (about 34), so every parcel's town side meets the lane or a track. Its field gate is there.
+- **Roads out.** The main street now stops at the edge of town. The road out carries on its road east and west, with grass verges. The edge rows' side streets carry on as footpaths, each with a stile where it leaves the lane.
+- **Corners.** The corners of the town box that the shorter rows leave become paddocks or allotments, or meadow where they're thin. Their gates are on the lane.
+- **Kinds.** Each parcel picks a kind from `OUTSKIRTS`, weighted by its ring, and is never the same kind as the parcel before it. The recreation ground is the biggest near parcel beside the road out.
+- **Hedgerows.** Paddocks keep hedgerows too, not post-and-rail fencing.
+- **The stream.** It runs from the lane out to the edge, not right across the ring. A footbridge carries the lane and each track over it, and willows and reeds stand along it. Which side it's on, and where, is in the place's `MAPPED` row, not yet in the place's backdrop row. In Dunbar it starts behind a corner meadow, so no garden backs onto it.
+- **Crops.** They change with the seasons through a new `crop` tint in `SEASON_LOOK`: green, gold, stubble, then ploughed.
+- **Willows.** A new tree in `MAP_TREES`.
+- **Drawing it.** `buildMap` builds what's within its usual reach. Within 75 of the room it builds crop rows, rounded hedgerows and the small things (animals, gates, reeds, benches). Further off, a field is one block of colour and its hedgerows plain boxes.
+- **The animals wander.** Each paddock and pasture has a `roam`: the patch its horses, sheep or cows keep to, clear of its hedgerows, gate, shelter and trough. In the renderer each animal is its own model (`Backdrop.graze`). It grazes for a few seconds, then ambles up to 4 units to another spot in its patch, clear of the others, turning to face the way it goes. They lie still after dark. Animals in a field that would have to drop for the room stand still instead, built in with the rest. The map explorer moves them too.
+- **Lanes now show.** The map's lanes used to sit under the grass laid beneath it, and the garden passers-by walked sunk into it. Lanes and tracks now sit just above the grass (`MAP_LANE_Y`), and the walkers on top.
+- **Walkers keep to their strip.** Each passer-by knows where their pavement or lane ends. At an end out of view they walk off, and someone new comes on later. At an end in view they turn round, so nobody walks off the end of a street or lane through a hedgerow.
+- **Defaults for the open questions below.** No neighbouring places on the horizon. The roads out stay scenery, but they're laid out at room scale. The ring reaches about where the fog closes in on a clear day.
+- **Still to do.** The tractor, blossom, and weights from each place's backdrop row (step 5, with milestone 4). Also the four-view check in a real browser from an edge garden, the road out and a corner. The explorer opens anywhere with `&x=&z=&zoom=`.
+
 **The problem.** Past the last houses, Dunbar stops at flat grass that runs out to the fog.
 - The two edge rows (41 houses) have gardens that back straight onto it, with no lane behind. Their gardens look out on nothing.
 - The rows get shorter towards the edges, so the town's corners are empty grass.
@@ -193,7 +209,7 @@ These get their proper look when they're filled out: when each has an interior o
 
 Whoever stands in an edge garden, at a row's end or on the main street sees this. Later, every village and farm will be mostly this kind of land (§6, milestone 4), so it's worth building as a system rather than as Dunbar's scenery.
 
-**The idea: a ring of countryside, laid out by rules.** Between the town's outline and an outer edge, the map gets a ring of land. Roads out of town divide it into parcels, and each parcel is a kind from a table (`OUTSKIRTS` in `shared/placeMaps.ts`), as green spaces are from `GREENS`. The map holds the parcels (`PlaceMap.outskirts`), each with its kind, rect, hedges, trees and things, seeded by place and parcel so they're the same for everyone.
+**The idea: a ring of countryside, laid out by rules.** Between the town's outline and an outer edge, the map gets a ring of land. Roads out of town divide it into parcels, and each parcel is a kind from a table (`OUTSKIRTS` in `shared/placeMaps.ts`), as green spaces are from `GREENS`. The map holds the parcels (`PlaceMap.country`), each with its kind, rect, hedges, trees and things, seeded by place and parcel so they're the same for everyone.
 
 **Parcel kinds:**
 
@@ -233,13 +249,67 @@ Whoever stands in an edge garden, at a row's end or on the main street sees this
 - the same ring comes out every time
 
 **Steps:**
-1. The outline, the back lane behind the edge rows, and the roads out.
-2. Parcels and hedgerows, with the near-ring kinds (paddock, allotments, rec ground, meadow).
-3. The farmed kinds (pasture, arable, orchard) with the seasons, then copses and the stream.
-4. Life: grazing animals and the tractor.
+1. ✅ The outline, the back lane behind the edge rows, and the roads out.
+2. ✅ Parcels and hedgerows, with the near-ring kinds (paddock, allotments, rec ground, meadow).
+3. ✅ The farmed kinds (pasture, arable, orchard) with the seasons, then copses and the stream.
+4. Life: grazing animals and the tractor. ✅ The animals wander their fields. There's no tractor yet.
 5. Each new map (milestone 4) picks its weights from its row, and the villages and farms are mostly ring.
 
 **Open questions:**
 1. **Neighbouring places on the horizon.** The region map puts every place at a point (`SETTLEMENT.at`). The far edge could show a faint church spire or a farmhouse in the direction of the nearest neighbour, so the world hangs together. Is that wanted, or is the fog enough?
 2. **Walking out.** Should the roads out ever be walkable, as a lane between places, or stay scenery? If they might be, the country road should be laid out at room scale from the start.
 3. **How far.** On a clear day the fog closes in about 200 units out (`fog.far`), and much nearer in mist. The ring could stop there, or go out to the explorer's view of the whole place.
+
+## 10. Mapping the other places
+
+Milestone 4 maps the other places one at a time. Much of Dunbar's work is general already: a home's balcony and garden are spots on the map (`spotFor`), `Backdrop.buildMap` draws a map in its place's own style row, and the green spaces, trees, garden things and the country ring are tables. Gardens made before a place was mapped fit their plot when they load (`server/game.ts`), and addresses never move, so mapping a place changes residents' views but nothing they own.
+
+Three things are still Dunbar's own:
+- **The plan.** `placeMap` always lays out `dunbar()`: its rows of blocks, side streets, civic buildings, green and allotments.
+- **The high street.** The map puts Willow Lane at its origin by id. Every high street shares Willow Lane's pavement and road (`WILLOW_LANE_PAVEMENT`, `WILLOW_LANE_ROAD` are used by all of them), so only the id is Dunbar's.
+- **The houses.** `HOUSE_SIZES` are terraces with gardens back to back. That suits Stoa-on-Sea but not the villages' cottages or the farms.
+
+The stages below take those in turn. Port Schelling's flats are milestone 3 and the end of milestone 4: they share the country, trees and renderer, but need a generator for blocks of flats, not a town of houses.
+
+### 10.1 Stage 1: one table of mapped places ✅
+
+**Built (2 December 2026).** Dunbar's map comes out exactly as before.
+- `MAPPED` becomes a table, one row per mapped place: its plan (a function returning a `TownPlan`: faces, streets, side streets and greens), its high street's id, and its country (the reach and stream that were in `COUNTRYSIDE`). `placeMap` and `layoutCountry` read the row, never a place's id.
+- `dunbar()` is the first plan. Mapping a place means writing its plan and adding its row.
+- **Tests.** The rules (a house for every address, nothing overlapping, the same map every time, balconies and gardens fitting their house, things inside their plots, greens dressed by their rules, the country covering its ring, hedged and gated) run for every mapped place. What's only true of Dunbar (one church, town hall and school, three sizes in their shares, the stream, every kind of tree and parcel) stays on Dunbar. A new test checks that every mapped place is a settlement whose high street is its own, and that unmapped places have no map.
+- **Check.** A hash of Dunbar's map before and after is the same.
+
+### 10.2 Stage 2: the country takes the place's style
+
+§9.5 step 5, needed before a second map so Stoa's fields aren't Dunbar's.
+- The parcel weights come from the place: a market town has paddocks and a rec ground, a village more fields, a farm mostly pasture and arable.
+- A ring can have a **shore** side instead of fields: beach and sea out to the edge, for Stoa-on-Sea. The roads out and the lane round town stop at it.
+- Tests: each place's ring uses only kinds its weights allow, and a shore side has no parcels.
+
+### 10.3 Stage 3: Stoa-on-Sea
+
+Painted terraces, 120 at most, so `HOUSE_SIZES` and `PLOT_GARDENS` serve as they are.
+- **The plan.** Stoa Promenade at the origin, the seafront running east and west from it along the shore, and rows of terraces climbing inland behind. A smaller town than Dunbar, with fewer civic buildings: a chapel and a lifeboat station, say.
+- **The promenade.** It's a quay street (26 wide, decking along its front, a railing), so the main street's edges come from its own ground, not Willow Lane's. Its buildings grow by `highStreetScale` (§8.4).
+- **Open question.** Today every Stoa balcony looks at the sea (the `seafront` row). On a map, only the front row does; the rest look at the street opposite and see the sea down the side streets. Is that acceptable, or should the first addresses take the sea-facing row?
+- Four-view check on a front-row balcony, an inland one, a garden, and the promenade.
+
+### 10.4 Stage 4: the villages
+
+Upper Jhana (40) and Gwern (32): stone and riverside cottages, detached, along lanes.
+- **House kinds per place.** The plan names its house sizes and shares. Cottages stand apart, with side gaps and gardens round them, so each new size needs its plot garden (`PLOT_GARDENS`) and the rooms tests that come with it.
+- **The plan.** The high street (Chapel Lane or Mill Lane) with two or three short lanes off it, and mostly ring. Gwern's river runs through the village, so the stream needs to cross town, not just the ring.
+- Upper Jhana's hill chapel stands on the ring's highest point, inside the sight-line rule.
+
+### 10.5 Stage 5: the farms
+
+Quokka Farm (12), Ribbonfarm (8) and Metis (10): farmhouses, each in its own farmyard among fields.
+- **No high street.** The row's high street is optional and `PlaceMap.street` is null, as it already allows.
+- **The plan.** Farmhouses spread along tracks, each with a yard, barns and its own fields. The town box is small and the ring is almost everything.
+- The farmhouse's garden is its yard.
+
+### 10.6 For every stage
+
+- `/?showroom&map=<place>` to walk the whole map, and the four-view check by day and night, in rain and snow, on a balcony, a garden and the high street.
+- The place's row backdrop builder retires for the rooms the map now covers.
+- `npm test` and `npm run typecheck`.

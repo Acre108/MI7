@@ -22,7 +22,7 @@
 // Every street of houses has terraced houses facing it from both sides, each with a front step
 // (a terrace on its roof, which is the balcony) and a garden behind, down to a back lane.
 
-import { addressIndex, buildingSeed, buildingTint, floorOf, placeBackdrop, STOREY_HEIGHT, type Address } from './backdrops';
+import { addressIndex, BACKDROP_GROUND_HALF, buildingSeed, buildingTint, floorOf, placeBackdrop, STOREY_HEIGHT, type Address } from './backdrops';
 import type { GroundKind } from './ground';
 import { SETTLEMENT } from './settlements';
 import { VILLAGE_STREETS, WILLOW_LANE_PAVEMENT, WILLOW_LANE_ROAD } from './village';
@@ -73,17 +73,20 @@ export interface YardThing { kind: YardThingKind; x0: number; x1: number; z0: nu
 export interface MapHouse extends MapPlot { kind: 'house'; size: HouseSize }
 
 /** A patch of ground: a road, a pavement, a back lane, or open grass. */
-export interface MapRect { kind: GroundKind; use: 'pavement' | 'road' | 'lane' | 'green'; x0: number; x1: number; z0: number; z1: number }
+export interface MapRect { kind: GroundKind; use: 'pavement' | 'road' | 'lane' | 'green' | 'track' | 'footpath' | 'verge'; x0: number; x1: number; z0: number; z1: number }
+
+/** An area on a map, along x and z. */
+export interface MapBox { x0: number; x1: number; z0: number; z1: number }
 
 // ---------------------------------------------------------------- trees
 
-export type TreeKind = 'oak' | 'lime' | 'plane' | 'birch' | 'pine' | 'yew' | 'apple' | 'cherry';
+export type TreeKind = 'oak' | 'lime' | 'plane' | 'birch' | 'pine' | 'yew' | 'apple' | 'cherry' | 'willow';
 
 /** Every kind of tree on a map: the shape of its crown, how tall it grows (picked by seed within
  *  the range), how wide its crown spreads, and whether it drops its leaves in winter (which turns
  *  it with the seasons, shared/seasons.ts). The birch and pine match the catalogue's
  *  silver-birch and scots-pine. */
-export const MAP_TREES: Record<TreeKind, { name: string; crown: 'broad' | 'oval' | 'narrow' | 'cone' | 'small'; height: [number, number]; spread: number; deciduous: boolean; leaf: string; trunk: string; fruit?: string }> = {
+export const MAP_TREES: Record<TreeKind, { name: string; crown: 'broad' | 'oval' | 'narrow' | 'cone' | 'small' | 'weeping'; height: [number, number]; spread: number; deciduous: boolean; leaf: string; trunk: string; fruit?: string }> = {
   oak: { name: 'oak', crown: 'broad', height: [5.2, 6.4], spread: 2.4, deciduous: true, leaf: '#5e8a4c', trunk: '#6b5442' },
   lime: { name: 'lime', crown: 'oval', height: [6, 7.2], spread: 1.9, deciduous: true, leaf: '#7da35d', trunk: '#7a5b44' },
   plane: { name: 'plane', crown: 'oval', height: [6.2, 7.4], spread: 2.1, deciduous: true, leaf: '#6f9a58', trunk: '#a39a7e' },
@@ -92,6 +95,7 @@ export const MAP_TREES: Record<TreeKind, { name: string; crown: 'broad' | 'oval'
   yew: { name: 'yew', crown: 'cone', height: [3.4, 4.4], spread: 1.7, deciduous: false, leaf: '#2f5238', trunk: '#6b4a3a' },
   apple: { name: 'apple', crown: 'small', height: [3, 3.6], spread: 1.4, deciduous: true, leaf: '#6f9a58', trunk: '#6b5442', fruit: '#c8463c' },
   cherry: { name: 'cherry', crown: 'small', height: [3.2, 4], spread: 1.5, deciduous: true, leaf: '#7a9a5a', trunk: '#7a4a40', fruit: '#e3a3b4' },
+  willow: { name: 'willow', crown: 'weeping', height: [4.4, 5.4], spread: 2.1, deciduous: true, leaf: '#9bb86a', trunk: '#6b5a44' },
 };
 
 /** A tree on the map: its kind, where its trunk stands, and how tall within its kind (0 to 1). */
@@ -106,7 +110,9 @@ export type GreenKind = 'village-green' | 'pocket-park' | 'allotments';
 
 /** Things that stand on a green: the yard things (sheds, beds), and the green's own. A bench's
  *  `rot` is the way it faces, in quarter turns (0 faces +z). */
-export type GreenThingKind = YardThingKind | 'bandstand' | 'memorial' | 'bench' | 'flower-bed' | 'bin' | 'water-butt';
+export type GreenThingKind = YardThingKind | 'bandstand' | 'memorial' | 'bench' | 'flower-bed' | 'bin' | 'water-butt'
+  // and out in the country round the town (OUTSKIRTS)
+  | 'field-shelter' | 'horse' | 'sheep' | 'cow' | 'trough' | 'pavilion' | 'cricket-square' | 'field-gate' | 'stile' | 'footbridge' | 'reeds';
 export interface GreenThing { kind: GreenThingKind; x0: number; x1: number; z0: number; z1: number; rot?: number }
 
 /** Every kind of green space on a map, and how it's dressed (dressGreen), seeded by place and
@@ -145,11 +151,17 @@ export interface PlaceMap {
   trees: MapTree[];
   /** A shared street that stands on the map as it is (shared/village.ts), its north-west corner here. */
   street: { id: string; x: number; z: number } | null;
+  /** The town itself, from its outermost plots, give or take. The country round it reaches further. */
   bounds: { x0: number; x1: number; z0: number; z1: number };
+  /** The country round the town (`OUTSKIRTS`), if the place has any. */
+  country: MapCountry | null;
 }
 
 /** How far each front's ground floor steps forward, under its terrace. */
 export const TERRACE_DEPTH = 4.6;
+/** How high the map's lanes and tracks stand: just over the grass laid under the whole map, so
+ *  they show, and below the gardens either side. */
+export const MAP_LANE_Y = -0.012;
 const PAVEMENT = 2, ROAD = 6, LANE = 3, GARDEN = 12;
 const DEEPEST = Math.max(...Object.values(HOUSE_SIZES).map((s) => s.depth));
 /** How deep a house's garden is, from its back wall to the back lane: the back lane runs straight,
@@ -172,10 +184,7 @@ const POCKET_MIN = 2.5;
 /** How far apart street trees stand along each pavement. */
 const TREE_STEP = 14;
 
-/** Which places have a map so far (milestone 1: Dunbar). */
-const MAPPED = new Set(['fernhollow']);
-
-// ---------------------------------------------------------------- Dunbar's plan
+// ---------------------------------------------------------------- plans
 
 /** One side of a block: the plots along a street, all facing it. */
 interface Face {
@@ -200,21 +209,39 @@ const between = (x0: number, x1: number, cuts: number[]): [number, number][] => 
   return out;
 };
 
-/** Willow Lane, Dunbar's high street, at the heart of the town: its north-west corner is the
- *  map's origin. Its shops stand along its north side; its size, pavement and road are read from
- *  the street itself (shared/village.ts), so the main street carries on from its ends. */
-const HIGH_STREET_ID = 'willow-lane', HIGH_STREET_ROAD_WIDTH = 3;
-function highStreet() {
-  const { shape } = VILLAGE_STREETS.find((s) => s.id === HIGH_STREET_ID)!;
-  return { width: shape.width, depth: shape.depth, front: WILLOW_LANE_PAVEMENT, road: WILLOW_LANE_ROAD, roadWidth: HIGH_STREET_ROAD_WIDTH };
+/** A place's high street, at the heart of its map: its north-west corner is the map's origin. Its
+ *  size is read from the street itself (shared/village.ts), and every high street shares Willow
+ *  Lane's pavement and road, so a plan's main street carries on from its ends. */
+interface HighStreet { id: string; width: number; depth: number; front: number; road: number; roadWidth: number }
+const HIGH_STREET_ROAD_WIDTH = 3;
+function highStreet(id: string): HighStreet {
+  const { shape } = VILLAGE_STREETS.find((s) => s.id === id)!;
+  return { id, width: shape.width, depth: shape.depth, front: WILLOW_LANE_PAVEMENT, road: WILLOW_LANE_ROAD, roadWidth: HIGH_STREET_ROAD_WIDTH };
 }
 
 /** A street of the plan, wall to wall. `road` is its carriageway when that isn't the usual ROAD
  *  down the middle. */
 interface PlanStreet { z0: number; z1: number; x0: number; x1: number; main?: boolean; road?: [number, number] }
 
-function dunbar(): { faces: Face[]; streets: PlanStreet[]; cuts: { x0: number; z0: number; z1: number }[]; greens: (MapRect & { green: GreenKind })[] } {
-  const HIGH_STREET = highStreet();
+/** A town's plan, laid out round its high street: the faces its plots stand along, its streets,
+ *  the side streets cut through its blocks, and its green spaces. `placeMap` fills it in. */
+interface TownPlan {
+  faces: Face[];
+  streets: PlanStreet[];
+  cuts: { x0: number; z0: number; z1: number }[];
+  greens: (MapRect & { green: GreenKind })[];
+}
+
+/** How a mapped place's country is laid out: how far it reaches past the town (to about where
+ *  the fog closes in on a clear day), and the stream across it, if any: which side of town, and
+ *  how far along that side (0 at its west end, 1 at its east). */
+interface Countryside { reach: number; stream?: { side: 'n' | 's'; at: number } }
+
+/** A place with a map: its high street, its plan, and the country round it, if any. */
+interface MappedPlace { highStreet: string; plan: (high: HighStreet) => TownPlan; country?: Countryside }
+
+/** Dunbar, a market town (the drawing at the top of this file). */
+function dunbar(HIGH_STREET: HighStreet): TownPlan {
   const W = HIGH_STREET.width;
   // The rows of blocks, widest by the main street, shorter towards the edges, so the town is round.
   const rows = {
@@ -250,8 +277,9 @@ function dunbar(): { faces: Face[]; streets: PlanStreet[]; cuts: { x0: number; z
       civic: [{ kind: 'town-hall', x0: W + SIDE_STREET, width: 16, depth: 14, storeys: 3 }] },
   ];
   const streets: PlanStreet[] = [
-    // The main street keeps Willow Lane's own pavement and road, so they meet at its ends.
-    { z0: mainNorth, z1: mainSouth, x0: rows.main.x0 - 30, x1: rows.main.x1 + 30, main: true,
+    // The main street keeps Willow Lane’s own pavement and road, so they meet at its ends. It
+    // stops at the edge of town, where the road out carries on (layoutCountry).
+    { z0: mainNorth, z1: mainSouth, x0: rows.main.x0, x1: rows.main.x1, main: true,
       road: [HIGH_STREET.road, HIGH_STREET.road + HIGH_STREET.roadWidth] },
     { z0: n2 + TERRACE_DEPTH, z1: n1 - TERRACE_DEPTH, x0: rows.main.x0, x1: rows.main.x1 },
     { z0: s1 + TERRACE_DEPTH, z1: s2 - TERRACE_DEPTH, x0: rows.main.x0, x1: rows.main.x1 },
@@ -271,6 +299,14 @@ function dunbar(): { faces: Face[]; streets: PlanStreet[]; cuts: { x0: number; z
   ];
   return { faces, streets, cuts, greens };
 }
+
+/** Every place with a map (docs/plan-place-maps.md §10). Map another place by writing its plan
+ *  and adding its row here. */
+const MAPPED: Record<string, MappedPlace> = {
+  fernhollow: { highStreet: 'willow-lane', plan: dunbar, country: { reach: BACKDROP_GROUND_HALF, stream: { side: 's', at: 0.94 } } },
+};
+/** The places with a map, by settlement id. */
+export const MAPPED_PLACES: readonly string[] = Object.keys(MAPPED);
 
 // ---------------------------------------------------------------- building the map
 
@@ -416,6 +452,400 @@ function yardThings(place: string, n: number, p: Omit<MapPlot, 'things'>): YardT
   return out;
 }
 
+// ---------------------------------------------------------------- the country round the town
+// docs/plan-place-maps.md §9.5. Past the last houses, a ring of countryside, laid out by rules:
+// a lane right round the town (which the edge rows' gardens back onto), two farm tracks further
+// out, the road out and the footpaths across them, and between them parcels of land, each a kind
+// from OUTSKIRTS. Low kinds go next to the gardens, so their views stay open; copses only out by
+// the edge. Every parcel is hedged, with a gate onto the track or lane on its town side.
+
+/** What a parcel of the country round a town can be. */
+export type OutskirtKind = 'paddock' | 'allotments' | 'rec-ground' | 'meadow' | 'pasture' | 'arable' | 'orchard' | 'copse';
+/** How far out a parcel is: next to the town, in the middle, or out by the edge. */
+export type CountryRing = 'near' | 'middle' | 'outer';
+export const COUNTRY_RINGS: CountryRing[] = ['near', 'middle', 'outer'];
+
+/** Every kind of parcel: how tall what stands in it is, the ground it's laid on, and how often it
+ *  comes up in each ring (by weight). The recreation ground is placed by rule instead: one per
+ *  town, in the near ring, beside the road out. */
+export const OUTSKIRTS: Record<OutskirtKind, { name: string; height: 'low' | 'medium' | 'tall'; ground: GroundKind; weights: Partial<Record<CountryRing, number>> }> = {
+  paddock: { name: 'paddock', height: 'low', ground: 'g', weights: { near: 3 } },
+  allotments: { name: 'allotments', height: 'low', ground: 'g', weights: { near: 1 } },
+  'rec-ground': { name: 'recreation ground', height: 'low', ground: 'g', weights: {} },
+  meadow: { name: 'meadow', height: 'low', ground: 'f', weights: { near: 2, middle: 1, outer: 1 } },
+  pasture: { name: 'pasture', height: 'low', ground: 'g', weights: { middle: 3, outer: 2 } },
+  arable: { name: 'arable field', height: 'low', ground: 'g', weights: { middle: 3, outer: 2 } },
+  orchard: { name: 'orchard', height: 'medium', ground: 'f', weights: { middle: 1 } },
+  copse: { name: 'copse', height: 'tall', ground: 'g', weights: { outer: 2 } },
+};
+
+/** A parcel of the country: its kind and ring, which way its long side runs (crop rows follow
+ *  it), and what's in it. */
+export interface MapParcel extends MapBox {
+  kind: OutskirtKind;
+  ring: CountryRing;
+  along: 'x' | 'z';
+  paths: { kind: GroundKind; x0: number; x1: number; z0: number; z1: number }[];
+  things: GreenThing[];
+  trees: MapTree[];
+  /** Where its animals wander: clear of its hedgerows, its gate, and its shelter and trough. */
+  roam?: MapBox;
+}
+
+/** The things in a parcel that wander round its `roam`. */
+export const GRAZERS: ReadonlySet<GreenThingKind> = new Set<GreenThingKind>(['horse', 'sheep', 'cow']);
+
+export interface MapCountry {
+  /** The town the ring goes round, and the ring's outer edge. */
+  town: MapBox;
+  edge: MapBox;
+  parcels: MapParcel[];
+  /** The hedgerows round every parcel, each a strip just inside it, with a gap at each gate. */
+  hedgerows: MapBox[];
+  /** Trees standing in the hedgerows, and the willows along the stream. */
+  trees: MapTree[];
+  /** The gates and stiles, the footbridges, and the reeds by the stream. */
+  things: GreenThing[];
+  /** The stream: its line down the middle of its strip of grass. */
+  stream: { points: [number, number][]; width: number; strip: MapBox } | null;
+}
+
+/** How wide the lane round the town and the farm tracks are. */
+export const COUNTRY_TRACK = 3;
+const FOOTPATH = 2, STREAM_STRIP = 5, STREAM_WIDTH = 1.6;
+/** How thick and tall a hedgerow is: taller than the gardens' hedges. */
+export const HEDGEROW = 0.7, HEDGEROW_HEIGHT = 1.2;
+/** How wide a field gate is, and roughly how long a parcel runs along its track. */
+const GATE = 3, PARCEL_LENGTH = 30;
+/** How far things in a parcel keep in from its hedgerows. */
+export const PARCEL_INSET = HEDGEROW + 0.5;
+
+const overlaps = (a: MapBox, b: MapBox) => a.x0 < b.x1 - 1e-6 && b.x0 < a.x1 - 1e-6 && a.z0 < b.z1 - 1e-6 && b.z0 < a.z1 - 1e-6;
+/** What's left of `a` with `b` taken out of it. */
+function minus(a: MapBox, b: MapBox): MapBox[] {
+  if (!overlaps(a, b)) return [a];
+  const out: MapBox[] = [];
+  if (b.z0 > a.z0) out.push({ ...a, z1: b.z0 });
+  if (b.z1 < a.z1) out.push({ ...a, z0: b.z1 });
+  const z0 = Math.max(a.z0, b.z0), z1 = Math.min(a.z1, b.z1);
+  if (b.x0 > a.x0) out.push({ x0: a.x0, x1: b.x0, z0, z1 });
+  if (b.x1 < a.x1) out.push({ x0: b.x1, x1: a.x1, z0, z1 });
+  return out;
+}
+const minusAll = (a: MapBox, cutters: MapBox[]) => cutters.reduce<MapBox[]>((parts, c) => parts.flatMap((p) => minus(p, c)), [a]);
+const clip = (a: MapBox, b: MapBox): MapBox | null => {
+  const r = { x0: Math.max(a.x0, b.x0), x1: Math.min(a.x1, b.x1), z0: Math.max(a.z0, b.z0), z1: Math.min(a.z1, b.z1) };
+  return r.x1 - r.x0 > 1e-6 && r.z1 - r.z0 > 1e-6 ? r : null;
+};
+const plotBox = (p: MapPlot): MapBox => {
+  const zs = [p.front + p.facing * p.step, p.plotEnd];
+  return { x0: p.x0, x1: p.x1, z0: Math.min(...zs), z1: Math.max(...zs) };
+};
+
+type Side = 'n' | 's' | 'w' | 'e';
+const OPPOSITE: Record<Side, Side> = { n: 's', s: 'n', w: 'e', e: 'w' };
+
+/** The band of ground between `a` and `b` out from the town box `t`, as four strips: the north
+ *  and south ones run the full width, corners and all; the west and east ones fit between. */
+const annulus = (t: MapBox, a: number, b: number): { side: Side; box: MapBox }[] => [
+  { side: 'n', box: { x0: t.x0 - b, x1: t.x1 + b, z0: t.z0 - b, z1: t.z0 - a } },
+  { side: 's', box: { x0: t.x0 - b, x1: t.x1 + b, z0: t.z1 + a, z1: t.z1 + b } },
+  { side: 'w', box: { x0: t.x0 - b, x1: t.x0 - a, z0: t.z0 - a, z1: t.z1 + a } },
+  { side: 'e', box: { x0: t.x1 + a, x1: t.x1 + b, z0: t.z0 - a, z1: t.z1 + a } },
+];
+
+/** Lays out what's in a parcel by its kind, seeded. `inner` is its town side, where its gate is
+ *  (in the middle): things keep clear of the gate, and paths start there. Positions are worked
+ *  out along the parcel (u, its long way) and across it (v, out from its town side). */
+function dressParcel(place: string, seed: number, p: MapBox & { kind: OutskirtKind; along: 'x' | 'z' }, inner: Side, gate: number): Pick<MapParcel, 'paths' | 'things' | 'trees' | 'roam'> {
+  const r = (salt: number) => pick(place, seed, salt);
+  const out: Pick<MapParcel, 'paths' | 'things' | 'trees' | 'roam'> = { paths: [], things: [], trees: [] };
+  // u runs along the parcel's long way, v across it. The gate's side decides which way v runs.
+  const vAlongZ = inner === 'n' || inner === 's';
+  const uAlongX = vAlongZ;
+  const Lu = uAlongX ? p.x1 - p.x0 : p.z1 - p.z0, Lv = vAlongZ ? p.z1 - p.z0 : p.x1 - p.x0;
+  const flipV = inner === 's' || inner === 'e';
+  const box = (u0: number, u1: number, v0: number, v1: number): MapBox => {
+    const [a, b] = flipV ? [Lv - v1, Lv - v0] : [v0, v1];
+    return uAlongX ? { x0: p.x0 + u0, x1: p.x0 + u1, z0: p.z0 + a, z1: p.z0 + b } : { x0: p.x0 + a, x1: p.x0 + b, z0: p.z0 + u0, z1: p.z0 + u1 };
+  };
+  const point = (u: number, v: number) => { const b = box(u, u, v, v); return { x: b.x0, z: b.z0 }; };
+  const thing = (kind: GreenThingKind, u0: number, u1: number, v0: number, v1: number, rot?: number) =>
+    out.things.push({ kind, ...box(u0, u1, v0, v1), ...(rot === undefined ? {} : { rot }) });
+  // The quarter turns that face along +u and out along +v (0 faces +z, 1 faces +x).
+  const faceU = uAlongX ? 1 : 0, faceV = vAlongZ ? (flipV ? 2 : 0) : (flipV ? 3 : 1);
+  const I = PARCEL_INSET, gateU = gate - (uAlongX ? p.x0 : p.z0);
+  const clearOfGate = (u0: number, u1: number, v0: number) => v0 > 4 || u1 < gateU - GATE / 2 - 1 || u0 > gateU + GATE / 2 + 1;
+  /** Animals spread along the parcel, clear of each other and the gate, each facing its own way.
+   *  They wander between its hedgerows, short of its shelter and trough at the far side. */
+  const herd = (kind: 'horse' | 'sheep' | 'cow', count: number, len: number, wide: number, v0: number) => {
+    out.roam = box(I, Lu - I, v0, Lv - I - 3);
+    const slot = (Lu - 2 * I) / count;
+    for (let i = 0; i < count; i++) {
+      const along = r(60 + i) < 0.6;
+      const [du, dv] = along ? [len, wide] : [wide, len];
+      const u = I + slot * i + Math.max(0, slot - du) * r(40 + i), v = v0 + Math.max(0, Lv - I - v0 - dv - 3) * r(50 + i);
+      if (!clearOfGate(u, u + du, v) || u + du > Lu - I) continue;
+      thing(kind, u, u + du, v, v + dv, (along ? faceU : faceV) + (r(70 + i) < 0.5 ? 0 : 2));
+    }
+  };
+  switch (p.kind) {
+    case 'paddock': // a field shelter in a far corner, a trough, and a horse or two
+      thing('field-shelter', Lu - I - 3.4, Lu - I, Lv - I - 2.4, Lv - I, faceV + 2);
+      thing('trough', I, I + 1.6, Lv - I - 0.7, Lv - I);
+      herd('horse', r(1) < 0.5 ? 1 : 2, 1.9, 0.6, I + 2);
+      break;
+    case 'pasture': // a trough, and sheep or cows
+      thing('trough', I, I + 1.6, Lv - I - 0.7, Lv - I);
+      if (r(1) < 0.6) herd('sheep', 4 + Math.floor(r(2) * 3), 1.0, 0.6, I + 2);
+      else herd('cow', 3 + Math.floor(r(2) * 2), 1.9, 0.75, I + 2);
+      break;
+    case 'meadow': // long grass and wildflowers, a footpath across from the gate, and a bench
+      if (Lu >= 14 && Lv >= 10) {
+        out.paths.push({ kind: 'e', ...box(gateU - 0.6, gateU + 0.6, 0, Lv) });
+        thing('bench', gateU + 1.1, gateU + 2.1, Lv / 2 - 1, Lv / 2 + 1, faceU + 2);
+      }
+      break;
+    case 'orchard': { // fruit trees in rows, apple and cherry in turn, so no two alike side by side
+      const step = 5;
+      for (let i = 0, u = I + 2.4; u <= Lu - I - 2.4; u += step, i++) for (let j = 0, v = I + 4; v <= Lv - I - 2.4; v += step, j++) {
+        out.trees.push({ kind: (i + j) % 2 ? 'cherry' : 'apple', ...point(u, v), size: r(100 + i * 17 + j) });
+      }
+      break;
+    }
+    case 'copse': { // oak, birch and pine, thick in the middle, with a path in from the gate
+      out.paths.push({ kind: 'e', ...box(gateU - 0.5, gateU + 0.5, 0, Lv / 2) });
+      const kinds: TreeKind[] = ['oak', 'birch', 'pine'];
+      let n = 0;
+      for (let u = I + 2; u <= Lu - I - 2; u += 3.6) for (let v = I + 2; v <= Lv - I - 2; v += 3.6) {
+        n++;
+        const ju = u + (r(200 + n) - 0.5) * 1.6, jv = v + (r(300 + n) - 0.5) * 1.6;
+        const out_ = Math.max(Math.abs(ju - Lu / 2) / (Lu / 2), Math.abs(jv - Lv / 2) / (Lv / 2));
+        if (r(400 + n) > 1 - 0.6 * out_) continue;
+        if (Math.abs(ju - gateU) < 1.6 && jv < Lv / 2 + 1.6) continue;
+        out.trees.push({ kind: kinds[(n + Math.floor(r(3) * 3)) % 3], ...point(ju, jv), size: r(500 + n) });
+      }
+      break;
+    }
+    case 'rec-ground': { // a pitch, a cricket square, a small pavilion, and benches along the edge
+      thing('court-markings', I + 1, Lu * 0.55, I + 2.5, Lv - I - 5.5);
+      thing('cricket-square', Lu * 0.76 - 1.3, Lu * 0.76 + 1.3, Lv / 2 - 5, Lv / 2 + 5);
+      thing('pavilion', Lu * 0.62, Lu * 0.62 + 5, Lv - I - 4, Lv - I, faceV + 2);
+      for (const u of [Lu * 0.62, Lu * 0.85 - 2]) if (clearOfGate(u, u + 2, I)) thing('bench', u, u + 2, I, I + 1, faceV);
+      break;
+    }
+    case 'allotments': { // the town's allotments (GREENS), out at its edge
+      const g = dressGreen(place, seed, box(I, Lu - I, I + 3, Lv - I), 'allotments');
+      out.paths.push(...g.paths); out.things.push(...g.things); out.trees.push(...g.trees);
+      break;
+    }
+    case 'arable': // nothing stands in it: its crop rows are drawn along it, by the season
+      break;
+  }
+  return out;
+}
+
+/** The country round a town: the ring of land from its outermost plots out to its `reach`. Its
+ *  lane, tracks, footpaths, road out and verges go into `bands`, with the town's own ground. */
+function layoutCountry(place: string, plan: TownPlan, plots: MapPlot[], greens: MapGreen[], bands: MapRect[]): MapCountry | null {
+  const conf = MAPPED[place].country;
+  if (!conf) return null;
+  const all: MapBox[] = [...plots.map(plotBox), ...greens];
+  const town: MapBox = { x0: Math.min(...all.map((b) => b.x0)), x1: Math.max(...all.map((b) => b.x1)), z0: Math.min(...all.map((b) => b.z0)), z1: Math.max(...all.map((b) => b.z1)) };
+  const T = COUNTRY_TRACK, D = (conf.reach - 3 * T) / 3;
+  const edge: MapBox = { x0: town.x0 - conf.reach, x1: town.x1 + conf.reach, z0: town.z0 - conf.reach, z1: town.z1 + conf.reach };
+  const country: MapCountry = { town, edge, parcels: [], hedgerows: [], trees: [], things: [], stream: null };
+  const way = (kind: GroundKind, use: MapRect['use'], b: MapBox) => bands.push({ kind, use, x0: b.x0, x1: b.x1, z0: b.z0, z1: b.z1 });
+
+  // The road out: the main street carries on east and west to the edge, its road down the
+  // middle and grass verges either side, hedged from the fields.
+  const main = plan.streets.find((s) => s.main)!;
+  const [r0, r1] = main.road ?? [main.z0, main.z1];
+  const roads: MapBox[] = [
+    { x0: edge.x0, x1: town.x0, z0: main.z0, z1: main.z1 },
+    { x0: town.x1, x1: edge.x1, z0: main.z0, z1: main.z1 },
+  ];
+  for (const rd of roads) {
+    way('c', 'road', { ...rd, z0: r0, z1: r1 });
+    way('g', 'verge', { ...rd, z1: r0 });
+    way('g', 'verge', { ...rd, z0: r1 });
+  }
+  // The footpaths: each side street through an edge row carries on out of town, across the
+  // fields between the lane and the tracks, with a stile where it leaves the lane.
+  const footpaths: MapBox[] = [];
+  for (const c of plan.cuts) {
+    const mid = c.x0 + SIDE_STREET / 2;
+    if (Math.abs(c.z0 - town.z0) < 0.01) footpaths.push({ x0: mid - FOOTPATH / 2, x1: mid + FOOTPATH / 2, z0: edge.z0, z1: town.z0 });
+    if (Math.abs(c.z1 - town.z1) < 0.01) footpaths.push({ x0: mid - FOOTPATH / 2, x1: mid + FOOTPATH / 2, z0: town.z1, z1: edge.z1 });
+  }
+  // The stream: from the lane round town out to the edge, winding down a strip of grass.
+  const streams: MapBox[] = [];
+  if (conf.stream) {
+    const cx = town.x0 + (town.x1 - town.x0) * conf.stream.at;
+    const south = conf.stream.side === 's';
+    const strip = { x0: cx - STREAM_STRIP / 2, x1: cx + STREAM_STRIP / 2, z0: south ? town.z1 : edge.z0, z1: south ? edge.z1 : town.z0 };
+    streams.push(strip);
+    way('g', 'verge', strip);
+    const points: [number, number][] = [];
+    const ph = pick(place, 9000, 1) * 6;
+    for (let z = strip.z0; z <= strip.z1 + 1e-6; z += 2) points.push([cx + Math.sin(z * 0.11 + ph) * 1.0 + Math.sin(z * 0.29 + ph * 2) * 0.5, z]);
+    country.stream = { points, width: STREAM_WIDTH, strip };
+  }
+
+  // The rings: the lane round town, the near fields, a track, the middle fields, a track, and
+  // the outer fields. The road out and the stream cut through the lot; the footpaths only
+  // through the fields, meeting the lane and the tracks.
+  const radii: { a: number; b: number; ring: CountryRing | 'lane' | 'track' }[] = [
+    { a: 0, b: T, ring: 'lane' }, { a: T, b: T + D, ring: 'near' }, { a: T + D, b: 2 * T + D, ring: 'track' },
+    { a: 2 * T + D, b: 2 * T + 2 * D, ring: 'middle' }, { a: 2 * T + 2 * D, b: 3 * T + 2 * D, ring: 'track' }, { a: 3 * T + 2 * D, b: conf.reach, ring: 'outer' },
+  ];
+  let seed = 7000;
+  /** A field: its box, ring, its long way, its town side, and where along that side its gate
+   *  stands (x along a north or south side, z along a west or east one). A parcel shares its far
+   *  end along its strip with the next one (`shares`). */
+  const fields: { box: MapBox; ring: CountryRing; along: 'x' | 'z'; inner: Side; gate: number; shares: Side | null }[] = [];
+  for (const { a, b, ring } of radii) for (const { side, box } of annulus(town, a, b)) {
+    if (ring === 'lane' || ring === 'track') {
+      for (const part of minusAll(box, [...roads, ...streams])) way('e', ring, part);
+      continue;
+    }
+    for (const f of footpaths) { const c = clip(box, f); if (c) way('e', 'footpath', c); }
+    // A north or south strip runs on past the track inside it into the corners, where its town
+    // side faces the west or east strip instead: its gates go where it meets the track.
+    const along = side === 'n' || side === 's' ? 'x' : 'z';
+    const [t0, t1] = along === 'x' ? [town.x0 - a, town.x1 + a] : [-Infinity, Infinity];
+    for (const part of minusAll(box, [...roads, ...streams, ...footpaths])) {
+      // A strip of fields, cut along its track into parcels about PARCEL_LENGTH long, the ones
+      // at its ends reaching well past the corner.
+      const [p0, p1] = along === 'x' ? [part.x0, part.x1] : [part.z0, part.z1];
+      const L = p1 - p0;
+      const n = Math.max(1, Math.round(L / PARCEL_LENGTH));
+      const cuts = [0];
+      for (let i = 1; i < n; i++) cuts.push(((i + (pick(place, seed++, 5) - 0.5) * 0.5) * L) / n);
+      cuts.push(L);
+      if (n > 1) {
+        cuts[1] = Math.max(cuts[1], t0 - p0 + 2 * GATE);
+        cuts[n - 1] = Math.min(cuts[n - 1], t1 - p0 - 2 * GATE);
+      }
+      for (let i = 0; i < n; i++) {
+        const [u0, u1] = [p0 + cuts[i], p0 + cuts[i + 1]];
+        const [g0, g1] = [Math.max(u0, t0), Math.min(u1, t1)];
+        fields.push({
+          box: along === 'x' ? { ...part, x0: u0, x1: u1 } : { ...part, z0: u0, z1: u1 },
+          ring, along, inner: OPPOSITE[side], gate: (g0 + g1) / 2, shares: i < n - 1 ? (along === 'x' ? 'e' : 's') : null,
+        });
+      }
+    }
+  }
+  for (const f of footpaths) {
+    const z = f.z1 <= town.z0 + 1e-6 ? town.z0 - T - 0.45 : town.z1 + T + 0.45;
+    country.things.push({ kind: 'stile', x0: f.x0, x1: f.x1, z0: z - 0.25, z1: z + 0.25 });
+  }
+  // A footbridge wherever the lane or a track crosses the stream.
+  if (country.stream) {
+    const s = country.stream.strip;
+    for (const b of bands) if ((b.use === 'track' || b.use === 'lane') && Math.abs(b.x1 - s.x0) < 1e-6 && b.z0 >= s.z0 - 1e-6 && b.z1 <= s.z1 + 1e-6) {
+      country.things.push({ kind: 'footbridge', x0: s.x0, x1: s.x1, z0: b.z0, z1: b.z1 });
+    }
+  }
+
+  // The corners inside the town box that no row reaches, where the rows step in towards the
+  // edges: paddocks and allotments, or meadow where they're thin. Their gate is on the lane.
+  const inside = [...plots.map(plotBox), ...greens, ...bands.map((b) => clip(b, town)).filter((b): b is MapBox => !!b)];
+  const zs = [...new Set(inside.flatMap((b) => [b.z0, b.z1]).filter((z) => z >= town.z0 - 1e-6 && z <= town.z1 + 1e-6))].sort((a, b) => a - b);
+  const corners: MapBox[] = [];
+  for (let i = 0; i < zs.length - 1; i++) {
+    const [z0, z1] = [zs[i], zs[i + 1]];
+    const here = inside.filter((b) => b.z0 < z1 - 1e-6 && b.z1 > z0 + 1e-6);
+    if (!here.length) continue;
+    const x0 = Math.min(...here.map((b) => b.x0)), x1 = Math.max(...here.map((b) => b.x1));
+    for (const g of [{ x0: town.x0, x1: x0, z0, z1 }, { x0: x1, x1: town.x1, z0, z1 }]) {
+      if (g.x1 - g.x0 < 0.5) continue;
+      const above = corners.find((o) => Math.abs(o.z1 - z0) < 1e-6 && Math.abs(o.x0 - g.x0) < 1e-6 && Math.abs(o.x1 - g.x1) < 1e-6);
+      if (above) above.z1 = z1; else corners.push(g);
+    }
+  }
+  for (const g of corners) {
+    const inner: Side = Math.abs(g.x0 - town.x0) < 1e-6 ? 'w' : 'e';
+    fields.push({ box: g, ring: 'near', along: 'z', inner, gate: (g.z0 + g.z1) / 2, shares: null });
+  }
+
+  // What each parcel is: weighted by its ring, never the same as the one before it, and meadow
+  // where it's too thin for a field. Then the recreation ground: the biggest near parcel beside
+  // the road out.
+  const pool = (ring: CountryRing) => (Object.keys(OUTSKIRTS) as OutskirtKind[]).flatMap((k) => Array<OutskirtKind>(OUTSKIRTS[k].weights[ring] ?? 0).fill(k));
+  let prev: OutskirtKind | null = null;
+  const kinds = fields.map((f, i): OutskirtKind => {
+    const w = f.box.x1 - f.box.x0, d = f.box.z1 - f.box.z0;
+    if (Math.min(w, d) < 10) return (prev = 'meadow');
+    const options = pool(f.ring);
+    const start = Math.floor(pick(place, 8000 + i, 3) * options.length);
+    let k = options[start];
+    for (let j = 1; k === prev && j < options.length; j++) k = options[(start + j) % options.length];
+    return (prev = k);
+  });
+  const area = (b: MapBox) => (b.x1 - b.x0) * (b.z1 - b.z0);
+  const rec = fields.map((f, i) => ({ f, i }))
+    .filter(({ f }) => f.ring === 'near' && !overlaps(f.box, town) && Math.min(f.box.x1 - f.box.x0, f.box.z1 - f.box.z0) >= 20
+      && roads.some((rd) => (Math.abs(f.box.z1 - rd.z0) < 1e-6 || Math.abs(f.box.z0 - rd.z1) < 1e-6) && f.box.x0 < rd.x1 && f.box.x1 > rd.x0))
+    .sort((a, b) => area(b.f.box) - area(a.f.box))[0];
+  if (rec) kinds[rec.i] = 'rec-ground';
+
+  fields.forEach((f, i) => {
+    const base = { kind: kinds[i], ring: f.ring, along: f.along, ...f.box };
+    country.parcels.push({ ...base, ...dressParcel(place, 10000 + i * 31, base, f.inner, f.gate) });
+    // Its hedgerows: every side but the one it shares with the next parcel along its strip,
+    // with a gap and a field gate in the middle of its town side, and a gap and a stile where a
+    // meadow's path goes out the far side.
+    const b = f.box, H = HEDGEROW;
+    const strips: Record<Side, MapBox> = { n: { ...b, z1: b.z0 + H }, s: { ...b, z0: b.z1 - H }, w: { ...b, x1: b.x0 + H }, e: { ...b, x0: b.x1 - H } };
+    const path = country.parcels[i].paths.length > 0 && kinds[i] === 'meadow';
+    for (const side of ['n', 's', 'w', 'e'] as Side[]) {
+      if (side === f.shares) continue;
+      const strip = strips[side];
+      const opening = side === f.inner ? 'field-gate' : side === OPPOSITE[f.inner] && path ? 'stile' : null;
+      if (!opening) { country.hedgerows.push(strip); continue; }
+      const runsX = side === 'n' || side === 's';
+      const mid = f.gate;
+      const gap: MapBox = runsX ? { ...strip, x0: mid - GATE / 2, x1: mid + GATE / 2 } : { ...strip, z0: mid - GATE / 2, z1: mid + GATE / 2 };
+      country.hedgerows.push(...minus(strip, gap).filter((s) => s.x1 - s.x0 > 0.3 && s.z1 - s.z0 > 0.3));
+      country.things.push({ kind: opening, ...gap });
+    }
+  });
+
+  // Now and then a hedgerow tree, oak or birch in turn, along the far side of the middle and
+  // outer fields: none right by the gardens.
+  let hedgeTree: TreeKind = 'oak';
+  country.parcels.forEach((p, i) => {
+    if (p.ring === 'near') return;
+    const far = OPPOSITE[fields[i].inner];
+    const runsX = far === 'n' || far === 's';
+    const L = runsX ? p.x1 - p.x0 : p.z1 - p.z0;
+    for (let u = 6, k = 0; u < L - 4; u += 16, k++) {
+      if (pick(place, 12000 + i * 7 + k, 1) > 0.4) continue;
+      const x = runsX ? p.x0 + u : far === 'w' ? p.x0 + HEDGEROW / 2 : p.x1 - HEDGEROW / 2;
+      const z = runsX ? (far === 'n' ? p.z0 + HEDGEROW / 2 : p.z1 - HEDGEROW / 2) : p.z0 + u;
+      country.trees.push({ kind: hedgeTree, x, z, size: pick(place, 13000 + i * 7 + k, 2) });
+      hedgeTree = hedgeTree === 'oak' ? 'birch' : 'oak';
+    }
+  });
+  // Willows and reeds along the stream, on alternate banks, clear of the footbridges.
+  if (country.stream) {
+    const { points, strip } = country.stream;
+    const bridged = (z: number) => country.things.some((t) => t.kind === 'footbridge' && z > t.z0 - 2.5 && z < t.z1 + 2.5);
+    points.forEach(([x, z], k) => {
+      if (bridged(z) || z < strip.z0 + 2 || z > strip.z1 - 2) return;
+      const s = k % 2 ? 1 : -1;
+      if (k % 7 === 3) country.trees.push({ kind: 'willow', x: (strip.x0 + strip.x1) / 2 + s * (STREAM_STRIP / 2 - 0.3), z, size: pick(place, 14000 + k, 1) });
+      else if (k % 3 === 0) {
+        const rx = x + s * (STREAM_WIDTH / 2 + 0.35);
+        country.things.push({ kind: 'reeds', x0: rx - 0.3, x1: rx + 0.3, z0: z - 0.3, z1: z + 0.3 });
+      }
+    });
+  }
+  return country;
+}
+
 function sizeFor(place: string, n: number): HouseSize {
   const r = pick(place, n, 7);
   const { cottage, terrace } = HOUSE_SIZES;
@@ -426,11 +856,12 @@ const cache = new Map<string, PlaceMap>();
 
 /** The map of a place, or null if it doesn't have one yet. */
 export function placeMap(place: string): PlaceMap | null {
-  if (!MAPPED.has(place) || !Object.hasOwn(SETTLEMENT, place)) return null;
+  if (!Object.hasOwn(MAPPED, place) || !Object.hasOwn(SETTLEMENT, place)) return null;
   const hit = cache.get(place);
   if (hit) return hit;
   const row = placeBackdrop(place);
-  const plan = dunbar();
+  const HIGH_STREET = highStreet(MAPPED[place].highStreet);
+  const plan = MAPPED[place].plan(HIGH_STREET);
   const plots: MapPlot[] = [], houses: MapHouse[] = [];
   let n = 0; // every plot's own number, for its size, colour and the odd corner shop
   const colour = (i: number) => ({ tint: buildingTint(row, place, i), door: row.facade.doors[buildingSeed(place, i * 5 + 1) % row.facade.doors.length] });
@@ -517,7 +948,6 @@ export function placeMap(place: string): PlaceMap | null {
     for (let x = st.x0 + 6; x < st.x1; x += 16) lamps.push([x, st.z0 + 0.4], [x + 8, st.z1 - 0.4]);
   }
   // The high street has its own lamps.
-  const HIGH_STREET = highStreet();
   const onHigh = ([x, z]: [number, number]) => x > -1 && x < HIGH_STREET.width + 1 && z > -1 && z < HIGH_STREET.depth + 1;
   lamps.splice(0, lamps.length, ...lamps.filter((l) => !onHigh(l)));
   // Street trees down the side streets' pavements, staggered across the road, planes and limes
@@ -542,10 +972,12 @@ export function placeMap(place: string): PlaceMap | null {
     const xs = [...face.runs.flat(), ...other.runs.flat()];
     bands.push({ kind: 'e', use: 'lane', x0: Math.min(...xs), x1: Math.max(...xs), z0: face.plotEnd, z1: other.plotEnd });
   }
+  // The country round the town (OUTSKIRTS): its lane and tracks go in with the rest of the ground.
+  const country = layoutCountry(place, plan, plots, greens, bands);
   const xs = plots.flatMap((p) => [p.x0, p.x1]), zs = plots.flatMap((p) => [p.front + p.facing * p.step, p.plotEnd]);
   const map: PlaceMap = {
-    place, plots, houses, bands, lamps, greens, trees,
-    street: { id: HIGH_STREET_ID, x: 0, z: 0 },
+    place, plots, houses, bands, lamps, greens, trees, country,
+    street: { id: HIGH_STREET.id, x: 0, z: 0 },
     bounds: { x0: Math.min(...xs) - 30, x1: Math.max(...xs) + 30, z0: Math.min(...zs) - 10, z1: Math.max(...zs) + 10 },
   };
   cache.set(place, map);

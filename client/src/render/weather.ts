@@ -34,6 +34,7 @@ const U = {
   uFolDeciduousA: { value: new THREE.Color() }, uFolDeciduousB: { value: new THREE.Color() }, uFolDeciduousK: { value: 0 },
   uFolEvergreenA: { value: new THREE.Color() }, uFolEvergreenB: { value: new THREE.Color() }, uFolEvergreenK: { value: 0 },
   uFolGrassA: { value: new THREE.Color() }, uFolGrassB: { value: new THREE.Color() }, uFolGrassK: { value: 0 },
+  uFolCropA: { value: new THREE.Color() }, uFolCropB: { value: new THREE.Color() }, uFolCropK: { value: 0 },
 };
 
 /** The day whose season this screen shows: pinned by `?date=` or the debug menu
@@ -42,9 +43,9 @@ const U = {
 const seasonDay = (serverNow: number) => weatherDebug.seasonDate ?? serverNow;
 
 /** What kind of green an outdoor material is, for the seasons: trees that drop their
- *  leaves, everything else leafy, or grass on the ground. */
-export type Foliage = 'deciduous' | 'evergreen' | 'grass';
-const FOLIAGE_UNIFORM: Record<Foliage, string> = { deciduous: 'uFolDeciduous', evergreen: 'uFolEvergreen', grass: 'uFolGrass' };
+ *  leaves, everything else leafy, grass on the ground, or crops in the fields. */
+export type Foliage = 'deciduous' | 'evergreen' | 'grass' | 'crop';
+const FOLIAGE_UNIFORM: Record<Foliage, string> = { deciduous: 'uFolDeciduous', evergreen: 'uFolEvergreen', grass: 'uFolGrass', crop: 'uFolCrop' };
 
 const NOISE = /* glsl */`
 float wxHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -662,6 +663,7 @@ export class WeatherView {
     set(FOLIAGE_UNIFORM.deciduous, this.season.deciduous);
     set(FOLIAGE_UNIFORM.evergreen, this.season.evergreen);
     set(FOLIAGE_UNIFORM.grass, this.season.grass);
+    set(FOLIAGE_UNIFORM.crop, this.season.crop);
     const key = this.season.drift.colours.join();
     if (key !== this.driftKey && this.leaves) {
       this.driftKey = key;

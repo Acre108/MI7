@@ -23,7 +23,7 @@ import {
 } from '../../../shared/backdrops';
 import { COURT_ID, SHAPES } from '../../../shared/rooms';
 import { balconyShape } from '../../../shared/balcony';
-import { gardenTree, highStreetScale, MAP_TREES, placeMap, PLOT_GARDEN_SHORT, SLAB_MARGIN, SPOT_INSET, spotFor, TERRACE_DEPTH, treeHeight, type GreenThing, type GreenThingKind, type MapSpot, type MapTree, type PlaceMap } from '../../../shared/placeMaps';
+import { gardenTree, GRAZERS, HEDGEROW, HEDGEROW_HEIGHT, highStreetScale, MAP_LANE_Y, MAP_TREES, OUTSKIRTS, placeMap, PLOT_GARDEN_SHORT, SLAB_MARGIN, SPOT_INSET, spotFor, TERRACE_DEPTH, treeHeight, type GreenThing, type GreenThingKind, type MapSpot, type MapTree, type PlaceMap } from '../../../shared/placeMaps';
 import { HIGH_STREET_DEPTH } from '../../../shared/furniture/village';
 import { PAL } from '../../../shared/furniture/parts';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -385,6 +385,9 @@ const COMPOSITE_FRAG = /* glsl */`
 // ---------------------------------------------------------------- street life
 
 interface Mover { obj: THREE.Object3D; x: number; z: number; dir: number; speed: number; wait: number; span: number; lanes: number[] }
+/** An animal wandering its field on a map: where it is and where it's heading (in the map's
+ *  frame), how fast it ambles, how long it'll graze before moving on, and the patch it keeps to. */
+interface Grazer { obj: THREE.Object3D; x: number; z: number; tx: number; tz: number; heading: number; speed: number; wait: number; roam: { x0: number; x1: number; z0: number; z1: number } }
 
 // ---------------------------------------------------------------- the backdrop
 
@@ -411,13 +414,17 @@ export class Backdrop {
   private depthMat = new THREE.MeshBasicMaterial({ colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 2 });
 
   // street life
-  private walkers: { model: AvatarModel; x: number; y: number; z: number; dir: number; speed: number; nearGarden: boolean; nextArrival?: number }[] = [];
+  /** Each walker keeps to its own stretch of pavement or lane (`lo` to `hi`). At an end out of
+   *  view (`openLo`, `openHi`) they walk off and someone new comes on later; at an end in view
+   *  (where the lane stops at a hedge, say) they turn round. */
+  private walkers: { model: AvatarModel; x: number; y: number; z: number; dir: number; speed: number; nearGarden: boolean; lo: number; hi: number; openLo: boolean; openHi: boolean; nextArrival?: number }[] = [];
   /** The walkers' models, kept out of `root` so clearing it doesn't dispose their shared parts. */
   private walkerGroup = new THREE.Group();
   private walkerFrame = { dt: 0, time: 0, shown: 0, umbrella: false };
   private precipitation = new BackdropWeather();
   private streetY = STREET_LEVEL;
   private movers: Mover[] = [];
+  private grazers: Grazer[] = [];
   /** From a balcony over the Court: the people down in it, each walking to where the server
    *  last said they are (setCourtPeople). Kept out of `root`, like the walkers. */
   private overCourt = false;
@@ -477,6 +484,7 @@ export class Backdrop {
     this.walkers = []; this.walkerGroup.clear();
     this.walkerFrame.dt = 0;
     this.movers = [];
+    this.grazers = [];
     for (const p of this.people.values()) p.model.dispose();
     this.people.clear(); this.peopleGroup.clear();
     this.overCourt = false;
@@ -697,7 +705,8 @@ export class Backdrop {
     };
     for (const band of map.bands) for (const b of outside(band)) {
       if (!nearby(b.x0, b.z0, b.x1, b.z1)) continue;
-      const y = b.use === 'pavement' ? 0.12 : b.use === 'lane' ? -GARDEN_LANE_DROP : 0.004;
+      // Lanes and tracks sit just over the grass laid under everything, below the gardens.
+      const y = b.use === 'pavement' ? 0.12 : b.use === 'lane' || b.use === 'track' ? MAP_LANE_Y : 0.004;
       ground.box(groundMat(b.kind), Math.max(b.x0, O.x - R), -1, Math.max(b.z0, O.z - R), Math.min(b.x1, O.x + R), y, Math.min(b.z1, O.z + R), flat);
     }
     const kind = def.facade.kind, trim = def.facade.trim;
@@ -757,6 +766,14 @@ export class Backdrop {
             t.add(plain(def.fruit, 0.7), f, true);
           }
           break;
+        case 'weeping': // a willow: a thick trunk, a rounded top, and long fronds hanging down all round
+          trunk(0.22, H * 0.6);
+          blob(R * 0.62, tx, H - R * 0.55, tz, 0.75);
+          for (let k = 0; k < 7; k++) {
+            const a = (k / 7) * Math.PI * 2 + mt.size * 2;
+            blob(R * 0.34, tx + Math.cos(a) * R * 0.66, H - R * 1.35, tz + Math.sin(a) * R * 0.66, 2.1);
+          }
+          break;
       }
     };
     /** A length of the low garden hedge, as round your own garden. */
@@ -773,6 +790,61 @@ export class Backdrop {
     const TOPS: Record<GreenThingKind, number> = {
       shed: 2.1, 'washing-line': 1.8, 'veg-beds': 0.5, table: 0.9, 'flower-border': 0.45, compost: 0.9, bins: 1.05, crates: 1.1,
       'climbing-frame': 2.2, 'court-markings': 0.05, 'bike-shelter': 2.1, bandstand: 4.2, memorial: 3.2, bench: 0.95, 'flower-bed': 0.5, bin: 0.85, 'water-butt': 1,
+      'field-shelter': 2.4, horse: 1.75, sheep: 0.8, cow: 1.45, trough: 0.6, pavilion: 3.4, 'cricket-square': 0.05, 'field-gate': 1.15, stile: 1.1, footbridge: 1.1, reeds: 1.0,
+    };
+    /** A grazing animal, its body along the longer side of its box, its head at the end its
+     *  `rot` faces: legs, a body, a neck and a head, in its coat's colours. */
+    type Boxes = { box: (m: THREE.Material, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => void };
+    const animal = (k: Boxes, t: GreenThing, coat: string, head: string, legH: number, bodyH: number, patches = false) => {
+      const alongX = t.x1 - t.x0 >= t.z1 - t.z0;
+      const rot = ((t.rot ?? 0) % 4 + 4) % 4;
+      const ahead = alongX ? (rot === 3 ? -1 : 1) : (rot === 2 ? -1 : 1);
+      const [l0, l1, w0, w1] = alongX ? [t.x0, t.x1, t.z0, t.z1] : [t.z0, t.z1, t.x0, t.x1];
+      const len = l1 - l0, wid = w1 - w0;
+      const b0 = ahead > 0 ? l0 : l0 + len * 0.22, b1 = ahead > 0 ? l1 - len * 0.22 : l1;
+      const at = (a0: number, y0: number, c0: number, a1: number, y1: number, c1: number, m: THREE.Material) =>
+        alongX ? k.box(m, a0, y0, c0, a1, y1, c1) : k.box(m, c0, y0, a0, c1, y1, a1);
+      const fur = plain(coat, 0.95), dark = plain(head, 0.9);
+      at(b0, legH, w0, b1, legH + bodyH, w1, fur);
+      if (patches) at(b0 + (b1 - b0) * 0.3, legH + bodyH * 0.35, w0 - 0.01, b0 + (b1 - b0) * 0.6, legH + bodyH + 0.01, w1 + 0.01, dark);
+      for (const a of [b0 + 0.08, b1 - 0.2]) for (const c of [w0 + 0.06, w1 - 0.18]) at(a, 0, c, a + 0.12, legH, c + 0.12, dark);
+      // The neck and head, out past the body at its front end.
+      const front = ahead > 0 ? b1 : b0, hl = len * 0.22, mid = (w0 + w1) / 2;
+      const [n0, n1] = ahead > 0 ? [front - 0.05, front + hl * 0.5] : [front - hl * 0.5, front + 0.05];
+      at(n0, legH + bodyH * 0.6, mid - wid * 0.22, n1, legH + bodyH * 1.25, mid + wid * 0.22, fur);
+      const [h0, h1] = ahead > 0 ? [front + hl * 0.35, front + hl] : [front - hl, front - hl * 0.35];
+      at(h0, legH + bodyH * 0.85, mid - wid * 0.25, h1, legH + bodyH * 1.35, mid + wid * 0.25, dark);
+    };
+    /** A horse, sheep or cow, its coat picked by `n`. */
+    const beast = (k: Boxes, t: GreenThing, n: number) => {
+      if (t.kind === 'horse') animal(k, t, ['#7a4e32', '#5d3a26', '#a8a29a'][Math.abs(n) % 3], '#3d2c22', 0.85, 0.62);
+      else if (t.kind === 'sheep') animal(k, t, '#ece6d8', '#3d3a36', 0.3, 0.42);
+      else if (n % 2) animal(k, t, '#f2efe8', '#2f2b28', 0.62, 0.72, true);
+      else animal(k, t, '#8a5a3c', '#5d3a26', 0.62, 0.72);
+    };
+    /** An animal that wanders its field: its own model, built facing +x round its middle, moved
+     *  and turned every frame (`update`). Only where nothing near it ever has to drop for the
+     *  room; anywhere else it stands still, built in with the rest. */
+    const grazer = (t: GreenThing, n: number, roam: { x0: number; x1: number; z0: number; z1: number }) => {
+      if (cutFor(roam.x0, roam.z0, roam.x1, roam.z1, TOPS[t.kind])) return false;
+      const len = Math.max(t.x1 - t.x0, t.z1 - t.z0), wid = Math.min(t.x1 - t.x0, t.z1 - t.z0);
+      const kit = new Kit();
+      beast(kit, { kind: t.kind, x0: -len / 2, x1: len / 2, z0: -wid / 2, z1: wid / 2, rot: 1 }, n);
+      const obj = kit.build();
+      obj.traverse((o) => o.layers.enable(OCCLUDE_LAYER));
+      const x = (t.x0 + t.x1) / 2, z = (t.z0 + t.z1) / 2;
+      const rot = ((t.rot ?? 0) % 4 + 4) % 4, alongX = t.x1 - t.x0 >= t.z1 - t.z0;
+      const [hx, hz] = alongX ? [rot === 3 ? -1 : 1, 0] : [0, rot === 2 ? -1 : 1];
+      const heading = Math.atan2(-hz, hx);
+      obj.position.set(x, 0, z);
+      obj.rotation.y = heading;
+      yard.add(obj);
+      const speed = t.kind === 'horse' ? 0.35 : t.kind === 'cow' ? 0.18 : 0.24;
+      // Room to turn round in: keep its middle half a body in from the edge of its patch.
+      const m = len / 2 + 0.1;
+      this.grazers.push({ obj, x, z, tx: x, tz: z, heading, speed, wait: 2 + Math.random() * 10,
+        roam: { x0: roam.x0 + m, x1: roam.x1 - m, z0: roam.z0 + m, z1: roam.z1 - m } });
+      return true;
     };
     const yardThing = (t: GreenThing, n: number) => {
       const cx = (t.x0 + t.x1) / 2, cz = (t.z0 + t.z1) / 2;
@@ -915,6 +987,86 @@ export class Backdrop {
           k.box(darkTimber, cx + 0.05, 0, t.z0, t.x1, 0.5, t.z1);
           k.box(timber, t.x0 + 0.3, 0.5, t.z0 + 0.1, t.x1 - 0.3, 1.0, t.z1 - 0.1);
           break;
+        // ---- out in the country (shared/placeMaps.ts: OUTSKIRTS)
+        case 'horse': case 'sheep': case 'cow':
+          beast(k, t, n);
+          break;
+        case 'trough':
+          k.box(plain('#8d969b', 0.45, 0.5), t.x0, 0, t.z0, t.x1, 0.55, t.z1);
+          k.box(plain('#5f93a8', 0.2), t.x0 + 0.06, 0.55, t.z0 + 0.06, t.x1 - 0.06, 0.56, t.z1 - 0.06);
+          break;
+        case 'field-shelter': { // a timber shelter, open on the side it faces, under a felt roof
+          const rot = ((t.rot ?? 0) % 4 + 4) % 4, W = 0.1, H = 2.2;
+          if (rot !== 2) k.box(timber, t.x0, 0, t.z0, t.x1, H, t.z0 + W);
+          if (rot !== 0) k.box(timber, t.x0, 0, t.z1 - W, t.x1, H, t.z1);
+          if (rot !== 3) k.box(timber, t.x0, 0, t.z0, t.x0 + W, H, t.z1);
+          if (rot !== 1) k.box(timber, t.x1 - W, 0, t.z0, t.x1, H, t.z1);
+          k.add(felt, boxGeo(t.x0 - 0.2, H, t.z0 - 0.2, t.x1 + 0.2, H + 0.18, t.z1 + 0.2), true);
+          break;
+        }
+        case 'pavilion': { // a small white weatherboarded pavilion with a veranda on its face
+          const rot = ((t.rot ?? 0) % 4 + 4) % 4, white = plain('#efe9dc', 0.8), V = 1.1;
+          const body = { ...t };
+          if (rot === 0) body.z1 -= V; else if (rot === 2) body.z0 += V; else if (rot === 1) body.x1 -= V; else body.x0 += V;
+          k.box(white, body.x0, 0, body.z0, body.x1, 2.4, body.z1);
+          k.box(timber, t.x0, 0, t.z0, t.x1, 0.2, t.z1);
+          for (const [px, pz] of [[t.x0 + 0.1, t.z0 + 0.1], [t.x1 - 0.1, t.z0 + 0.1], [t.x0 + 0.1, t.z1 - 0.1], [t.x1 - 0.1, t.z1 - 0.1]]) k.box(white, px - 0.06, 0.2, pz - 0.06, px + 0.06, 2.4, pz + 0.06);
+          k.add(plain('#3f5a48', 0.7), boxGeo(t.x0 - 0.3, 2.4, t.z0 - 0.3, t.x1 + 0.3, 2.62, t.z1 + 0.3), true);
+          k.add(plain('#3f5a48', 0.7), boxGeo(cx - 1.2, 2.62, cz - 0.9, cx + 1.2, 2.95, cz + 0.9), true);
+          k.add(white, boxGeo(cx - 0.3, 2.95, cz - 0.3, cx + 0.3, 3.4, cz + 0.3), true);
+          break;
+        }
+        case 'cricket-square': {
+          k.box(plain('#d8cf9a', 0.95), t.x0, 0, t.z0, t.x1, 0.02, t.z1);
+          const line = plain('#f4efe3', 0.7), alongX = t.x1 - t.x0 > t.z1 - t.z0;
+          for (const f of [0.12, 0.88]) {
+            if (alongX) { const x = t.x0 + (t.x1 - t.x0) * f; k.box(line, x - 0.03, 0.02, t.z0, x + 0.03, 0.03, t.z1); }
+            else { const z = t.z0 + (t.z1 - t.z0) * f; k.box(line, t.x0, 0.02, z - 0.03, t.x1, 0.03, z + 0.03); }
+          }
+          break;
+        }
+        case 'field-gate': { // a five-bar gate across the gap, on a post at each end
+          const alongX = t.x1 - t.x0 >= t.z1 - t.z0, c = alongX ? cz : cx;
+          const post = (a: number) => (alongX ? k.box(darkTimber, a - 0.09, 0, c - 0.09, a + 0.09, 1.15, c + 0.09) : k.box(darkTimber, c - 0.09, 0, a - 0.09, c + 0.09, 1.15, a + 0.09));
+          const [a0, a1] = alongX ? [t.x0, t.x1] : [t.z0, t.z1];
+          post(a0 + 0.09); post(a1 - 0.09);
+          for (let i = 0; i < 5; i++) {
+            const y = 0.2 + i * 0.2;
+            if (alongX) k.box(plain('#b9ab8e', 0.8), a0 + 0.18, y, c - 0.03, a1 - 0.18, y + 0.07, c + 0.03);
+            else k.box(plain('#b9ab8e', 0.8), c - 0.03, y, a0 + 0.18, c + 0.03, y + 0.07, a1 - 0.18);
+          }
+          break;
+        }
+        case 'stile': { // two posts, a step, and a rail over the top
+          const alongX = t.x1 - t.x0 >= t.z1 - t.z0, c = alongX ? cz : cx;
+          const [a0, a1] = alongX ? [t.x0, t.x1] : [t.z0, t.z1];
+          const bar = (b0: number, y0: number, b1: number, y1: number, w: number) =>
+            (alongX ? k.box(darkTimber, b0, y0, c - w, b1, y1, c + w) : k.box(darkTimber, c - w, y0, b0, c + w, y1, b1));
+          bar(a0 + 0.1, 0, a0 + 0.26, 1.1, 0.08); bar(a1 - 0.26, 0, a1 - 0.1, 1.1, 0.08);
+          bar(a0 + 0.26, 0.38, a1 - 0.26, 0.45, 0.16);
+          bar(a0 + 0.26, 0.9, a1 - 0.26, 0.98, 0.04);
+          break;
+        }
+        case 'footbridge': { // a plank deck over the stream with a handrail each side
+          const alongX = t.x1 - t.x0 >= t.z1 - t.z0;
+          k.box(timber, t.x0, 0.12, t.z0 + 0.2, t.x1, 0.28, t.z1 - 0.2);
+          for (const side of [0, 1]) {
+            const c = side ? (alongX ? t.z1 - 0.3 : t.x1 - 0.3) : (alongX ? t.z0 + 0.3 : t.x0 + 0.3);
+            const [a0, a1] = alongX ? [t.x0, t.x1] : [t.z0, t.z1];
+            for (let a = a0 + 0.1; a <= a1 - 0.05; a += 1.2) (alongX ? k.box(darkTimber, a - 0.05, 0.28, c - 0.05, a + 0.05, 1.05, c + 0.05) : k.box(darkTimber, c - 0.05, 0.28, a - 0.05, c + 0.05, 1.05, a + 0.05));
+            if (alongX) k.box(darkTimber, a0, 1.0, c - 0.05, a1, 1.08, c + 0.05); else k.box(darkTimber, c - 0.05, 1.0, a0, c + 0.05, 1.08, a1);
+          }
+          break;
+        }
+        case 'reeds': { // a clump of reeds, a few with bulrush heads
+          const reed = leafy('#7d9a52');
+          for (let i = 0; i < 6; i++) {
+            const a = i * 1.05 + n, px = cx + Math.cos(a) * 0.18, pz = cz + Math.sin(a) * 0.18, h = 0.65 + ((n + i) % 3) * 0.13;
+            k.box(reed, px - 0.025, 0, pz - 0.025, px + 0.025, h, pz + 0.025);
+            if (i % 2) k.box(plain('#5d3a26', 0.9), px - 0.04, h - 0.2, pz - 0.04, px + 0.04, h - 0.04, pz + 0.04);
+          }
+          break;
+        }
       }
     };
     /** A street lamp, the town's one kind: the same lamp post as stands on its high street
@@ -1115,6 +1267,75 @@ export class Backdrop {
     });
     for (const t of map.trees) if (nearby(t.x, t.z, t.x, t.z)) tree(t);
 
+    // The country round the town (shared/placeMaps.ts: OUTSKIRTS): each parcel's ground (long
+    // grass, crops in rows, a mown pitch), its paths, things and trees; then the hedgerows and
+    // their trees, the stream, and the gates, stiles and footbridges. Only what's near is built,
+    // and the small things (animals, reeds, gates) only near enough to make out.
+    const country = map.country;
+    if (country) {
+      const DETAIL = 75;
+      const close = (b: { x0: number; x1: number; z0: number; z1: number }) =>
+        whole || Math.hypot(Math.max(b.x0 - O.x, 0, O.x - b.x1), Math.max(b.z0 - O.z, 0, O.z - b.z1)) < DETAIL;
+      const small = new Set<GreenThingKind>(['horse', 'sheep', 'cow', 'trough', 'reeds', 'bench', 'stile', 'field-gate', 'bin', 'water-butt', 'compost', 'veg-beds']);
+      const crop = mat('crop', () => outdoorMaterial(new THREE.MeshStandardMaterial({ color: paletteTone('#8f8a62'), roughness: 0.95 }), false, 'crop'));
+      const mown = (c: string) => mat(`mown|${c}`, () => outdoorMaterial(new THREE.MeshStandardMaterial({ color: paletteTone(c), roughness: 0.95 }), false, 'grass'));
+      country.parcels.forEach((p, pi) => {
+        if (!nearby(p.x0, p.z0, p.x1, p.z1)) return;
+        const near = close(p), I = HEDGEROW;
+        const kindGround = OUTSKIRTS[p.kind].ground;
+        if (kindGround !== 'g') ground.box(groundMat(kindGround), p.x0, -0.6, p.z0, p.x1, 0.006, p.z1, flat);
+        if (p.kind === 'arable') {
+          // Rows along its long way, the season's colour (SEASON_LOOK.crop); far off, just the colour.
+          ground.box(soil, p.x0 + I, -0.6, p.z0 + I, p.x1 - I, 0.01, p.z1 - I);
+          if (!near) ground.box(crop, p.x0 + I, -0.6, p.z0 + I, p.x1 - I, 0.12, p.z1 - I);
+          else if (p.along === 'x') for (let z = p.z0 + I + 0.5; z < p.z1 - I - 0.4; z += 1.1) ground.box(crop, p.x0 + I + 0.4, 0, z, p.x1 - I - 0.4, 0.22, z + 0.6);
+          else for (let x = p.x0 + I + 0.5; x < p.x1 - I - 0.4; x += 1.1) ground.box(crop, x, 0, p.z0 + I + 0.4, x + 0.6, 0.22, p.z1 - I - 0.4);
+        }
+        if (p.kind === 'rec-ground') {
+          // Mown in stripes across it.
+          const [a, b] = [mown('#86b560'), mown('#9cc672')];
+          if (p.along === 'x') for (let x = p.x0 + I, k = 0; x < p.x1 - I; x += 2.5, k++) ground.box(k % 2 ? a : b, x, -0.6, p.z0 + I, Math.min(x + 2.5, p.x1 - I), 0.008, p.z1 - I);
+          else for (let z = p.z0 + I, k = 0; z < p.z1 - I; z += 2.5, k++) ground.box(k % 2 ? a : b, p.x0 + I, -0.6, z, p.x1 - I, 0.008, Math.min(z + 2.5, p.z1 - I));
+        }
+        for (const pth of p.paths) ground.box(groundMat(pth.kind), pth.x0, -0.6, pth.z0, pth.x1, 0.012, pth.z1, flat);
+        p.things.forEach((t, i) => {
+          if (!near && small.has(t.kind)) return;
+          if (GRAZERS.has(t.kind) && p.roam && grazer(t, pi * 31 + i, p.roam)) return;
+          yardThing(t, pi * 31 + i);
+        });
+        for (const t of p.trees) tree(t);
+      });
+      // Hedgerows: taller and darker than the gardens' hedges, rounded near to, plain boxes far off.
+      const hedgerow = leafy('#5f8a4a', 'evergreen');
+      for (const h of country.hedgerows) {
+        if (!nearby(h.x0, h.z0, h.x1, h.z1)) continue;
+        const g = close(h) ? new RoundedBoxGeometry(h.x1 - h.x0, HEDGEROW_HEIGHT, h.z1 - h.z0, 1, 0.2) : new THREE.BoxGeometry(h.x1 - h.x0, HEDGEROW_HEIGHT, h.z1 - h.z0);
+        g.translate((h.x0 + h.x1) / 2, HEDGEROW_HEIGHT / 2, (h.z0 + h.z1) / 2);
+        piece(h.x0, h.z0, h.x1, h.z1, HEDGEROW_HEIGHT).add(hedgerow, g);
+      }
+      for (const t of country.trees) if (nearby(t.x, t.z, t.x, t.z)) tree(t);
+      // The stream: a ribbon of water down its strip, on a muddy bank a little wider.
+      if (country.stream) {
+        const { points, width } = country.stream;
+        const ribbon = (half: number, y: number) => {
+          const pos: number[] = [];
+          for (let i = 0; i < points.length - 1; i++) {
+            const [ax, az] = points[i], [bx, bz] = points[i + 1];
+            if (!nearby(Math.min(ax, bx), Math.min(az, bz), Math.max(ax, bx), Math.max(az, bz))) continue;
+            const dx = bx - ax, dz = bz - az, l = Math.hypot(dx, dz) || 1, nx = (-dz / l) * half, nz = (dx / l) * half;
+            const A = [ax - nx, y, az - nz], B = [ax + nx, y, az + nz], C = [bx + nx, y, bz + nz], E = [bx - nx, y, bz - nz];
+            pos.push(...A, ...B, ...C, ...A, ...C, ...E); // facing up
+          }
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+          return g;
+        };
+        const bank = ribbon(width / 2 + 0.45, 0.009), water = ribbon(width / 2, 0.016);
+        if (bank.attributes.position.count) { ground.add(groundMat('e'), bank, flat); ground.add(groundMat('w'), water, flat); }
+      }
+      for (const t of country.things) if (nearby(t.x0, t.z0, t.x1, t.z1) && (close(t) || !small.has(t.kind))) yardThing(t, Math.round(t.x0 * 7 + t.z0));
+    }
+
     yard.add(ground.build(), caps.build());
     const lowerG = lower.build();
     lowerG.traverse((o) => o.layers.enable(OCCLUDE_LAYER));
@@ -1138,15 +1359,17 @@ export class Backdrop {
     // The high street has its own walkers.
     if (whole || street) return;
     // Walkers on the room's own pavement out front, or along the back lane behind a garden.
-    const bands: { z0: number; z1: number; use: string; ground: GroundKind }[] = [];
+    const bands: { z0: number; z1: number; x0: number; x1: number; use: string; ground: GroundKind }[] = [];
     for (const b of map.bands) {
       const [ax, az] = toRoom(b.x0, b.z0), [bx, bz] = toRoom(b.x1, b.z1);
       const z0 = Math.min(az, bz), z1 = Math.max(az, bz);
       // Running across in front of the room, along its x.
       if (Math.min(ax, bx) > room.x0 || Math.max(ax, bx) < room.x1) continue;
       if (z0 < room.z1 - 1 || z0 > room.z1 + 20) continue;
-      if (garden ? b.use === 'lane' : b.use === 'pavement' || b.use === 'road') bands.push({ z0, z1, use: b.use, ground: b.kind });
+      if (garden ? b.use === 'lane' : b.use === 'pavement' || b.use === 'road') bands.push({ z0, z1, x0: Math.min(ax, bx), x1: Math.max(ax, bx), use: b.use, ground: b.kind });
     }
+    // Behind a garden they walk the back lane, on the map's lane.
+    if (garden) this.streetY = MAP_LANE_Y;
     this.buildLife(def, bands, { place: map.place, building: spot.house.index, bay: 0 });
   }
 
@@ -1922,7 +2145,7 @@ export class Backdrop {
   }
 
   /** Walkers on the pavements and lanes, and whatever drives (or sails) past. */
-  private buildLife(def: BackdropDef, bands: { z0: number; z1: number; use: string; ground: GroundKind }[], a: Address) {
+  private buildLife(def: BackdropDef, bands: { z0: number; z1: number; x0?: number; x1?: number; use: string; ground: GroundKind }[], a: Address) {
     const r = rng(buildingSeed(a.place, a.building) + 4242);
     const lanes = bands.filter((b) => b.use === 'pavement' || b.use === 'lane');
     const count = Math.min(WALKERS, Math.round(def.life.walkers * 12));
@@ -1938,9 +2161,12 @@ export class Backdrop {
         const model = new AvatarModel(passerbyLook());
         model.walking = true;
         this.walkerGroup.add(model.root);
-        const x = nearGarden ? this.room.width / 2 + (Math.random() * 2 - 1) * 12 : (Math.random() * 2 - 1) * WALK_SPAN;
-        this.walkers.push({ model, x, y, z: z0 + Math.random() * (z1 - z0), dir: Math.random() < 0.5 ? -1 : 1,
-          speed: 0.75 + Math.random() * 0.45, nearGarden });
+        // Their stretch: the strip's own length where it ends in view, else out of view either side.
+        const end0 = (lane.x0 ?? -Infinity) + 0.6, end1 = (lane.x1 ?? Infinity) - 0.6;
+        const lo = Math.max(-WALK_SPAN, end0), hi = Math.min(WALK_SPAN, end1);
+        const wanted = nearGarden ? this.room.width / 2 + (Math.random() * 2 - 1) * 12 : (Math.random() * 2 - 1) * WALK_SPAN;
+        this.walkers.push({ model, x: Math.min(hi, Math.max(lo, wanted)), y, z: z0 + Math.random() * (z1 - z0), dir: Math.random() < 0.5 ? -1 : 1,
+          speed: 0.75 + Math.random() * 0.45, nearGarden, lo, hi, openLo: end0 < -WALK_SPAN, openHi: end1 > WALK_SPAN });
       }
     }
     const lanesOf = (use: string) => bands.filter((b) => b.use === use);
@@ -2063,6 +2289,7 @@ export class Backdrop {
       m.obj.position.x = m.x;
       m.obj.position.z = m.z;
     });
+    this.graze(dt, light.day < 0.15);
     const falling = this.precipitation.update(t, fx, settings.detail, this.room.width, this.room.depth, this.streetY);
     // The people in the Court below are real players, so they stay whatever the detail.
     let peopleMoving = false;
@@ -2072,7 +2299,39 @@ export class Backdrop {
       this.peopleFrame.umbrella = fx.rain > 0.15 || fx.snow > 0.3;
       for (const p of this.people.values()) peopleMoving ||= Math.abs(p.tx - p.x) + Math.abs(p.tz - p.z) > 0.02;
     }
-    this.moving = cutsMoving || falling || peopleMoving || (!quiet && (this.walkers.length > 0 || this.movers.some((m) => m.obj.visible)));
+    this.moving = cutsMoving || falling || peopleMoving || (!quiet && (this.walkers.length > 0 || this.grazers.length > 0 || this.movers.some((m) => m.obj.visible)));
+  }
+
+  /** Animals in their fields: graze a while, then amble to another spot in their patch, clear
+   *  of the others in it, turning to face the way they go. They lie still after dark (`resting`).
+   *  The map explorer calls this too, so its fields move. */
+  graze(dt: number, resting = false) {
+    for (const g of this.grazers) {
+      if (g.wait > 0) { g.wait -= dt; continue; }
+      if (resting) continue;
+      const dx = g.tx - g.x, dz = g.tz - g.z, d = Math.hypot(dx, dz);
+      if (d < 0.05) {
+        g.wait = 4 + Math.random() * 12;
+        const { x0, x1, z0, z1 } = g.roam;
+        for (let k = 0; k < 6; k++) {
+          const nx = x1 > x0 ? Math.min(x1, Math.max(x0, g.x + (Math.random() * 2 - 1) * 4)) : (x0 + x1) / 2;
+          const nz = z1 > z0 ? Math.min(z1, Math.max(z0, g.z + (Math.random() * 2 - 1) * 4)) : (z0 + z1) / 2;
+          const crowded = this.grazers.some((o) => o !== g && o.roam === g.roam && (Math.hypot(o.x - nx, o.z - nz) < 2.2 || Math.hypot(o.tx - nx, o.tz - nz) < 2.2));
+          if (!crowded || k === 5) { g.tx = crowded ? g.x : nx; g.tz = crowded ? g.z : nz; break; }
+        }
+        continue;
+      }
+      // Turn first, then walk on as it comes round.
+      const want = Math.atan2(-dz, dx);
+      const turn = Math.atan2(Math.sin(want - g.heading), Math.cos(want - g.heading));
+      g.heading += turn * Math.min(1, dt * 2.5);
+      if (Math.abs(turn) < 0.6) {
+        const step = Math.min(d, g.speed * dt);
+        g.x += (dx / d) * step; g.z += (dz / d) * step;
+      }
+      g.obj.position.set(g.x, 0, g.z);
+      g.obj.rotation.y = g.heading;
+    }
   }
 
   /** Hold the walkers' pose between backdrop redraws so the blurred colour and the sharp
@@ -2084,18 +2343,22 @@ export class Backdrop {
       w.model.root.visible = i < shown && (w.nextArrival === undefined || time >= w.nextArrival);
       if (!w.model.root.visible) return;
       if (w.nextArrival !== undefined) {
+        // Someone new comes on from an end out of view.
         w.nextArrival = undefined;
-        w.dir = Math.random() < 0.5 ? -1 : 1;
-        w.x = -w.dir * WALK_SPAN;
+        w.dir = w.openLo && w.openHi ? (Math.random() < 0.5 ? -1 : 1) : w.openLo ? 1 : -1;
+        w.x = w.dir > 0 ? w.lo : w.hi;
         w.speed = 0.75 + Math.random() * 0.45;
         w.model.setLook(passerbyLook());
       }
       w.x += w.dir * w.speed * dt;
-      if (Math.abs(w.x) > WALK_SPAN) {
+      const past = w.x > w.hi ? 'hi' : w.x < w.lo ? 'lo' : null;
+      if (past && (past === 'hi' ? w.openHi : w.openLo)) {
         w.nextArrival = time + 4 + Math.random() * 15;
         w.model.root.visible = false;
         return;
       }
+      // The end of the lane or pavement, in view: turn round.
+      if (past) { w.x = past === 'hi' ? w.hi : w.lo; w.dir = -w.dir; }
       w.model.root.position.set(w.x, w.y, w.z);
       w.model.root.rotation.y = Math.atan2(w.dir, 0);
       w.model.umbrellaWanted = umbrella;
