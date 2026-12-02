@@ -1053,7 +1053,7 @@ export class Backdrop {
       // own house), a corner shop's as its shop window.
       if (!p.step) continue;
       const shop = p.kind === 'shop';
-      // Exactly under the room's slab: SLAB_MARGIN past its tiles each side (World.setRoom).
+      // Exactly under the room's slab: SLAB_MARGIN past its tiles each side (World.buildRoom).
       const near = SPOT_INSET - SLAB_MARGIN.balcony, far = SPOT_INSET + balconyShape.width + SLAB_MARGIN.balcony;
       const [t0, t1] = shop ? [p.x0, p.x1] : p.facing > 0 ? [p.x0 + near, p.x0 + far] : [p.x1 - far, p.x1 - near];
       const tEnd = out(p.front, p.step);

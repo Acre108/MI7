@@ -2,14 +2,14 @@
 
 Pebble Court's design plans, what state each one is in, and the decisions still open. Update this page, and the date, when a plan's status changes.
 
-Last updated 30 November 2026: the place-maps plan is added, with Dunbar mapped. Back flats over the Court look down into it. Shared streets outside houses were tried and dropped.
+Last updated 2 December 2026: Willow Lane's scale is decided (the shops grow). The review fixes to the map are in: the main street meets the lane, the neighbours' hedges and terraces line up with your own, and old gardens are tested as they take their plot's shape. The low-poly release check now covers the map, and the table-games plan records Go being built before Chess.
 
 | Plan | Status | Still to do |
 | --- | --- | --- |
 | [Catalogue and shops across the region](plan-catalogue-shops.md) | Implemented | Check the new streets and catalogue-to-shop flow from all four views, with mouse, touch and keyboard. |
 | [Kudos and the work stand](plan-kudos.md) | Implemented | Playtest the weekly allowance, gift limit and first earned reward. |
 | [Pixel Paint](plan-pixel-art.md) | Implemented | Playtest the time to display a framed picture or a repeating rug tile on mouse and touch. |
-| [Games at the Common Room table](plan-table-games.md) | Reversi and Go built (Go with dead-stone marking, agreement and resuming): set out on any tagged table, saved across restarts, with a two-minute reconnect grace and a keepsake for the first win | Chess, then Dots and Boxes, then Halma (the plan's build order). |
+| [Games at the Common Room table](plan-table-games.md) | Reversi and Go built (Go with dead-stone marking, agreement and resuming): set out on any tagged table, saved across restarts, with a two-minute reconnect grace and a keepsake for the first win | Chess, then Dots and Boxes, then Halma. Go went in before Chess, out of the original order. |
 | [Werewolf](plan-werewolf.md) | Steps 1–5 built: evening and slow games, staging in the room, and the post, which now also carries letters between players, postcards and the Pinboard | Step 6 (more roles, push or email, very slow days), the noticeboard piece, a clickable doormat stack, and running games on the "where to?" panel. |
 | [The Lamplight & Plum palette](plan-palette.md) | Built. It's the only palette; the pastel switch is gone | Nothing |
 | [Content expansion](plan-content-expansion.md) | Done and reviewed. A real pre-expansion save is now a test fixture | Nothing |
@@ -19,8 +19,8 @@ Last updated 30 November 2026: the place-maps plan is added, with Dunbar mapped.
 | [Backdrops](plan-backdrops.md) | Built in full: every balcony looks out on its place's street, out of focus, from its home's own address. Moving house gives a fresh balcony. The shared outdoor places are done through the plan below | Nothing. The open questions are listed below. |
 | [Homes, corridors and gardens](plan-homes.md) | Built: flats either side of a shared corridor with a lift, houses with a garden or yard and stairs up, and a Common Room in every place. A house's balcony (off its upstairs, on the first floor) and its garden are the front and back of the same two-storey house | Nothing. New players start in a city flat; flats are on floors 1–4 |
 | [Backdrops for the shared outdoor places](plan-outdoor-backdrops.md) | Closed. All three built: the Court in its block with the neighbours' real balconies round it, the Roof Terrace on the quay over the harbour, and Willow Lane. Back flats in the Court's wings now look down into the real Court, people and all | Nothing |
-| [A map of every place](plan-place-maps.md) | Milestone 1 built: Dunbar is mapped as a town, with Willow Lane at its heart, shops along the main street and on the odd corner, a church, a town hall and a school, and cottages, terraced houses and townhouses. Every balcony and garden is a spot on it. Walk round it at `/?showroom&map=fernhollow` | Willow Lane on the map, then Pebble Court's block, then the other places. Decide whether homes inside should match their size on the map. |
-| [Low-poly style](plan-low-poly-style.md) | Nearly all built: furniture, pets, garments, the avatar body and hair, every floor and wall material, every kind of outdoor ground, and lamp light. Classic stays the default | Review the rest of the catalogue from all four views. Convert the stepping stones, hedge and brick façade. The release performance check on a real device. Look again at the hairline, the checker floor and the disc rule. |
+| [A map of every place](plan-place-maps.md) | Milestone 1 built: Dunbar is mapped as a town, with Willow Lane at its heart, shops along the main street and on the odd corner, a church, a town hall and a school, and cottages, terraced houses and townhouses. Every balcony and garden is a spot on it. Walk round it at `/?showroom&map=fernhollow`. Milestone 2 started: the town is drawn round Willow Lane and its main street meets the lane | The rest of milestone 2: Willow Lane's shops grow to the map's scale in the room, with their doors, frontages and interiors (decided 2 December). Then Pebble Court's block, then the other places. The civic buildings and the country round the town. |
+| [Low-poly style](plan-low-poly-style.md) | Nearly all built: furniture, pets, garments, the avatar body and hair, every floor and wall material, every kind of outdoor ground, and lamp light. Classic stays the default | Review the rest of the catalogue from all four views. Convert the stepping stones, hedge and brick façade. The release performance check on a real device, now including a Dunbar balcony and garden with the map behind them. Look again at the hairline, the checker floor and the disc rule. |
 
 ## Decisions waiting on you
 
@@ -49,6 +49,8 @@ Last updated 30 November 2026: the place-maps plan is added, with Dunbar mapped.
 **Place maps**
 - **Homes to match the map:** should a townhouse be bigger inside, and a cottage smaller? It needs two more house designs.
 - **Real neighbours everywhere:** should every neighbour's terrace and garden show as they've set it out, as the Court's balconies do?
+- ~~**Willow Lane's scale**~~ Decided (2 December): the shops grow. The street's buildings will be drawn at the map's scale in the room too, with their doors, frontages and interiors, so the houses stay the measure for everything else (see the plan, §8.4).
+- **The country round the town** (the plan's §9.5): should neighbouring places show faintly on the horizon? Might the roads out ever be walkable, in which case they should be laid out at room scale from the start? And how far out should the countryside reach?
 
 **Homes**
 - ~~Corridors, visits, house balconies, the social space, room height, name plates~~ Decided and built (see the plan's open questions).

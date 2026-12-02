@@ -132,6 +132,7 @@ This needs a real device: the headless browser used for the screenshots renders 
 
 Record frame times, draw calls and triangle counts in both looks:
 - in the starter flat, the Court and Willow Lane, at street and overview zoom, by day and at night
+- on a Dunbar balcony and in a Dunbar garden, where the town's map is the backdrop (`/?showroom&house=balcony&place=fernhollow`). It's the heaviest scene in the game, so check it on the lower-powered device too, and at each Weather detail setting
 - on the same device, viewport, weather, avatar count, camera and route each time
 - comparing median and 95th-percentile frame time, including on a lower-powered device, with the six lamp lights on
 

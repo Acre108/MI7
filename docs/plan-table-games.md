@@ -44,6 +44,11 @@ Two consecutive passes open scoring. Either player can mark or unmark a whole de
 
 ## Build order and acceptance
 
-Start with **Reversi**. Its small rule engine leaves most of the first milestone available for the harder shared work. Prove that two separate clients can sit, play, refresh after a move and see the same result as a spectator. Then ship **Chess** for its familiar draw and promotion interactions. Add **Dots and Boxes** next to exercise three and four seats and consecutive turns. Ship **Go** once two clients can disagree about dead stones, resume play and settle the revised score. Halma can then reuse the four-seat table and path selection.
+**Built:** ✅ **Reversi**, which proved the shared table: two separate clients sit, play, refresh after a move and see the same result as a spectator. ✅ **Go**, with dead-stone marking, agreement and resuming, so two clients can disagree about dead stones, play on and settle the revised score. Go went in before Chess, out of the original order.
+
+**Still to build, in this order:**
+1. **Chess**, for its familiar draw and promotion interactions.
+2. **Dots and Boxes**, to exercise three and four seats and consecutive turns.
+3. **Halma**, reusing the four-seat table and path selection.
 
 Use the existing fake-socket sign-in fixtures to test competing joins, an out-of-turn spectator action, duplicate submissions, reconnect during settlement and restart before a reward is delivered. Game fixtures should cover castling through check, en passant exposing the king, underpromotion, a ko recapture, capture before suicide checking, neutral Go regions, a forced Reversi pass, a double-box edge, and an illegal middle jump in Halma. Verify each new regression test fails against the broken behaviour. Run the full test suite and inspect the Common Room table from the door and centre at all four rotations.

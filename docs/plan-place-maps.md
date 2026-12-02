@@ -1,6 +1,6 @@
 # Plan: a map of every place
 
-**Status:** milestone 1 (Dunbar's homes) is built: every balcony and garden in Dunbar is a spot on one map of the town, with three sizes of house. Its first visual pass is done too (§9.1). Its green spaces and trees are done (§9.2–9.3). Milestones 2–4 are still to do, and so are the civic buildings (§9.4) and the country round the town (§9.5).
+**Status:** milestone 1 (Dunbar's homes) is built: every balcony and garden in Dunbar is a spot on one map of the town, with three sizes of house. Its first visual pass is done too (§9.1). Its green spaces and trees are done (§9.2–9.3). Milestone 2 has started: the town is drawn round Willow Lane, its main street meets the lane, and the lane's scale is decided (the shops grow, §8.4). The rest of milestone 2, milestones 3–4, the civic buildings (§9.4) and the country round the town (§9.5) are still to do.
 
 ## 1. The problem
 
@@ -59,8 +59,9 @@ Dunbar is a market town of terraced houses, 150 at most. Its map is town-shaped,
   | Townhouse | 11 | 9 | 3 | the rest |
 
 - **Every house has a front terrace.** The ground floor steps forward to the pavement with the front door in it, and the first-floor terrace sits on its roof, as the balconies already do. The playable balcony is the terrace of its own house.
-- **Every house has a back garden**, hedged from the neighbours' with the same low hedge as the playable garden, down to a back lane. The gardens back onto the next street's gardens across the lane. The playable garden fills its own plot (`PLOT_GARDENS`, one per size), half a tile in from the fences so its hedge stays inside them. Gardens made before the map take their plot's shape when they load, and anything that no longer fits goes back to the inventory.
-- **The balcony fits its terrace.** A balcony's slab is just big enough for its railings (`World.buildRoom`), and the terrace step below is exactly as big.
+- **Every house has a back garden**, hedged from the neighbours' with the same low hedge as the playable garden, down to a back lane. The gardens back onto the next street's gardens across the lane. The playable garden fills its own plot (`PLOT_GARDENS`, one per size): half a tile in from the side hedges, and a tile short of the lane (`PLOT_GARDEN_SHORT`), so its hedge stays inside the plot. The neighbours' bottom hedges stand the same distance in, so they line up with yours. Gardens made before the map take their plot's shape when they load, and anything that no longer fits goes back to the inventory (tested in `tests/rooms.test.ts`).
+- **The balcony fits its terrace.** On a mapped place, a balcony's slab is just big enough for its railings (`World.buildRoom`), and the terrace step below is exactly as big. The room and the map share the margins (`SPOT_INSET`, `SLAB_MARGIN`), and the terrace is worked out from the balcony's width. Homes in places without a map keep the bigger slab their row backdrops are built round.
+- **Floors.** A balcony on the map stands on its address's floor (`floorOf`): the first, in a town of houses.
 - **Colours** come from Dunbar's row: brick, slate roofs, chimneys, painted doors. Next-door houses never share a colour.
 
 **Not in milestone 1:** Willow Lane is on the map, but it is still played on its own builder (milestone 2 makes it a spot). The shops and civic buildings are scenery, with nothing inside yet. The Common Room's view is unchanged.
@@ -72,7 +73,8 @@ Dunbar is a market town of terraced houses, 150 at most. Its map is town-shaped,
 1. ✅ **Dunbar's homes.** The generator, the spots for balconies and gardens, the renderer and the tests.
 2. **Willow Lane on the map.** The high street becomes a spot too, with the shops' interiors facing it. The residential streets lead off it.
    - ✅ **The town round it.** Standing on Willow Lane, the map is drawn round the street in place of its old surround (`buildLane`): the green to the south, the allotments behind the shops, and the main street, its shops and the town beyond at either end. The street's coordinates are the map's, so the spot is the street's corner (`Backdrop.build`). The map leaves a hole for the street's own ground and draws none of its pieces, and the walkers are the street's own. The map uses the place's own style row, as the balconies and gardens do.
-   - Still to do: the shops' interiors facing the map, and the scale question (§8.4). On the map, the street's buildings are drawn 1.2 times bigger than in the room, so the main street's shops next door are bigger than Willow Lane's.
+   - ✅ **The main street meets the lane.** The main street carries on Willow Lane's own pavement and road at both ends (`WILLOW_LANE_PAVEMENT`, `WILLOW_LANE_ROAD`), and the map reads the street's size from `shared/village.ts`.
+   - Still to do: the shops grow in the room to the map's scale (decided, §8.4), with the shops' interiors facing the map.
 3. **Pebble Court's block.** The Court, the Roof Terrace and every flat's balcony become spots on one map of the block. The Court's own builder retires.
 4. **The other places**, one at a time, each retiring the builder it used: Stoa-on-Sea, then the villages and farms, then the rest of Port Schelling.
 
@@ -100,7 +102,12 @@ Each milestone ends with the four-view check (AGENTS.md) by day and night, in ra
 1. **Homes to match the map.** Should a townhouse's rooms be bigger inside, and a cottage's smaller? That needs two more house designs (ground floor, upstairs, garden) and a rule for which address gets which. Old saves fit themselves to a new shape (`fitLayout`), so nothing is lost.
 2. **Real neighbours everywhere.** The Court shows its neighbours' real balconies. A map could show every neighbour's terrace and garden as they've set them out. It's more to send on entry, so it's worth asking whether it's wanted.
 3. **Windows.** Indoor rooms' windows could show the map from their spot, instead of a painted view.
-4. **Willow Lane's scale.** On the map its buildings are drawn 1.2 times their size, so they stand level with the houses (§9.1). The playable street still uses them at their own size. Milestone 2 makes the street a spot on the map, and the two have to agree by then. Either the street's buildings grow in the room too (their doors, frontages and the shops' interiors with them), or the map's houses shrink to match.
+4. ~~**Willow Lane's scale.**~~ **Decided (2 December 2026): the shops grow.** On the map its buildings are drawn 1.2 times their size (`highStreetScale`), so they stand level with the houses (§9.1). The playable street will use them at that size too, so the houses stay the scale everything else is measured by. That means, as part of milestone 2:
+   - the street's buildings drawn at `highStreetScale` in the room, each keeping its front wall where it is
+   - their doorways, frontage slots and the walking tiles outside them moved to match (`streetBuildings`, `highStreetEntrance`), with the street widened if the bigger frontages no longer fit its 48 tiles
+   - the façade windows in `shared/furniture/village.ts` and the shops' interiors (`shared/villageInteriors.ts`) checked against the bigger bays
+   - any saved layout in `server/data/location-layouts/` checked, and the four-view check on the street and every shop
+   - The other high streets (Chapel Lane, Mill Lane, Quay Market, Stoa Promenade) have their own buildings but share the layout code (`streetBuildings`, `streetShape`). Build the growth as a per-street rule from `highStreetScale`, so each one grows when its place is mapped (milestone 4), not before.
 
 ## 9. Making the town look lived in
 
