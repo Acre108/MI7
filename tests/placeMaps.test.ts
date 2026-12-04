@@ -4,9 +4,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addressAt, addressIndex, sameAddress } from '../shared/backdrops';
-import { COUNTRY_RINGS, gardenTree, GRAZERS, GREENS, highStreetScale, HOUSE_SIZES, houseAt, MAP_TREES, MAPPED_PLACES, OUTSKIRTS, placeMap, plotDepth, spotFor, treeHeight, YARD_INSET, type GreenKind, type HouseSize, type MapPlot, type MapTree, type OutskirtKind, type TreeKind } from '../shared/placeMaps';
+import { COUNTRY_RINGS, gardenTree, GRAZERS, GREENS, HOUSE_SIZES, houseAt, MAP_TREES, MAPPED_PLACES, OUTSKIRTS, placeMap, plotDepth, spotFor, treeHeight, YARD_INSET, type GreenKind, type HouseSize, type MapPlot, type MapTree, type OutskirtKind, type TreeKind } from '../shared/placeMaps';
 import { STOREY_HEIGHT } from '../shared/backdrops';
-import { HIGH_STREET_STOREY, villageFurniture } from '../shared/furniture/village';
+import { HIGH_STREET_DEPTH, HIGH_STREET_STOREY, highStreetBuilding, highStreetGrowth, villageFurniture } from '../shared/furniture/village';
 import { SETTLEMENT, SETTLEMENTS } from '../shared/settlements';
 import { balconyShape } from '../shared/balcony';
 import { VILLAGE_STREETS } from '../shared/village';
@@ -138,14 +138,29 @@ for (const { place, name } of MAPS) test(`neighbours' gardens and shops' yards i
   assert.ok(sets.size >= 15, 'gardens differ from each other');
 });
 
-for (const { place, name } of MAPS) test(`${name}'s high street's buildings grow to the town's storeys without crowding each other`, () => {
+test('a high street’s buildings grow to its town’s scale exactly when its place is mapped', () => {
+  for (const street of VILLAGE_STREETS) {
+    const mapped = MAPPED_PLACES.includes(street.place);
+    const grow = highStreetGrowth(street.frontages.map((f) => f.x));
+    for (const f of street.frontages) {
+      assert.equal(highStreetBuilding(f.def)!.grow, mapped ? grow : 1, `${f.name} on ${street.name}`);
+    }
+  }
+});
+
+for (const { place, name } of MAPS) test(`${name}'s high street's buildings stand level with its houses, front walls in place, without crowding each other`, () => {
   const map = placeMap(place)!;
   const high = VILLAGE_STREETS.find((s) => s.id === map.street!.id)!;
-  const k = highStreetScale(high.id);
-  assert.ok(k > 1 && k <= STOREY_HEIGHT / HIGH_STREET_STOREY + 1e-9, 'bigger, up to the map storey');
   const roofs = high.frontages.map((f) => {
-    const w = villageFurniture.find((d) => d.id === f.def)!.size[0] * k, mid = f.x + villageFurniture.find((d) => d.id === f.def)!.size[0] / 2;
-    return [mid - w / 2, mid + w / 2];
+    const fd = villageFurniture.find((d) => d.id === f.def)!, b = highStreetBuilding(f.def)!;
+    assert.ok(b.grow > 1, `${f.name} grows`);
+    assert.ok(b.storey > HIGH_STREET_STOREY && b.storey <= STOREY_HEIGHT + 1e-9, `${f.name}'s storeys grow, up to the map's`);
+    assert.ok(Math.abs(b.centre + b.depth / 2 - HIGH_STREET_DEPTH / 2) < 1e-9, `${f.name}'s front wall stays where it was`);
+    assert.ok(b.centre + fd.size[1] / 2 - b.depth / 2 > -0.05, `${f.name}'s back wall stays on the street`);
+    assert.ok(b.width <= fd.size[0], `${f.name}'s walls stay inside its footprint, so nobody walks into them`);
+    // The roof reaches 0.14 past the walls each side.
+    const mid = f.x + fd.size[0] / 2;
+    return [mid - b.width / 2 - 0.14, mid + b.width / 2 + 0.14];
   }).sort((a, b) => a[0] - b[0]);
   roofs.slice(1).forEach(([a], i) => assert.ok(a >= roofs[i][1] - 1e-9, 'roofs never overlap'));
   // The map's own lamps keep off it: it has its own.

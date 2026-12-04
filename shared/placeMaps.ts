@@ -26,7 +26,6 @@ import { addressIndex, BACKDROP_GROUND_HALF, buildingSeed, buildingTint, floorOf
 import type { GroundKind } from './ground';
 import { SETTLEMENT } from './settlements';
 import { VILLAGE_STREETS, WILLOW_LANE_PAVEMENT, WILLOW_LANE_ROAD } from './village';
-import { HIGH_STREET_STOREY, villageFurniture } from './furniture/village';
 
 export type HouseSize = 'cottage' | 'terrace' | 'townhouse';
 
@@ -982,18 +981,6 @@ export function placeMap(place: string): PlaceMap | null {
   };
   cache.set(place, map);
   return map;
-}
-
-/** How much a high street's buildings grow to stand on its map: up to the map's storey height,
- *  as far as their roofs can grow without meeting their neighbours'. Its ground, stalls, benches
- *  and lamps stay as they are. Each building keeps its front wall where it was. */
-export function highStreetScale(id: string): number {
-  const street = VILLAGE_STREETS.find((s) => s.id === id);
-  if (!street || street.frontages.length < 2) return 1;
-  const xs = street.frontages.map((f) => f.x).sort((a, b) => a - b);
-  const widest = Math.max(...street.frontages.map((f) => villageFurniture.find((d) => d.id === f.def)!.size[0]));
-  const gap = Math.min(...xs.slice(1).map((x, i) => x - xs[i]));
-  return Math.min(STOREY_HEIGHT / HIGH_STREET_STOREY, gap / widest);
 }
 
 /** The house on a map that is the home at this address. */

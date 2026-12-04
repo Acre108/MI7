@@ -1,5 +1,5 @@
 import { groundMask } from './ground';
-import { highStreetEntrance, villageFurniture } from './furniture/village';
+import { HIGH_STREET_SLOTS, highStreetEntrance, villageFurniture } from './furniture/village';
 import type { Doorway, PlacedItem, RoomLayout, RoomShape, Rot } from './types';
 import type { BackdropId } from './backdrops';
 
@@ -21,7 +21,7 @@ const ground = Array.from({ length: depth }, (_, z) => Array.from({ length: widt
   return 'g';
 }).join(''));
 
-const frontages = [2, 8, 14, 21, 29, 35, 42];
+const frontages = HIGH_STREET_SLOTS;
 
 function streetBuildings(streetId: string, designs: string[], slots: number[]) {
   const occurrences = new Map<string, number>();

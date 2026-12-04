@@ -13,6 +13,7 @@ import { SETTLEMENTS } from '../shared/settlements';
 import { SHOPS, SHOP_COUNTER, SHOPKEEPER_TILE, shopForStock, stockKey, type StockItem } from '../shared/shops';
 import { VILLAGE_STREETS } from '../shared/village';
 import { windowDef, windowPane } from '../shared/windows';
+import { highStreetBuilding } from '../shared/furniture/village';
 import { assertUniqueIds, requests, signIn, testUser } from './helpers';
 
 test('every retail listing has exactly one reachable shop counter', () => {
@@ -57,7 +58,8 @@ test('shop interiors match their exterior glazing and stairs lead to the visible
     const facade = FURNITURE[frontage.def];
     const glass = facade.parts.filter(part => part.role === 'glass');
     const up = ground.doors?.find(door => door.to === 'upstairs');
-    assert.equal(!!up, glass.some(part => part.at[1] > 2.32), shop.name);
+    const building = highStreetBuilding(frontage.def)!;
+    assert.equal(!!up, glass.some(part => part.at[1] > building.storey), shop.name);
     const floors = up ? [ground, SHAPES[up.target!]] : [ground];
     assert.ok(floors.every(shape => shape.explicitWindows), shop.name);
     assert.equal(floors.flatMap(shape => shape.windows ?? []).length, glass.length, shop.name);
@@ -66,8 +68,8 @@ test('shop interiors match their exterior glazing and stairs lead to the visible
       const pane = windowPane(def)!;
       const width = win.wall === 'n' || win.wall === 's';
       const yaw = { s: 0, e: 90, n: 180, w: 270 }[win.wall as 's' | 'e' | 'n' | 'w'];
-      const outsideCenter = ((win.u + def.size[0] / 2) / (width ? shape.width : shape.depth) - .5) * (width ? 4.72 : 3.6);
-      const sill = win.v * WALL_ROW_HEIGHT + pane.y - pane.h / 2 + level * 2.32;
+      const outsideCenter = ((win.u + def.size[0] / 2) / (width ? shape.width : shape.depth) - .5) * (width ? building.width : building.depth) + (width ? 0 : building.centre);
+      const sill = win.v * WALL_ROW_HEIGHT + pane.y - pane.h / 2 + level * building.storey;
       assert.ok(glass.some(part => (part.rot?.[1] ?? 0) === yaw &&
         Math.abs(part.at[width ? 0 : 2] - outsideCenter) < 1e-8 &&
         Math.abs(part.at[1] - sill) < 1e-8 && part.size[0] === pane.w && part.size[1] === pane.h),

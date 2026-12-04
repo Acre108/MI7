@@ -2,18 +2,39 @@ import type { FixedWindow, FurnitureDef, Part, Side } from '../types';
 import { B, C, S, T, PAL } from './parts';
 import { rabbit } from '../pets/cabin';
 import { SHOP_COUNTER } from '../shops';
+import { STOREY_HEIGHT } from '../backdrops';
 
 // Flat-painted architectural pieces share one vertex-coloured mesh per building.
 const cream = '#fff0d3', slate = '#4e626b', glass = '#8cb5ba', brick = '#b46a54';
 /** The same two-unit opening used by the room doors. */
 export const HIGH_STREET_DOOR_HEIGHT = 2;
-/** How tall each storey of a high street building is, ground floor to upper floor. */
+/** How tall each storey of a high street building is, ground floor to upper floor, before it grows. */
 export const HIGH_STREET_STOREY = 2.32;
-/** How deep a high street building's walls are, front to back, centred on its footprint. */
+/** How deep a high street building's walls are, front to back, before it grows. */
 export const HIGH_STREET_DEPTH = 3.6;
+/** How wide a high street building's footprint is, in tiles, before it grows. */
+export const HIGH_STREET_SLOT = 5;
+/** Where the lanes' buildings stand along them (the quays have their own slots). */
+export const HIGH_STREET_SLOTS = [2, 8, 14, 21, 29, 35, 42];
+/** The front wall stands this far in front of the footprint's centre, however big the building grows. */
+const FRONT = HIGH_STREET_DEPTH / 2;
 const DOOR_X = 1.43;
 const DOOR_Z = 1.95;
 export const highStreetEntrance: Record<string, [number, number]> = {};
+
+/** How much a high street's buildings grow once its place is mapped (docs/plan-place-maps.md
+ *  §8.4): up to the map's storey height, so they stand level with its houses, and only as far
+ *  as their roofs can go without meeting their neighbours'. Their walls, storeys, roofs and
+ *  chimneys grow; their doors, signs, awnings and windows stay the size people are. */
+export function highStreetGrowth(slots: readonly number[]): number {
+  const xs = [...slots].sort((a, b) => a - b);
+  if (xs.length < 2) return 1;
+  const gap = Math.min(...xs.slice(1).map((x, i) => x - xs[i]));
+  return Math.min(STOREY_HEIGHT / HIGH_STREET_STOREY, gap / HIGH_STREET_SLOT);
+}
+/** Willow Lane stands on Fernhollow's map, so its buildings grow. Another street's grow when its
+ *  place is mapped; tests/placeMaps.test.ts checks that the two always agree. */
+const WILLOW_LANE = highStreetGrowth(HIGH_STREET_SLOTS);
 const box = (size: Part['size'], at: Part['at'], c: string): Part => B(size, at, c, { r: 0 });
 function fixture(id: string, name: string, size: FurnitureDef['size'], height: number, parts: Part[]): FurnitureDef {
   return { id, name, desc: name, size, height, parts, theme: 'fixtures', kind: 'floor', price: null, batchParts: true };
@@ -35,12 +56,20 @@ interface Bay {
   at: number;
   kind: BayKind;
 }
-const highStreetArchitecture: Record<string, {
+/** A high street building's walls, as built: `centre` is how far its walls' centre stands
+ *  from its footprint's along z (it moves back as the building grows, keeping its front wall
+ *  in place), and `grow` how much it grew (highStreetGrowth). */
+interface HighStreetBuilding {
   entry: number;
   width: number;
   depth: number;
+  storey: number;
+  centre: number;
+  grow: number;
   floors: Bay[][];
-}> = {};
+}
+const highStreetArchitecture: Record<string, HighStreetBuilding> = {};
+export const highStreetBuilding = (def: string): Readonly<HighStreetBuilding> | undefined => highStreetArchitecture[def];
 
 const baySlots = ({ w }: typeof BAY[BayKind]) => Math.ceil(w + .26);
 export function highStreetInterior(def: string, width: number, depth: number) {
@@ -54,14 +83,16 @@ export function highStreetInterior(def: string, width: number, depth: number) {
   return { entry, windows };
 }
 
-function windowBay(x: number, y: number, { w, h, columns }: typeof BAY[BayKind]): Part[] {
+/** A window bay in the wall whose outer face is `face` in front of the walls' centre. */
+function windowBay(x: number, y: number, { w, h, columns }: typeof BAY[BayKind], face = FRONT): Part[] {
+  const z = (d: number) => face + d;
   return [
-    box([w + 0.16, h + 0.16, 0.10], [x, y - 0.08, 1.81], cream),
-    { ...box([w, h, 0.10], [x, y, 1.87], glass), role: 'glass' },
+    box([w + 0.16, h + 0.16, 0.10], [x, y - 0.08, z(.01)], cream),
+    { ...box([w, h, 0.10], [x, y, z(.07)], glass), role: 'glass' },
     ...Array.from({ length: columns - 1 }, (_, i) =>
-      box([0.055, h, 0.05], [x + w * ((i + 1) / columns - .5), y, 1.94], cream)),
-    box([w, 0.055, 0.05], [x, y + h * 0.5, 1.94], cream),
-    box([w + 0.26, 0.09, 0.28], [x, y - 0.14, 1.87], slate),
+      box([0.055, h, 0.05], [x + w * ((i + 1) / columns - .5), y, z(.14)], cream)),
+    box([w, 0.055, 0.05], [x, y + h * 0.5, z(.14)], cream),
+    box([w + 0.26, 0.09, 0.28], [x, y - 0.14, z(.07)], slate),
   ];
 }
 
@@ -75,25 +106,42 @@ interface HouseStyle {
   widthScale?: number;
   flatRoof?: boolean;
   frontBay?: BayKind | false;
+  /** How much it grows to stand on its place's map (highStreetGrowth). */
+  grow?: number;
+  /** More of the building (a tower, say), placed as if it hadn't grown; it grows with the walls. */
+  extras?: Part[];
+  /** The top of the extras, before growing, when they stand above the chimney. */
+  top?: number;
 }
 
 function house(id: string, name: string, plaster: string, trim: string, roof: string, style: HouseStyle = {}) {
   const { sign, awning, twoStoreys = !!sign, stone, boards, roofHeight = 1.36, widthScale = 1, flatRoof,
-    frontBay = sign ? 'shop' : 'cottage' } = style;
-  const h = twoStoreys ? 4.64 : 3.08;
-  const chimneyTop = h + roofHeight + .42;
-  const parts: Part[] = [
-    box([4.72, h, HIGH_STREET_DEPTH], [0, 0, 0], plaster),
-    box([4.8, 0.18, 3.68], [0, 0, 0], slate),
-    flatRoof ? box([5, roofHeight, 3.95], [0, h, 0], roof)
-      : { s: 'gable', size: [5, roofHeight, 3.95], at: [0, h, 0], c: roof },
-    box([0.47, chimneyTop - h - .1, 0.55], [1.20, h, -0.9], stone ?? brick),
-    box([0.60, 0.10, 0.66], [1.20, chimneyTop - .1, -0.9], cream),
-    box([1.15, HIGH_STREET_DOOR_HEIGHT + .16, .13], [DOOR_X, .07, 1.80], stone ?? cream),
-    box([.94, HIGH_STREET_DOOR_HEIGHT, .10], [DOOR_X, .10, 1.89], trim),
-    box([.63, .70, .04], [DOOR_X, 1.20, 1.96], glass),
-    box([.055, .08, .045], [1.73, .96, 1.97], '#d4ac65'),
-    box([1.14, .10, .44], [DOOR_X, 0, 1.88], '#cfbe9f'),
+    frontBay = sign ? 'shop' : 'cottage', grow: k = 1, extras = [], top } = style;
+  // The walls, storeys, roof and chimney grow, centred on the footprint; then they move back so
+  // the front wall stays put. The door, sign, awning and window bays stay the size people are.
+  const W = 4.72 * k, D = HIGH_STREET_DEPTH * k, F = D / 2, storey = HIGH_STREET_STOREY * k;
+  const h = (twoStoreys ? 2 * HIGH_STREET_STOREY : 3.08) * k;
+  const rh = roofHeight * k;
+  const chimneyTop = h + rh + .42 * k;
+  const body: Part[] = [
+    box([W, h, D], [0, 0, 0], plaster),
+    box([W + .08, 0.18, D + .08], [0, 0, 0], slate),
+    flatRoof ? box([W + .28, rh, D + .35], [0, h, 0], roof)
+      : { s: 'gable', size: [W + .28, rh, D + .35], at: [0, h, 0], c: roof },
+    box([0.47 * k, chimneyTop - h - .1, 0.55 * k], [1.20 * k, h, -0.9 * k], stone ?? brick),
+    box([0.60 * k, 0.10, 0.66 * k], [1.20 * k, chimneyTop - .1, -0.9 * k], cream),
+    ...extras.map(part => ({
+      ...part,
+      at: part.at.map(v => v * k) as Part['at'],
+      size: part.size.map(v => v * k) as Part['size'],
+    })),
+  ];
+  const front: Part[] = [
+    box([1.15, HIGH_STREET_DOOR_HEIGHT + .16, .13], [DOOR_X * k, .07, 1.80], stone ?? cream),
+    box([.94, HIGH_STREET_DOOR_HEIGHT, .10], [DOOR_X * k, .10, 1.89], trim),
+    box([.63, .70, .04], [DOOR_X * k, 1.20, 1.96], glass),
+    box([.055, .08, .045], [DOOR_X * k + .30, .96, 1.97], '#d4ac65'),
+    box([1.14, .10, .44], [DOOR_X * k, 0, 1.88], '#cfbe9f'),
   ];
   const otherWalls: Bay[] = [
     { wall: 'n', at: -.94, kind: 'rear' }, { wall: 'n', at: .94, kind: 'rear' },
@@ -107,9 +155,9 @@ function house(id: string, name: string, plaster: string, trim: string, roof: st
     ...otherWalls, { wall: 's', at: -1.24, kind: 'upper' }, { wall: 's', at: 1.24, kind: 'upper' },
   ]);
   highStreetArchitecture[id] = {
-    entry: DOOR_X * widthScale, width: 4.72 * widthScale, depth: HIGH_STREET_DEPTH,
+    entry: DOOR_X * k * widthScale, width: W * widthScale, depth: D, storey, centre: FRONT - F, grow: k,
     floors: floors.map(floor => floor.map(bay => ({
-      ...bay, at: bay.at * (bay.wall === 'n' || bay.wall === 's' ? widthScale : 1),
+      ...bay, at: bay.at * k * (bay.wall === 'n' || bay.wall === 's' ? widthScale : 1),
     }))),
   };
   const yawByWall = { s: 0, e: 90, n: 180, w: 270 } as const;
@@ -117,12 +165,15 @@ function house(id: string, name: string, plaster: string, trim: string, roof: st
     for (const { wall, at, kind } of floor) {
       const yaw = yawByWall[wall];
       const bay = BAY[kind];
-      const x = wall === 'n' || wall === 'e' ? -at : at;
-      const y = bay.y + level * HIGH_STREET_STOREY;
-      parts.push(...windowBay(x, y, bay).map(part => {
-        if (!yaw) return part;
+      const x = (wall === 'n' || wall === 'e' ? -at : at) * k;
+      const y = bay.y + level * storey;
+      if (!yaw) {
+        front.push(...windowBay(x, y, bay));
+        continue;
+      }
+      body.push(...windowBay(x, y, bay, F).map(part => {
         const [px, py, pz] = part.at;
-        const side = yaw === 180 ? 0 : .56;
+        const side = yaw === 180 ? 0 : W / 2 - F;
         const at: Part['at'] = yaw === 90 ? [pz + side, py, -px]
           : yaw === 180 ? [-px, py, -pz] : [-pz - side, py, px];
         return { ...part, at, rot: [0, yaw, 0] as Part['rot'] };
@@ -130,50 +181,55 @@ function house(id: string, name: string, plaster: string, trim: string, roof: st
     }
   });
   if (stone) {
-    for (const x of [-2.30, 2.30]) for (const z of [-1.76, 1.76]) {
+    for (const x of [-(W / 2 - .06), W / 2 - .06]) for (const z of [-(F - .04), F - .04]) {
       for (let y = .20, i = 0; y < h - .24; y += .40, i++) {
-        parts.push(box([i % 2 ? .39 : .28, .35, i % 2 ? .25 : .40], [x, y, z], stone));
+        body.push(box([i % 2 ? .39 : .28, .35, i % 2 ? .25 : .40], [x, y, z], stone));
       }
     }
   }
   if (boards) {
     for (let y = .39; y < h; y += .32) {
-      for (const z of [-1.81, 1.81]) parts.push(box([4.68, .038, .024], [0, y, z], boards));
-      for (const x of [-2.37, 2.37]) parts.push(box([.024, .038, 3.59], [x, y, 0], boards));
+      for (const z of [-(F + .01), F + .01]) body.push(box([W - .04, .038, .024], [0, y, z], boards));
+      for (const x of [-(W / 2 + .01), W / 2 + .01]) body.push(box([.024, .038, D - .01], [x, y, 0], boards));
     }
   }
   if (sign) {
-    parts.push({ ...box([4.38, .43, .13], [0, 2.53, 1.88], trim), lettering: sign });
+    front.push({ ...box([4.38 * k, .43, .13], [0, 2.53, 1.88], trim), lettering: sign });
   }
   if (awning) {
     for (let i = 0; i < 9; i++) {
-      const x = -1.88 + i * 0.47, c = i % 2 ? cream : trim;
-      parts.push(B([.475, .09, .67], [x, 2.36, 2.13], c, { r: 0, rot: [14, 0, 0] }),
-        box([.475, .13, .06], [x, 2.23, 2.44], c));
+      const x = (-1.88 + i * 0.47) * k, c = i % 2 ? cream : trim;
+      front.push(B([.475 * k, .09, .67], [x, 2.36, 2.13], c, { r: 0, rot: [14, 0, 0] }),
+        box([.475 * k, .13, .06], [x, 2.23, 2.44], c));
     }
   }
+  for (const part of body) part.at = [part.at[0], part.at[1], part.at[2] + FRONT - F];
+  const parts = [...body, ...front];
   if (widthScale !== 1) for (const part of parts) {
     part.at = [part.at[0] * widthScale, part.at[1], part.at[2]];
     part.size = part.rot?.[1] === 90 || part.rot?.[1] === 270
       ? [part.size[0], part.size[1], part.size[2] * widthScale]
       : [part.size[0] * widthScale, part.size[1], part.size[2]];
   }
-  highStreetEntrance[id] = [DOOR_X * widthScale, DOOR_Z];
-  return fixture(id, name, [5, 5], chimneyTop, parts);
+  highStreetEntrance[id] = [DOOR_X * k * widthScale, DOOR_Z];
+  // A grown building takes a wider footprint, so nobody walks into the sliver left between it and
+  // its neighbour. It's no deeper: its back wall stays at the edge of the street.
+  const slot = Math.ceil(HIGH_STREET_SLOT * k - 1e-9);
+  return fixture(id, name, [slot, HIGH_STREET_SLOT], Math.max(chimneyTop, (top ?? 0) * k), parts);
 }
 
-const marketClock = house('lane-clockhouse', 'Market Clock', '#cc977d', '#4d7771', slate, { roofHeight: 1.13 });
-marketClock.parts.push(
-  box([1.48, 2.75, 1.48], [0, 3.14, .16], cream),
-  { s: 'cone', size: [2.52, 1.10, 2.52], at: [0, 5.89, .16], c: '#648c83', seg: 4, rot: [0, 45, 0] },
-  ...[-1, 1].flatMap(side => [
-    C([1.05, .075, 1.05], [0, 5.08 - .525, .16 + side * .77], slate, { rot: [90, 0, 0], r: 0 }),
-    C([.86, .075, .86], [0, 5.08 - .43, .16 + side * .82], cream, { rot: [90, 0, 0], r: 0 }),
-    box([.05, .32, .04], [0, 5.08, .16 + side * .87], slate),
-    B([.26, .05, .04], [.10, 5.02, .16 + side * .87], slate, { r: 0, rot: [0, 0, -28] }),
-  ]),
-);
-marketClock.height = 6.99;
+const marketClock = house('lane-clockhouse', 'Market Clock', '#cc977d', '#4d7771', slate, {
+  roofHeight: 1.13, grow: WILLOW_LANE, top: 6.99, extras: [
+    box([1.48, 2.75, 1.48], [0, 3.14, .16], cream),
+    { s: 'cone', size: [2.52, 1.10, 2.52], at: [0, 5.89, .16], c: '#648c83', seg: 4, rot: [0, 45, 0] },
+    ...[-1, 1].flatMap(side => [
+      C([1.05, .075, 1.05], [0, 5.08 - .525, .16 + side * .77], slate, { rot: [90, 0, 0], r: 0 }),
+      C([.86, .075, .86], [0, 5.08 - .43, .16 + side * .82], cream, { rot: [90, 0, 0], r: 0 }),
+      box([.05, .32, .04], [0, 5.08, .16 + side * .87], slate),
+      B([.26, .05, .04], [.10, 5.02, .16 + side * .87], slate, { r: 0, rot: [0, 0, -28] }),
+    ]),
+  ],
+});
 
 const chapel = house('jhana-chapel', 'Hill Chapel', '#b5aea4', '#5a5350', '#555b66', { stone: '#d0c6b8', roofHeight: 1.75 });
 chapel.parts.push(
@@ -214,11 +270,11 @@ function interiorBay(kind: BayKind, { w, h, y, columns }: typeof BAY[BayKind]): 
 
 export const villageFurniture: FurnitureDef[] = [
   ...(Object.entries(BAY) as [BayKind, typeof BAY[BayKind]][]).map(([kind, bay]) => interiorBay(kind, bay)),
-  house('lane-bakery', 'Hearth Bakery', '#edb580', '#a84939', '#984f41', { sign: 'HEARTH BAKERY', awning: true }),
-  house('lane-books', 'Finch Books', '#bed0ca', '#315c60', slate, { sign: 'FINCH BOOKS', awning: true, roofHeight: 1.6, frontBay: 'display' }),
-  house('lane-pottery', 'Clay & Kiln', '#e5c69e', '#785045', '#697982', { sign: 'CLAY & KILN' }),
-  house('lane-florist', 'Wild Stem', '#e9bbae', '#587443', '#8b604e', { sign: 'WILD STEM', awning: true }),
-  house('lane-cottage', 'Sage Cottage', '#eeddb9', '#74958b', '#6c7781'),
+  house('lane-bakery', 'Hearth Bakery', '#edb580', '#a84939', '#984f41', { sign: 'HEARTH BAKERY', awning: true, grow: WILLOW_LANE }),
+  house('lane-books', 'Finch Books', '#bed0ca', '#315c60', slate, { sign: 'FINCH BOOKS', awning: true, roofHeight: 1.6, frontBay: 'display', grow: WILLOW_LANE }),
+  house('lane-pottery', 'Clay & Kiln', '#e5c69e', '#785045', '#697982', { sign: 'CLAY & KILN', grow: WILLOW_LANE }),
+  house('lane-florist', 'Wild Stem', '#e9bbae', '#587443', '#8b604e', { sign: 'WILD STEM', awning: true, grow: WILLOW_LANE }),
+  house('lane-cottage', 'Sage Cottage', '#eeddb9', '#74958b', '#6c7781', { grow: WILLOW_LANE }),
   marketClock,
   house('jhana-cottage', 'Hillstone Cottage', '#c5b49b', '#615e50', '#61656c', { stone: '#d5c8b3', roofHeight: 1.69, widthScale: .83 }),
   house('jhana-post-office', 'Post Office & Home Stores', '#d9cdb7', '#865340', '#63636c', { stone: '#b6a391', sign: 'POST & HOME STORES', twoStoreys: false }),

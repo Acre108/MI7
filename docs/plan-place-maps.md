@@ -1,6 +1,6 @@
 # Plan: a map of every place
 
-**Status:** milestone 1 (Dunbar's homes) is built: every balcony and garden in Dunbar is a spot on one map of the town, with three sizes of house. Its first visual pass is done too (§9.1). Its green spaces and trees are done (§9.2–9.3). Milestone 2 has started: the town is drawn round Willow Lane, its main street meets the lane, and the lane's scale is decided (the shops grow, §8.4). The country round the town is built, its animals wandering, all but the tractor (§9.5). The rest of milestone 2, milestones 3–4 and the civic buildings (§9.4) are still to do. Mapping the other places is planned in §10.
+**Status:** milestone 1 (Dunbar's homes) is built: every balcony and garden in Dunbar is a spot on one map of the town, with three sizes of house. Its first visual pass is done too (§9.1). Its green spaces and trees are done (§9.2–9.3). Milestone 2 is built: the town is drawn round Willow Lane, its main street meets the lane, and the lane's shops have grown to the town's scale in the room as on the map (§8.4). The country round the town is built, its animals wandering, all but the tractor (§9.5). Milestone 3, Pebble Court's block, is planned in §11; its first two stages are built: the block's map, and every street flat's balcony drawn from it. The rest of milestone 3, milestone 4 and the civic buildings (§9.4) are still to do. Mapping the other places is planned in §10.
 
 ## 1. The problem
 
@@ -71,11 +71,11 @@ Dunbar is a market town of terraced houses, 150 at most. Its map is town-shaped,
 ## 6. Milestones
 
 1. ✅ **Dunbar's homes.** The generator, the spots for balconies and gardens, the renderer and the tests.
-2. **Willow Lane on the map.** The high street becomes a spot too, with the shops' interiors facing it. The residential streets lead off it.
+2. ✅ **Willow Lane on the map.** The high street becomes a spot too, with the shops' interiors facing it. The residential streets lead off it.
    - ✅ **The town round it.** Standing on Willow Lane, the map is drawn round the street in place of its old surround (`buildLane`): the green to the south, the allotments behind the shops, and the main street, its shops and the town beyond at either end. The street's coordinates are the map's, so the spot is the street's corner (`Backdrop.build`). The map leaves a hole for the street's own ground and draws none of its pieces, and the walkers are the street's own. The map uses the place's own style row, as the balconies and gardens do.
    - ✅ **The main street meets the lane.** The main street carries on Willow Lane's own pavement and road at both ends (`WILLOW_LANE_PAVEMENT`, `WILLOW_LANE_ROAD`), and the map reads the street's size from `shared/village.ts`.
-   - Still to do: the shops grow in the room to the map's scale (decided, §8.4), with the shops' interiors facing the map.
-3. **Pebble Court's block.** The Court, the Roof Terrace and every flat's balcony become spots on one map of the block. The Court's own builder retires.
+   - ✅ **The shops grow in the room** (4 December 2026, §8.4). Willow Lane's buildings stand at the town's scale in the room as well as on the map, so the street, its shops and the houses round it agree. Their doors, signs, awnings and windows stay the size people are, so the shops' interiors match their frontages as before. Making the windows show the real map from inside is a separate question (§8.3).
+3. **Pebble Court's block.** The Court, the Roof Terrace and every flat's balcony become spots on one map of the block. The Court's own builder retires. Planned in §11. ✅ Stages 1 and 2 are built: the block's map, and the street balconies drawn from it.
 4. **The other places**, one at a time, each retiring the builder it used: Stoa-on-Sea, then the villages and farms, then the rest of Port Schelling.
 
 Each milestone ends with the four-view check (AGENTS.md) by day and night, in rain and snow, on the rooms it moves.
@@ -102,12 +102,12 @@ Each milestone ends with the four-view check (AGENTS.md) by day and night, in ra
 1. **Homes to match the map.** Should a townhouse's rooms be bigger inside, and a cottage's smaller? That needs two more house designs (ground floor, upstairs, garden) and a rule for which address gets which. Old saves fit themselves to a new shape (`fitLayout`), so nothing is lost.
 2. **Real neighbours everywhere.** The Court shows its neighbours' real balconies. A map could show every neighbour's terrace and garden as they've set them out. It's more to send on entry, so it's worth asking whether it's wanted.
 3. **Windows.** Indoor rooms' windows could show the map from their spot, instead of a painted view.
-4. ~~**Willow Lane's scale.**~~ **Decided (2 December 2026): the shops grow.** On the map its buildings are drawn 1.2 times their size (`highStreetScale`), so they stand level with the houses (§9.1). The playable street will use them at that size too, so the houses stay the scale everything else is measured by. That means, as part of milestone 2:
-   - the street's buildings drawn at `highStreetScale` in the room, each keeping its front wall where it is
-   - their doorways, frontage slots and the walking tiles outside them moved to match (`streetBuildings`, `highStreetEntrance`), with the street widened if the bigger frontages no longer fit its 48 tiles
-   - the façade windows in `shared/furniture/village.ts` and the shops' interiors (`shared/villageInteriors.ts`) checked against the bigger bays
-   - any saved layout in `server/data/location-layouts/` checked, and the four-view check on the street and every shop
-   - The other high streets (Chapel Lane, Mill Lane, Quay Market, Stoa Promenade) have their own buildings but share the layout code (`streetBuildings`, `streetShape`). Build the growth as a per-street rule from `highStreetScale`, so each one grows when its place is mapped (milestone 4), not before.
+4. ~~**Willow Lane's scale.**~~ **Decided (2 December 2026): the shops grow. Built (4 December).** Its buildings are 1.2 times their old size (`highStreetGrowth`), so they stand level with the houses (§9.1), in the room and on the map alike. The houses stay the scale everything else is measured by. How it came out:
+   - **The building grows; its fittings don't.** `house()` in `shared/furniture/village.ts` takes a `grow`. The walls, storeys, roof and chimney (and the Market Clock's tower) grow, and the front wall stays where it was. The door, sign, awning and window bays keep their size, because the doors match the room's door height and the bays match the shops' windows inside (`highStreetBuilding`). So the shops' interiors need no change, and the shops test still checks every window against its frontage.
+   - **A wider footprint.** A grown building's walls are 5.7 wide, so its footprint is 6 tiles, not 5. That leaves no sliver of an alley between two buildings to walk into. The frontage slots, the street's 48 tiles and the doors' walking tiles all stay as they were; each door moved half a tile east with its building, and every one still lands on open pavement.
+   - **One rule per street.** `highStreetGrowth(slots)` works out the growth from a street's slots: up to the map's storey, as far as the roofs can go without meeting. Willow Lane's buildings take it because Fernhollow is mapped. The other high streets (Chapel Lane, Mill Lane, Quay Market, Stoa Promenade) give their buildings the same `grow` when their place is mapped (milestone 4). A test checks that a street's buildings grow exactly when its place is mapped.
+   - **The map draws them as they are.** `buildMap` no longer scales the street's buildings itself.
+   - There was no saved layout in `server/data/location-layouts/` to check. Four views checked in the showroom by day, and at night in snow, with the map round the street.
 
 ## 9. Making the town look lived in
 
@@ -115,7 +115,7 @@ A visual review of Dunbar (November 2026) found the map right in layout but thin
 
 ### 9.1 Done in the first pass
 
-- **Willow Lane at the town's scale.** Its buildings were drawn at room scale, about half the houses' size. On the map they now grow towards the map's storey height (`STOREY_HEIGHT / HIGH_STREET_STOREY`), as far as their roofs can go without meeting their neighbours' (`highStreetScale`). In practice that's 1.2. Each keeps its front wall where it was. The street's ground, stalls, benches, trees and lamps stay at their own size.
+- **Willow Lane at the town's scale.** Its buildings were drawn at room scale, about half the houses' size. On the map they now grow towards the map's storey height (`STOREY_HEIGHT / HIGH_STREET_STOREY`), as far as their roofs can go without meeting their neighbours' (now `highStreetGrowth`). In practice that's 1.2. Each keeps its front wall where it was. The street's ground, stalls, benches, trees and lamps stay at their own size. Since milestone 2 they're that size in the room too (§8.4).
 - **Hedges, not fences, between gardens.** Every house's garden is hedged from its neighbours' and from the lane, with the low hedge round the playable garden. The hedges round your own plot are left out, because the room's own hedge stands in for them. Shops' yards keep their fences.
 - **A few things in every neighbour's garden.** These are picked by the plot's seed (`yardThings`): a table on the patio, a washing line, a flower border along one hedge, and at the far end a shed, vegetable beds or a compost bin. Shops' yards get bins, and now and then a stack of crates. Nothing tall stands under a garden's tree. Your own garden shows none of this, because you fill it yourself, and neighbours' gardens could later show what their owners have set out (§8.2).
 - **One lamp per town.** The map's lamps are now the lamp post that stands on its high street (Willow Lane's `lamp-post`), lantern lit after dark. The map's own lamps keep off the high street, which has its own. Each place's map uses its high street's lamp as it's mapped.
@@ -181,7 +181,7 @@ These get their proper look when they're filled out: when each has an interior o
 - Some roof variety: dormers, a gable to the street, the odd three-storey shop with a parapet.
 - No text that only one side shows; the shopfront's shape tells you what it is.
 
-**Willow Lane's buildings** settle with milestone 2 (§8.4).
+**Willow Lane's buildings** are at the town's scale since milestone 2 (§8.4). They keep their own look.
 
 ### 9.5 The country round the town
 
@@ -290,7 +290,7 @@ The stages below take those in turn. Port Schelling's flats are milestone 3 and 
 
 Painted terraces, 120 at most, so `HOUSE_SIZES` and `PLOT_GARDENS` serve as they are.
 - **The plan.** Stoa Promenade at the origin, the seafront running east and west from it along the shore, and rows of terraces climbing inland behind. A smaller town than Dunbar, with fewer civic buildings: a chapel and a lifeboat station, say.
-- **The promenade.** It's a quay street (26 wide, decking along its front, a railing), so the main street's edges come from its own ground, not Willow Lane's. Its buildings grow by `highStreetScale` (§8.4).
+- **The promenade.** It's a quay street (26 wide, decking along its front, a railing), so the main street's edges come from its own ground, not Willow Lane's. Its buildings take a `grow` from `highStreetGrowth` and its own slots (§8.4).
 - **Open question.** Today every Stoa balcony looks at the sea (the `seafront` row). On a map, only the front row does; the rest look at the street opposite and see the sea down the side streets. Is that acceptable, or should the first addresses take the sea-facing row?
 - Four-view check on a front-row balcony, an inland one, a garden, and the promenade.
 
@@ -313,3 +313,63 @@ Quokka Farm (12), Ribbonfarm (8) and Metis (10): farmhouses, each in its own far
 - `/?showroom&map=<place>` to walk the whole map, and the four-view check by day and night, in rain and snow, on a balcony, a garden and the high street.
 - The place's row backdrop builder retires for the rooms the map now covers.
 - `npm test` and `npm run typecheck`.
+
+## 11. Pebble Court's block (milestone 3)
+
+### 11.1 The problem
+
+Everyone starts in a flat in Pebble Court's block, so its views are the ones most players see first. Three builders in `render/backdrop.ts` draw that block, and each makes up its own:
+- **A street flat's balcony** uses the `city-street` row: a tram street with shops across it, whichever wing the flat is in.
+- **A back flat's balcony** in one of the Court's four wings looks down into the real Court (`buildCourt`). A back flat in any later building sees a made-up courtyard (`city-court`).
+- **The Roof Terrace** stands on the south wing, over the quay and the harbour (`buildRoof`).
+
+So the south wing's street flats look at a tram street, while the Roof Terrace on top of the same wing looks at the harbour. The Court's wings are drawn one way from the Court and another from the Roof Terrace. As the town's houses did, the builders only agree where someone has patched them to.
+
+### 11.2 The idea
+
+One map of the block, made by rules (`shared/blockMap.ts`), with every flat's balcony, the Court and the Roof Terrace as spots on it. A town of houses (`placeMaps.ts`) doesn't fit a block of flats: each wing holds 32 flats, its balconies face both ways, and the wings turn round the yard. So the block has its own generator, which shares the renderer's rules (the sight line, cuts by side, depth) and its style row.
+
+**The layout.** Blocks stand in two rows either side of the tram street: the quay row on the harbour side, and the inland row across the street from it (decided 4 December, §11.5). Along each row a side street runs between each pair of blocks, and the inland row has a street of its own behind it. Each block is four wings round a yard: north, east, south and west, which are buildings 4k to 4k + 3 of block k. Blocks take turns between the rows, column by column from the Court: block 0 (whose yard is the Court) on the quay, block 1 across the tram street from it, block 2 on the quay east of block 0, and so on. So the first homes fill both sides of the street by the Court. The blocks west of the Court's column are the rest of the city, with no homes in them. There's no cap: everyone starts here, so any building number has a block, and the map is worked out block by block (`block(k)`, `blocksBetween`) rather than listed.
+
+**A wing.** Its upper storeys are 17 deep: a flat either side of the corridor, as now. The ground floor steps forward 4.5 on both faces (`STEP`), and the balconies stand on its flat roof, as every balcony does now. The yard is 32 square between the ground-floor faces, four bays of 8, as `buildCourt` draws it today, so the Court and its neighbours' balconies come out where they are now.
+
+**Addresses don't move.** A flat's address (building, bay, side, floor) picks its wing, its face and its place along the face (`balconyAt`). A street flat and the back flat across the corridor from it share a bay, straight across the wing. The back flats in block 0 are exactly the ones that look into the Court now (`overlooksCourt`).
+
+**What each flat looks onto:**
+
+| | Quay row | Inland row |
+| --- | --- | --- |
+| North wing's street flats | the tram street, and the inland row across it | the inland street |
+| South wing's street flats | the quay and the harbour | the tram street, and the quay row across it |
+| East and west wings' street flats | a side street, and the next block | a side street, and the next block |
+| Back flats | their own yard; in block 0, the Court | their own yard |
+
+Each balcony faces one way. Turned round, you look past the flat's own wing (dropped to its floor plan) into its yard, with the far wing across it; that wing is 35–55 away, inside the sight line, so it stands. Only the Roof Terrace sees both ways: the quay on one side, the roofs and the yard on the other. The yards are lawns with trees, not playable, except the Court.
+
+### 11.3 Stages
+
+1. ✅ **The map as data** (4 December 2026). `shared/blockMap.ts`: blocks, wings, yards, and spots for every flat's balcony, the Court (block 0's yard, north-west corner) and the Roof Terrace (on the south wing's roof, its railing on the quay edge). A spot is a corner, a quarter turn and a floor height (`BlockSpot`, `onMap`), because the east and west wings face along x, which a town's `MapSpot` can't say. Tests in `tests/blockMap.test.ts`, listed below. Nothing draws from it yet.
+2. ✅ **Street balconies from the map** (4 December 2026). `Backdrop.buildBlock` builds the blocks round a street flat's balcony in Pebble Court's block. It draws its own wing, the neighbouring wings and blocks in both rows, the tram street between them (rails, kerbs and lamps), the quay and the harbour, the side streets and the inland street, and a plain row of the city beyond that. Each wing is built a bay's length at a time, and each length is cut by side under the sight line, as `buildMap` does. Every balcony on every face shows its slab and railings, posts close to, panels further off, except those above yours on your own face, which would hang over the room. The ground floors along the tram street are shops with awnings, on both rows. The `city-street` row stays the style (colours, facade, trams and walkers). Facing the quay, the street life is the quay's: walkers and boats. On a side or inland street it's quieter, with no trams. Back flats, the Court and the Roof Terrace still use their own builders until stages 3 and 4. Checked in the showroom on the north, south and east wings and the inland row's south wing, through all four views, and at night in snow.
+   - The neighbours' balconies are bare for now. The row builder dressed them with made-up pieces, and the real ones could come with §8.2.
+   - The café on the quay under the Roof Terrace is still to do (§11.5).
+3. **The Court and the back balconies.** The Court, and every back flat's balcony, drawn from the same map, the Court's real layout and people included where they show now. `buildCourt` retires, and so does `city-court` for the later blocks' back flats, which look into their own yard.
+4. **The Roof Terrace.** Drawn from the map: the block's real roofs, the Court below, the quay and the harbour. `buildRoof` retires.
+5. **Explore it.** `/?showroom&map=pebble-court` walks the block map as the town's explorer does, each flat's card opening its balcony.
+
+Each stage ends with the four-view check on the rooms it moves, by day and night, in rain and snow (§6).
+
+### 11.4 Checks
+
+`tests/blockMap.test.ts`, from stage 1:
+- the same layout every time; blocks take turns between the rows, block 1 across the tram street from the Court and block 2 beside it on the quay; wings never overlap each other, their yard, another block or a street; a side street between blocks, and the rows lined up across the tram street
+- each street flat looks onto what the table above says: by wing and row, the tram street, the quay, the inland street or a side street
+- every address in the first six blocks has a balcony, on its own floor and its own wing, on the step in front of the storeys above, never out in the yard; no two balconies on a floor meet
+- a back flat's balcony faces into its yard, a street flat's out to the street, and the two across a corridor share a bay
+- the back flats that look into the Court are exactly those round block 0's yard
+- the Court fits in the corner of block 0's yard, against the north and west wings, and block 0 is on the quay; the Roof Terrace is on the south wing's roof (its `PUBLIC_ADDRESS` building), up at the roof, facing the quay, its railing on the edge, its wing on the quay
+
+### 11.5 Open questions
+
+1. ~~**What a street flat sees.**~~ **Decided (4 December 2026): two rows of blocks, either side of the tram street, taking turns.** A first draft had one row along the quay, with only shops across the tram street. Two rows put real flats on both sides, so more street flats face the tram street, the harbour stays the quay row's and the Roof Terrace's, and the layout suits a city when Port Schelling comes. Each flat's view follows its wing and row (the table in §11.2). That changes the view for some of today's street flats, which all see the tram street now.
+2. **Port Schelling.** The city's 400 flats are milestone 4's last stage. They could reuse this generator with their own row, or have a different street plan, such as a harbour front with streets running back from it. Decide once the starter block is drawn.
+3. **The ground floor.** Under the balconies, the step is a flat roof over the ground floor, as now. Along the tram street, on both rows, it could hold the shops that today's backdrop puts across the street, with a café on the quay below the Roof Terrace. That's scenery only, unless the shops ever open. The default for stage 2 is shops along the tram street and plain ground floors elsewhere.
