@@ -9,7 +9,7 @@ import { REVERSI_PRIZE, REVERSI_SIZE } from '../../../shared/reversi';
 import { C, PAL } from '../../../shared/furniture/parts';
 import { positionAlong } from '../../../shared/pathfinding';
 import type { AvatarShape } from '../../../shared/quizCombinations';
-import { footprintCentre, dims, seatAt, workStandSlot } from '../../../shared/placement';
+import { cells, footprintCentre, dims, workStandSlot } from '../../../shared/placement';
 import { attachPixelArt, hiddenArt } from './pixelArt';
 import { WALK_SPEED } from '../../../shared/protocol';
 import { stepSoak, umbrellaWeather } from '../../../shared/weather';
@@ -148,6 +148,13 @@ export class World {
   /** See-through copies of materials, for tall outdoor items between the camera and the view. */
   private fadeMats = new Map<THREE.Material, THREE.Material>();
   private occluderBounds = new WeakMap<THREE.Group, THREE.Box3>();
+  private occluders: THREE.Group[] = [];
+  private animatedFurniture = new Set<THREE.Group>();
+  private rockingChairs: THREE.Group[] = [];
+  private seatsByTile = new Map<string, THREE.Group>();
+  private itemAnchors = new WeakMap<THREE.Group, THREE.Vector3>();
+  private frameScreenRect: DOMRect | undefined;
+  private projectingFrame = false;
   private avatarSightline = new THREE.Ray();
   private localAvatar = '';
   private pan = new THREE.Vector2();
@@ -1250,11 +1257,7 @@ export class World {
       obj.userData.key = key;
       obj.userData.uid = it.uid;
       this.placeFloorObject(obj, def, it.x, it.z, it.rot, it.parent ? this.surfaceHeight(it.parent, layout) : 0);
-      if (this.shape?.outdoor && def.height >= 1.8) {
-        // Use the body so the bounds include overhanging roofs but exclude halos and contact shadows.
-        obj.updateWorldMatrix(true, false);
-        this.occluderBounds.set(obj, new THREE.Box3().setFromObject(obj.children[0]));
-      }
+      this.occluderBounds.delete(obj);
     }
     for (const [uid, obj] of this.items) if (!seen.has(uid)) { disposeFurniture(obj); this.items.delete(uid); }
     this.setBoardGames(this.boardGames);
@@ -1294,8 +1297,32 @@ export class World {
     }
     for (const [uid, obj] of this.wallItems) if (!seenW.has(uid)) { disposeFurniture(obj); this.wallItems.delete(uid); }
     // During setRoom the weather view still has the previous room; it catches up there.
-    this.lamps.setItems(this.allItems(), !!this.shape?.outdoor);
-    if (!this.buildingRoom) this.weather.setLayout(layout, this.allItems());
+    const items = this.allItems();
+    this.animatedFurniture = new Set(items.filter(obj => obj.userData.animateFurniture || obj.userData.pop > 0));
+    this.occluders = [];
+    for (const obj of this.items.values()) {
+      if (this.shape?.outdoor && FURNITURE[obj.userData.def].height >= 1.8) {
+        if (!this.occluderBounds.has(obj)) {
+          // Use the body so the bounds include overhanging roofs but exclude halos and contact shadows.
+          obj.updateWorldMatrix(true, false);
+          this.occluderBounds.set(obj, new THREE.Box3().setFromObject(obj.children[0]));
+        }
+        this.occluders.push(obj);
+      } else if (obj.userData.faded) this.setFaded(obj, false);
+    }
+    this.rockingChairs = [...this.items.values()].filter(obj => obj.userData.rock);
+    this.seatsByTile.clear();
+    if (this.rockingChairs.length) for (const it of layout.items) {
+      const def = FURNITURE[it.def], obj = this.items.get(it.uid);
+      if (it.parent || !def?.seat || !obj) continue;
+      for (const [x, z] of cells(def, it.x, it.z, it.rot)) {
+        const key = `${x},${z}`;
+        if (!this.seatsByTile.has(key)) this.seatsByTile.set(key, obj);
+      }
+    }
+    this.itemAnchors = new WeakMap();
+    this.lamps.setItems(items, !!this.shape?.outdoor);
+    if (!this.buildingRoom) this.weather.setLayout(layout, items);
   }
   private buildingRoom = false;
 
@@ -1588,7 +1615,9 @@ export class World {
 
   toScreen(p: THREE.Vector3) {
     const v = p.clone().project(this.camera);
-    const r = this.renderer.domElement.getBoundingClientRect();
+    const r = this.projectingFrame
+      ? (this.frameScreenRect ??= this.renderer.domElement.getBoundingClientRect())
+      : this.renderer.domElement.getBoundingClientRect();
     return { x: ((v.x + 1) / 2) * r.width + r.left, y: ((1 - v.y) / 2) * r.height + r.top };
   }
 
@@ -1598,8 +1627,13 @@ export class World {
   itemScreen(uid: string): { x: number; y: number } | null {
     const obj = this.items.get(uid) ?? this.wallItems.get(uid);
     if (!obj) return null;
-    const box = new THREE.Box3().setFromObject(obj);
-    return this.toScreen(new THREE.Vector3((box.min.x + box.max.x) / 2, box.max.y + 0.2, (box.min.z + box.max.z) / 2));
+    let anchor = this.itemAnchors.get(obj);
+    if (!anchor) {
+      const box = new THREE.Box3().setFromObject(obj);
+      anchor = new THREE.Vector3((box.min.x + box.max.x) / 2, box.max.y + 0.2, (box.min.z + box.max.z) / 2);
+      if (!this.animatedFurniture.has(obj) && !obj.userData.rock) this.itemAnchors.set(obj, anchor);
+    }
+    return this.toScreen(anchor);
   }
 
   private syncAvatar(av: AvatarView) {
@@ -1776,19 +1810,19 @@ export class World {
    *  avatar, fade to see-through, so every one of the four views stays readable. Flats keep
    *  their furniture solid. */
   private updateOccluders() {
-    const outdoor = !!this.shape?.outdoor;
+    if (!this.occluders.length) return;
     const dx = Math.sin(this.az), dz = Math.cos(this.az); // ground direction towards the camera
     const lane = this.view?.def.level === 'lane';
     // Anything tall that hides your own avatar fades too, wherever the camera is looking.
-    const avatar = outdoor ? this.avatars.get(this.localAvatar) : undefined;
+    const avatar = this.avatars.get(this.localAvatar);
     if (avatar) {
       this.avatarSightline.origin.set(avatar.x + 0.5, 0.85, avatar.z + 0.5);
       this.avatarSightline.direction.set(dx * Math.cos(ELEVATION), Math.sin(ELEVATION), dz * Math.cos(ELEVATION));
     }
-    for (const obj of this.items.values()) {
+    for (const obj of this.occluders) {
       const def = FURNITURE[obj.userData.def];
       let want = false;
-      if (outdoor && !lane && def && !def.rug && def.height >= 1.8) {
+      if (!lane && !def.rug) {
         const front = (obj.position.x - this.focus.x) * dx + (obj.position.z - this.focus.z) * dz;
         want = front > 1 + Math.max(def.size[0], def.size[1]) / 2;
       }
@@ -1869,13 +1903,14 @@ export class World {
     setBuildingGlow(THREE.MathUtils.smoothstep(1 - day.day, 0.35, 0.8));
 
     // Pop-in for newly placed items.
-    for (const obj of [...this.items.values(), ...this.wallItems.values()]) {
+    for (const obj of this.animatedFurniture) {
       obj.userData.animateFurniture?.(t);
       if (obj.userData.pop > 0) {
         obj.userData.pop = Math.max(0, obj.userData.pop - dt * 4);
         const k = Math.sin(obj.userData.pop * Math.PI);
         obj.scale.set(1 + k * 0.12, 1 - k * 0.08, 1 + k * 0.12);
       }
+      if (!obj.userData.animateFurniture && obj.userData.pop <= 0) this.animatedFurniture.delete(obj);
     }
 
     for (const av of this.avatars.values()) {
@@ -1902,14 +1937,12 @@ export class World {
       this.weatherOn(av, dt);
       av.model.update(dt, t);
       this.syncAvatar(av);
-      if (av.model.state === 'sit' && this.layout) {
-        const seat = seatAt(this.layout, Math.floor(av.x), Math.floor(av.z));
-        const chair = seat && this.items.get(seat.item.uid);
+      if (av.model.state === 'sit' && this.rockingChairs.length) {
+        const chair = this.seatsByTile.get(`${Math.floor(av.x)},${Math.floor(av.z)}`);
         if (chair && chair.userData.rock) chair.userData.rider = av.model.root;
       }
     }
-    for (const obj of this.items.values()) {
-      if (!obj.userData.rock) continue;
+    for (const obj of this.rockingChairs) {
       const rider: THREE.Object3D | undefined = obj.userData.rider;
       const strength = THREE.MathUtils.lerp(obj.userData.rockStrength ?? 0, rider ? 1 : 0, Math.min(1, dt * 4));
       const angle = strength * .055 * Math.sin(t * 2.25);
@@ -1930,7 +1963,13 @@ export class World {
     this.pond?.update(dt, this.weather.fx, this.weather.ground.ice, this.weather.ground.snow);
     this.insects?.update(dt, day.day, this.weather.fx, this.weather.ground.snow, this.weather.seasonWeights);
     // Draw order: nearer avatars on top for overlapping bubbles is handled by DOM; nothing to sort here.
-    for (const fn of this.onFrame) fn(dt);
+    this.projectingFrame = true;
+    try {
+      for (const fn of this.onFrame) fn(dt);
+    } finally {
+      this.projectingFrame = false;
+      this.frameScreenRect = undefined;
+    }
     if (this.backdrop.active) this.backdrop.update(dt, t, this.az, { hemi: this.hemi, sun: this.sun, haze: this.weather.haze, day: day.day, minute: day.minute }, this.weather.fx);
     this.draw();
   }

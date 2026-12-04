@@ -3,7 +3,7 @@
 
 import { outcomeLabel, PERSONA_RETAKE_DAYS, scoreRange, type PersonaQuiz } from '../../../shared/personality';
 import type { Reward } from '../../../shared/types';
-import { FURNITURE } from '../../../shared/catalogue';
+import { FURNITURE, MATERIALS } from '../../../shared/catalogue';
 import { FINISHES } from '../../../shared/finishes';
 import { GARMENTS } from '../../../shared/clothing';
 import { sfx } from '../audio';
@@ -12,6 +12,7 @@ import { state } from '../state';
 import { app } from '../app';
 import type { Result } from '../../../shared/protocol';
 import { btn, h, icon, modal, toast } from '../ui/dom';
+import { finishUses, ownedFinishExample } from '../ui/finishPicker';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const DAYS_IN = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
@@ -46,8 +47,9 @@ export function openPersona(quiz: PersonaQuiz, onDone?: () => void) {
     } catch (e) { toast((e as Error).message, 'warn'); m.close(); }
   };
 
-  const keepsakeNames = (changes: { items: string[]; garments?: string[]; finishes?: string[] }) => [
+  const keepsakeNames = (changes: { items: string[]; materials?: string[]; garments?: string[]; finishes?: string[] }) => [
     ...changes.items.map(id => FURNITURE[id]?.name ?? id),
+    ...(changes.materials ?? []).map(id => MATERIALS[id]?.name ?? id),
     ...GARMENTS.filter(g => changes.garments?.includes(g.id)).map(g => g.name),
     ...(changes.finishes ?? []).map(id => FINISHES.get(id)?.name ?? id),
   ];
@@ -82,7 +84,13 @@ export function openPersona(quiz: PersonaQuiz, onDone?: () => void) {
         h('p', null, o?.blurb ?? ''),
         bars,
         ...reward.items.map(id => h('p', null, FURNITURE[id].name + ' added to Decorate.')),
-        ...finishes.map(id => h('p', null, `${FINISHES.get(id)?.name} unlocked. Apply it in Decorate or Your look.`)),
+        ...reward.materials.map(id => h('p', null, `${MATERIALS[id].name} added to your room materials.`)),
+        ...finishes.map(id => {
+          const finish = FINISHES.get(id)!;
+          const example = ownedFinishExample(finish, state.profile?.collection ?? []);
+          const apply = example ? ` In Decorate, try it on your ${example.name}.` : ' Select a matching piece in Decorate to apply it.';
+          return h('p', null, `${finish.name} unlocked. ${finishUses(finish)}${apply}`);
+        }),
         ...GARMENTS.filter(g => garments.includes(g.id)).map(g => h('p', null, `${g.name} added to your wardrobe. Equip it in Your look.`)),
         lostNames.length ? h('p', { class: 'muted-text' }, `${lostNames.join(', ')} went with your old result.`) : null,
         tokens > 0

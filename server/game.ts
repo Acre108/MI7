@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { ART_DISPLAY, validPixels, workUrl, type ArtRevision, type PixelArt } from '../shared/creative';
 import { FURNITURE, MATERIALS } from '../shared/catalogue';
 import { filterText } from '../shared/filter';
-import { findPath, positionAlong } from '../shared/pathfinding';
+import { findPath, positionAlong, reachableFloor } from '../shared/pathfinding';
 import {
   adjacentBoardTables, blockedTiles, boardTableTile, cells, checkFloor, checkWall, childrenOf, coveredTiles, fixedLocationItem, newUid, onFixture, relocateChildren, seatAt, wallFixtures,
 } from '../shared/placement';
@@ -94,6 +94,8 @@ export class Game {
   readonly werewolf: WerewolfHall;
   private weatherSince = 0;
   private nextStrike = 0;
+  /** The project file is already committed. Retry its SQLite copy while the server is up. */
+  private pendingLocationSaves = new Map<string, RoomRecord>();
   /** One snowman per outdoor room while the snow lasts (shared/snowman.ts). Not saved. */
   private snowmen = new Map<string, SnowmanState>();
   private lastRoll = new Map<string, number>();
@@ -153,10 +155,21 @@ export class Game {
     this.onTick.push(sweepQuizzes);
     this.onTick.push((now) => this.snowmanTick(now));
     this.onTick.push(() => {
+      for (const [id, record] of this.pendingLocationSaves) {
+        try {
+          this.store.saveRoom(this.rooms.get(id)?.record ?? record);
+          this.pendingLocationSaves.delete(id);
+        } catch {
+          // The project file still holds the published layout. Try again on the next tick.
+        }
+      }
+    });
+    this.onTick.push(() => {
+      const homeAt = this.corridorHomes();
       for (const c of this.clients.values()) {
         const room = c.roomId ? this.rooms.get(c.roomId) : undefined;
         if (room?.record.kind !== 'corridor') continue;
-        const links = this.linksFor(c, room);
+        const links = this.linksFor(c, room, homeAt);
         const key = JSON.stringify(links);
         if (c.corridorLinks === key) continue;
         c.corridorLinks = key;
@@ -294,16 +307,22 @@ export class Game {
       old.ws.close(4000, 'Signed in elsewhere');
     }
     const c: Client = { ws, user, roomId: null, blocked: new Set(this.store.blocked(user.id)) };
-    this.clients.set(user.id, c);
     // Make sure the player has every reward their results earn, including ones added since they
     // last played, and nothing from a result they no longer hold.
-    const { reward, lost } = settleRewards(user.data);
+    const data = structuredClone(user.data);
+    const { reward, lost } = settleRewards(data);
     const lostAny = lost.items.length + lost.garments.length + lost.finishes.length > 0;
-    if (lostAny) this.clearKeepsakes(c, lost);
-    const earnedAny = [reward.items, reward.garments, reward.finishes, reward.bonusItems].some(list => list?.length);
+    const earnedAny = [reward.items, reward.materials, reward.garments, reward.finishes, reward.bonusItems].some(list => list?.length);
     // Windows the player bought when they were furniture are bought back.
-    const boughtBack = buyBack(user.data);
-    if (seedPlaySeen(user.data) || earnedAny || lostAny || boughtBack) this.store.saveUserData(user.id, user.data);
+    const boughtBack = buyBack(data);
+    try {
+      if (seedPlaySeen(data) || earnedAny || lostAny || boughtBack) this.saveQuizRewards(c, data, lost);
+    } catch (error) {
+      console.error('Could not save quiz rewards at sign-in', error);
+      ws.close(1011, 'Could not save player data');
+      return;
+    }
+    this.clients.set(user.id, c);
     this.send(c, { t: 'welcome', profile: toProfile(user), blocked: [...c.blocked], serverTime: Date.now() });
     const unread = this.werewolf.post.unread(user.id);
     this.send(c, { t: 'post', unread });
@@ -373,7 +392,7 @@ export class Game {
     if (!this.supportsRoom(id)) return null;
     let room = this.rooms.get(id);
     if (room) return room;
-    const record = this.store.room(id) ?? this.newAnnex(id) ?? this.newCorridor(id);
+    const record = this.pendingLocationSaves.get(id) ?? this.store.room(id) ?? this.newAnnex(id) ?? this.newCorridor(id);
     if (!record) return null;
     this.settleAddress(record);
     this.settleGarden(record);
@@ -509,10 +528,26 @@ export class Game {
     return record;
   }
 
-  /** The home at an address, if anyone lives there. */
-  private homeAt(a: Address): RoomRecord | null {
-    const hit = this.store.addressesIn(a.place).find((t) => sameAddress(t.address, a));
-    return hit ? this.rooms.get(hit.id)?.record ?? this.store.room(hit.id) : null;
+  /** Share address and room reads for one corridor refresh. Access is still checked per visitor. */
+  private corridorHomes() {
+    const places = new Map<string, Map<string, string>>();
+    const homes = new Map<string, RoomRecord | null>();
+    const key = (a: Address) => `${a.building}:${floorOf(a)}:${a.side ?? 'street'}:${a.bay}`;
+    return (address: Address): RoomRecord | null => {
+      let index = places.get(address.place);
+      if (!index) {
+        index = new Map();
+        for (const { id, address: homeAddress } of this.store.addressesIn(address.place)) {
+          const slot = key(homeAddress);
+          if (!index.has(slot)) index.set(slot, id);
+        }
+        places.set(address.place, index);
+      }
+      const id = index.get(key(address));
+      if (!id) return null;
+      if (!homes.has(id)) homes.set(id, this.rooms.get(id)?.record ?? this.store.room(id));
+      return homes.get(id) ?? null;
+    };
   }
 
   /** May this player go into a home? The same rules as accessError, short of loading it. */
@@ -637,15 +672,58 @@ export class Game {
   private saveEdit(c: Client, room: LiveRoom) {
     if (room !== c.locationDraft) { this.saveLayout(room); return; }
     this.send(c, { t: 'room.layout', roomId: room.record.id, layout: room.record.layout, pets: [...room.pets.motions.values()] });
+    const occupant = room.occupants.get(c.user.id)!;
+    const position = positionAlong(occupant.from, occupant.path, WALK_SPEED, Date.now() - occupant.start);
+    const goal = occupant.path.at(-1) ?? occupant.from;
+    const seat = occupant.state === 'sit' ? seatAt(room.record.layout, ...goal) : null;
+    const blocked = this.blocked(room);
+    const changedSeat = occupant.state === 'sit' && (!seat || seat.y !== occupant.sit?.y || seat.facing !== occupant.sit?.facing);
+    const at = position.tile.join(',');
+    const next = position.done ? occupant.path.length : occupant.path.findIndex(tile => tile.join(',') === position.next?.join(','));
+    const blockedRoute = occupant.path.slice(next).some(tile => blocked.has(tile.join(',')) && !(tile === goal && seat));
+    // A piece can be moved onto a preview route, or moved out from under the editor.
+    if (changedSeat || blockedRoute || (blocked.has(at) && (!position.done || !seat))) {
+      occupant.from = blocked.has(at) ? [room.shape.door.x, room.shape.door.z] : position.tile;
+      occupant.path = [];
+      occupant.state = 'stand';
+      occupant.sit = undefined;
+      this.send(c, { t: 'avatar.position', occupant: this.occupantView(room, occupant) });
+    }
+  }
+
+  private saveFurnitureTransfer(c: Client, room: LiveRoom, layout: RoomLayout, pieces: readonly { def: string }[], pickup: boolean) {
+    const record = { ...room.record, layout };
+    if (room === c.locationDraft) {
+      room.record = record;
+      this.saveEdit(c, room);
+      return;
+    }
+    const data = structuredClone(c.user.data);
+    for (const { def } of pieces) {
+      if (pickup) addItem(data, def);
+      else takeItem(data, def);
+    }
+    this.store.saveUserWithRoom(c.user.id, data, record);
+    c.user.data = data;
+    room.record = record;
+    this.send(c, { t: 'profile', profile: toProfile(c.user) });
+    this.saveLayout(room, true);
   }
 
   private checkLocationRoutes(room: LiveRoom, layout: RoomLayout) {
     const blocked = blockedTiles(room.shape, layout);
     const { x, z } = room.shape.door;
     const start: [number, number] = [x, z];
+    const reachable = reachableFloor(room.shape, blocked, start);
     const targets = doorways(room.shape).map((door): [number, number] => [door.x, door.z]);
     if (SHOP_BY_ROOM.has(room.record.id)) targets.push([SHOP_COUNTER_TILE.x, SHOP_COUNTER_TILE.z + 1]);
-    if (targets.some(tile => !findPath(room.shape, blocked, start, tile))) err('Keep a clear route between the doors and the shop counter');
+    if (targets.some(tile => !reachable.has(tile.join(',')))) err('Keep a clear route between the doors and the shop counter');
+    for (let z = 0; z < room.shape.depth; z++) for (let x = 0; x < room.shape.width; x++) {
+      const key = `${x},${z}`;
+      if (isFloorTile(room.shape, x, z) && !blocked.has(key) && !reachable.has(key)) {
+        err(`Keep a clear route to tile (${x}, ${z}) before saving.`);
+      }
+    }
     const before = blockedTiles(room.shape, room.record.layout);
     for (const occupant of room.occupants.values()) {
       const tile = this.tileNow(occupant).join(',');
@@ -896,7 +974,20 @@ export class Game {
     // Step one tile in from the door so arrivals don't stack in the doorway.
     const f = doorFrame(r.shape, door);
     const inward: [number, number] = [door.x + f.nx, door.z + f.nz];
-    const step = findPath(r.shape, this.blocked(r), [door.x, door.z], inward);
+    const blocked = this.blocked(r);
+    const reserved = new Set<string>();
+    for (const other of r.occupants.values()) {
+      if (other.userId === c.user.id) continue;
+      const position = positionAlong(other.from, other.path, WALK_SPEED, Date.now() - other.start);
+      reserved.add(position.tile.join(','));
+      if (position.next) reserved.add(position.next.join(','));
+      reserved.add((other.path.at(-1) ?? other.from).join(','));
+    }
+    let step = reserved.has(inward.join(',')) ? null : findPath(r.shape, blocked, occ.from, inward);
+    if (!step?.length) {
+      const free = [...reachableFloor(r.shape, blocked, occ.from)].find(([tile]) => tile !== occ.from.join(',') && !reserved.has(tile));
+      if (free) step = findPath(r.shape, blocked, occ.from, free[1]);
+    }
     if (step) occ.path = step;
     r.occupants.set(c.user.id, occ);
     c.roomId = r.record.id;
@@ -975,7 +1066,7 @@ export class Game {
   }
 
   /** Where this room's doors lead, for this player (shared/links.ts). */
-  private linksFor(c: Client, r: LiveRoom): Link[] {
+  private linksFor(c: Client, r: LiveRoom, homeAt?: ReturnType<Game['corridorHomes']>): Link[] {
     const out: Link[] = [];
     const home = r.record.kind === 'apartment' ? r.record.id : annexOf(r.record.id)?.home ?? null;
     for (const door of doorways(r.shape)) {
@@ -997,7 +1088,8 @@ export class Game {
         // A corridor's door opens into whoever lives in that bay, on their terms. An empty
         // flat's door stays shut.
         const at = r.record.address;
-        const flat = this.homeAt({ place: at.place, building: at.building, bay: door.flat.bay, floor: floorOf(at), ...(door.flat.side === 'back' ? { side: 'back' } : {}) });
+        homeAt ??= this.corridorHomes();
+        const flat = homeAt({ place: at.place, building: at.building, bay: door.flat.bay, floor: floorOf(at), side: door.flat.side });
         if (flat) link(flat.id, flat.name, !this.homeOpenTo(c, flat));
       }
     }
@@ -1057,18 +1149,28 @@ export class Game {
     this.send(c, { t: 'profile', profile: toProfile(c.user) });
   }
 
-  /** Take lost quiz keepsakes out of the player's apartment, live or saved. Anything stacked
-   *  on a removed piece goes back to their inventory; the caller saves the player. */
-  private clearKeepsakes(c: Client, lost: LostKeepsakes) {
-    // The home and its balcony (lost finishes come off balcony pieces too).
-    for (const id of [c.user.data.apartmentId, ...ANNEX_KINDS.map((k) => annexIdFor(c.user.data.apartmentId, k))]) {
-      const live = this.rooms.get(id);
-      const record = live?.record ?? this.store.room(id);
-      if (!record) continue;
-      const { returned, changed } = stripKeepsakes(record.layout, lost);
-      for (const def of returned) addItem(c.user.data, def);
-      if (!changed) continue;
-      if (live) this.saveLayout(live); else this.store.saveRoom(record);
+  /** Commit the result, rewards, returned decorations and affected rooms together. */
+  private saveQuizRewards(c: Client, data: Client['user']['data'], lost: LostKeepsakes) {
+    const rooms: RoomRecord[] = [];
+    if (lost.items.length || lost.finishes.length) {
+      for (const id of [data.apartmentId, ...ANNEX_KINDS.map(kind => annexIdFor(data.apartmentId, kind))]) {
+        const record = this.rooms.get(id)?.record ?? this.store.room(id);
+        if (!record) continue;
+        const layout = structuredClone(record.layout);
+        const { returned, changed } = stripKeepsakes(layout, lost);
+        if (!changed) continue;
+        for (const def of returned) addItem(data, def);
+        rooms.push({ ...record, layout });
+      }
+    }
+    if (rooms.length) this.store.saveHomeChange(c.user.id, data, rooms, []);
+    else this.store.saveUserData(c.user.id, data);
+    c.user.data = data;
+    for (const record of rooms) {
+      const live = this.rooms.get(record.id);
+      if (!live) continue;
+      live.record = record;
+      this.saveLayout(live, true);
     }
   }
 
@@ -1251,7 +1353,8 @@ export class Game {
       if (!record || !this.locationEditable(record)) return err('Choose a shared location');
       const snapshot = this.enter(c, record.id);
       const live = this.currentRoom(c);
-      c.locationDraft = { ...live, record: structuredClone(live.record) };
+      const occupant = structuredClone(live.occupants.get(c.user.id)!);
+      c.locationDraft = { ...live, record: structuredClone(live.record), occupants: new Map([[c.user.id, occupant]]) };
       return { ...snapshot, room: c.locationDraft.record };
     },
 
@@ -1268,8 +1371,16 @@ export class Game {
         return err('Could not save the location to the project folder. Your draft is still open.');
       }
       live.record.layout = { ...design, pets: live.record.layout.pets };
-      this.saveLayout(live);
+      try {
+        this.store.saveRoom(live.record);
+        this.pendingLocationSaves.delete(live.record.id);
+      } catch (error) {
+        console.error('[location database sync]', error);
+        this.pendingLocationSaves.set(live.record.id, live.record);
+      }
       c.locationDraft = undefined;
+      this.saveLayout(live, true);
+      this.send(c, { t: 'avatar.position', occupant: this.occupantView(live, live.occupants.get(c.user.id)!) });
       return { path };
     },
 
@@ -1314,7 +1425,8 @@ export class Game {
 
     'move': (c, { x, z, sit }) => {
       if (!limits.move.take(`move:${c.user.id}`)) err('Slow down');
-      const room = this.currentRoom(c);
+      const room = c.locationDraft ?? this.currentRoom(c);
+      const preview = room === c.locationDraft;
       const o = room.occupants.get(c.user.id)!;
       const from = this.tileNow(o);
       const layout = room.record.layout;
@@ -1326,7 +1438,7 @@ export class Game {
       }
       const previous = this.boardChair(o, false);
       const chair = seat ? target : null;
-      if (chair && adjacentBoardTables(room.shape, layout, chair).length) {
+      if (!preview && chair && adjacentBoardTables(room.shape, layout, chair).length) {
         const reserved = this.boardMatches(room.record.id).some(({ match }) => match.phase === 'playing'
           && match.seats.some(player => player.id !== c.user.id && player.chair.toString() === chair.toString()));
         const occupied = [...room.occupants.values()].some(player => {
@@ -1344,8 +1456,12 @@ export class Game {
       o.state = seat ? 'sit' : 'stand';
       o.sit = seat ? { y: seat.y, facing: seat.facing } : undefined;
       if (seat) o.facing = seat.facing;
-      this.broadcast(room, { t: 'avatar.move', userId: c.user.id, from, path: path!, start: o.start, sit: o.sit });
-      this.leaveBoardChair(room, c.user.id, previous, chair);
+      const event = { t: 'avatar.move', userId: c.user.id, from, path: path!, start: o.start, sit: o.sit } as const;
+      if (preview) this.send(c, event);
+      else {
+        this.broadcast(room, event);
+        this.leaveBoardChair(room, c.user.id, previous, chair);
+      }
       return { ok: true as const };
     },
 
@@ -1400,14 +1516,18 @@ export class Game {
     },
 
     'emote': (c, { kind }) => {
-      const room = this.currentRoom(c);
+      const room = c.locationDraft ?? this.currentRoom(c);
       if (!['wave', 'dance', 'stand'].includes(kind)) err('Unknown emote');
       const o = room.occupants.get(c.user.id)!;
       const previous = this.boardChair(o, false);
       if (kind === 'dance') { o.state = 'dance'; o.sit = undefined; }
       if (kind === 'stand') { o.state = 'stand'; o.sit = undefined; }
-      this.broadcast(room, { t: 'avatar.emote', userId: c.user.id, kind });
-      if (kind !== 'wave') this.leaveBoardChair(room, c.user.id, previous);
+      const event = { t: 'avatar.emote', userId: c.user.id, kind } as const;
+      if (room === c.locationDraft) this.send(c, event);
+      else {
+        this.broadcast(room, event);
+        if (kind !== 'wave') this.leaveBoardChair(room, c.user.id, previous);
+      }
       return { ok: true as const };
     },
 
@@ -1450,14 +1570,12 @@ export class Game {
       if (!check.ok) err(check.reason);
       if (p.finish !== undefined) this.checkFinish(c, p.def, p.finish);
       const art = p.art === undefined ? undefined : this.publishableArt(c.user.id, p.art, p.def);
-      if (!draft) takeItem(c.user.data, p.def);
       const item: PlacedItem = { uid: newUid(), def: p.def, x: p.x, z: p.z, rot: p.rot as Rot };
       if (art) item.art = art;
       if (p.finish) item.finish = p.finish;
       if (cand.parent) item.parent = cand.parent;
-      room.record.layout.items.push(item);
-      if (!draft) this.saveUser(c);
-      this.saveEdit(c, room);
+      const layout = room.record.layout;
+      this.saveFurnitureTransfer(c, room, { ...layout, items: [...layout.items, item] }, [item], false);
       return item;
     },
 
@@ -1485,10 +1603,7 @@ export class Game {
       const layout = room.record.layout;
       const it = this.findItem(room, uid);
       const gone = [it, ...childrenOf(layout, it.uid)];
-      if (room !== c.locationDraft) for (const g of gone) addItem(c.user.data, g.def);
-      layout.items = layout.items.filter((i) => !gone.includes(i));
-      if (room !== c.locationDraft) this.saveUser(c);
-      this.saveEdit(c, room);
+      this.saveFurnitureTransfer(c, room, { ...layout, items: layout.items.filter((i) => !gone.includes(i)) }, gone, true);
       return { ok: true as const };
     },
 
@@ -1502,12 +1617,10 @@ export class Game {
       if (!check.ok) err(check.reason);
       if (p.finish !== undefined) this.checkFinish(c, p.def, p.finish);
       const art = p.art === undefined ? undefined : this.publishableArt(c.user.id, p.art, p.def);
-      if (!draft) takeItem(c.user.data, p.def);
       const item = { uid: newUid(), def: p.def, finish: p.finish, wall: p.wall, u: p.u, v: p.v };
       if (art) Object.assign(item, { art });
-      room.record.layout.wallItems.push(item);
-      if (!draft) this.saveUser(c);
-      this.saveEdit(c, room);
+      const layout = room.record.layout;
+      this.saveFurnitureTransfer(c, room, { ...layout, wallItems: [...layout.wallItems, item] }, [item], false);
       return item;
     },
 
@@ -1527,10 +1640,8 @@ export class Game {
       const room = this.editRoom(c);
       const it = room.record.layout.wallItems.find((w) => w.uid === uid);
       if (!it) err('That item has gone');
-      if (room !== c.locationDraft) addItem(c.user.data, it!.def);
-      room.record.layout.wallItems = room.record.layout.wallItems.filter((w) => w !== it);
-      if (room !== c.locationDraft) this.saveUser(c);
-      this.saveEdit(c, room);
+      const layout = room.record.layout;
+      this.saveFurnitureTransfer(c, room, { ...layout, wallItems: layout.wallItems.filter((w) => w !== it) }, [it!], true);
       return { ok: true as const };
     },
 
@@ -1616,17 +1727,18 @@ export class Game {
 
     'persona.submit': (c, { quizId, answers, month, day, expected }) => {
       const lookBefore = JSON.stringify(c.user.data.avatar);
+      const data = structuredClone(c.user.data);
       let res;
       const inputs = [String(quizId), Array.isArray(answers) ? answers : undefined, month, day, Date.now()] as const;
       try {
         if (expected !== undefined && JSON.stringify(previewPersona(c.user.data, ...inputs)) !== expected) {
           return err('Your keepsakes have changed. Preview your result again first.');
         }
-        res = submitPersona(c.user.data, ...inputs);
+        res = submitPersona(data, ...inputs);
       }
       catch (e) { return err((e as Error).message); }
-      if (res.lost.items.length || res.lost.finishes.length) this.clearKeepsakes(c, res.lost);
-      this.saveUser(c);
+      this.saveQuizRewards(c, data, res.lost);
+      this.send(c, { t: 'profile', profile: toProfile(c.user) });
       this.broadcastTraits(c);
       const room = c.roomId ? this.rooms.get(c.roomId) : null;
       if (room && JSON.stringify(c.user.data.avatar) !== lookBefore) {

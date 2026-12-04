@@ -8,6 +8,29 @@ const DIRS: [number, number, number][] = [
   [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2],
 ];
 
+/** Reachable floor in step order. A legal diagonal always has a legal cardinal route. */
+export function reachableFloor(shape: RoomShape, blocked: Set<string>, start: [number, number]): Map<string, [number, number]> {
+  const visited = new Map<string, [number, number]>();
+  const queue: [number, number][] = [];
+  const add = (x: number, z: number) => {
+    const key = `${x},${z}`;
+    if (!isFloorTile(shape, x, z) || blocked.has(key) || visited.has(key)) return;
+    const tile: [number, number] = [x, z];
+    visited.set(key, tile);
+    queue.push(tile);
+  };
+  add(...start);
+  for (let i = 0; i < queue.length; i++) {
+    const [x, z] = queue[i];
+    for (const [dx, dz] of CARDINAL_DIRS) {
+      if (!wallBetween(shape, x, z, x + dx, z + dz)) add(x + dx, z + dz);
+    }
+  }
+  return visited;
+}
+
+const CARDINAL_DIRS = DIRS.slice(0, 4);
+
 /**
  * Shortest path from start to goal, excluding the start tile.
  * `blocked` holds "x,z" keys. The goal may be blocked if `allowBlockedGoal`

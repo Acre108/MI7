@@ -21,8 +21,8 @@ import { net } from '../net';
 import { observeThumbnails, swatch, thumbInto } from '../render/thumbs';
 import { state } from '../state';
 import { btn, h, icon, modal, NO_AUTOFILL, timeAgo, toast } from './dom';
-import { openReport } from './hud';
-import { finishSwatch } from './finishPicker';
+import { openReport } from './report';
+import { finishSurfaces, finishSwatch, finishUses, furnitureFinishRoles, ownedFinishExample } from './finishPicker';
 import { SHOP_BY_ROOM, shopForStock, stockKey, type Shop, type StockItem } from '../../../shared/shops';
 import { PUBLIC_PLACE } from '../../../shared/rooms';
 import { SETTLEMENT } from '../../../shared/settlements';
@@ -216,6 +216,7 @@ export function openCatalogue(tab: FurnitureSectionId | 'pets' | 'materials' = '
             ? findStock({ id: f.id, kind: 'item' }, f.price, m.close, inSeason(f, season) ? undefined : nextSeasonLabel(f, season))
             : membership && everOwned ? null : h('span', { class: `chip small earn ${everOwned ? 'got' : ''}` }, everOwned ? 'Collected' : f.source?.label ?? 'Earned');
           const thumb = catalogueThumb(f.id);
+          const surfaces = finishSurfaces(furnitureFinishRoles(f));
           return h('div', { class: `shop-card ${everOwned ? 'collected' : ''}`, title: f.desc },
             membership ? h('div', { class: 'shop-set-thumb' }, thumb,
               h('span', { class: 'shop-set-icon', style: { '--theme': membership.colour }, title: `${membership.name} set`, 'aria-hidden': 'true' }, icon(SET_ICONS[membership.id], 16))) : thumb,
@@ -224,6 +225,7 @@ export function openCatalogue(tab: FurnitureSectionId | 'pets' | 'materials' = '
             h('small', { class: 'muted-text desc' }, f.desc),
             outfit.length ? h('small', { class: 'muted-text' }, outfit.map(g => g.name).join(' · ')) : null,
             h('small', { class: 'muted-text' }, count ? `You have ${count}` : f.kind === 'wall' ? 'Wall item' : `${f.size[0]}×${f.size[1]}${f.small ? ' · fits on tables' : ''}`),
+            h('small', { class: 'muted-text' }, surfaces ? `Takes finishes for ${surfaces}` : 'No finishable surfaces'),
             action);
       }));
       const extras = set ? furniture.filter((f) => f.id !== set.bonus && !set.items.includes(f.id)) : [];
@@ -246,10 +248,11 @@ export function openCatalogue(tab: FurnitureSectionId | 'pets' | 'materials' = '
         section.id === 'keepsakes' && h('div', { class: 'grid shop-grid' }, ...FINISH_LIST.map(finish => {
           const { quizId, outcome } = finish.source;
           const owned = (p.finishes ?? []).includes(finish.id);
-          const roles = finish.roles.map(role => role === 'hard' ? 'hard surfaces' : role).join(', ');
+          const example = ownedFinishExample(finish, p.collection);
           return h('div', { class: `shop-card ${owned ? 'collected' : ''}` },
             finishSwatch(finish, 'swatch big'), h('b', null, finish.name),
-            h('small', { class: 'muted-text' }, `Fits ${roles}`),
+            h('small', { class: 'muted-text' }, finishUses(finish)),
+            example ? h('small', { class: 'muted-text' }, `Fits your ${example.name}`) : null,
             h('span', { class: `chip small earn ${owned ? 'got' : ''}` },
               owned ? 'Collected' : `Get ${outcomeLabel(quizId, outcome)} in ${PERSONA_BY_ID[quizId].title}`));
         })),
@@ -471,15 +474,18 @@ export function openPlay(tab?: PlayTab) {
       }),
       ...quizzes.map((q) => {
         const theme = THEMES.find((t) => t.id === q.theme)!;
-        // A quiz with no furniture or material prize may award a garment, such as an umbrella.
-        const wear = !q.rewardItem && !q.rewardMaterial ? prizeGarments('quiz', q.id)[0] : undefined;
-        const got = q.rewardItem ? p.collection.includes(q.rewardItem) : q.rewardMaterial ? p.materials.includes(q.rewardMaterial) : wear ? (p.wardrobe ?? []).includes(wear.id) : false;
-        const prize = q.rewardItem ? FURNITURE[q.rewardItem]?.name : q.rewardMaterial ? MATERIALS[q.rewardMaterial]?.name : wear?.name ?? '';
+        const prizeRow = (name: string, owned: boolean, thumb?: HTMLElement | null) =>
+          h('div', { class: 'row tight' }, thumb, h('small', null, owned ? `${name} collected` : `${name} for a perfect score`));
+        const prizes = [
+          q.rewardItem ? prizeRow(FURNITURE[q.rewardItem].name, p.collection.includes(q.rewardItem), rewardThumb(q.rewardItem)) : null,
+          q.rewardMaterial ? prizeRow(MATERIALS[q.rewardMaterial].name, p.materials.includes(q.rewardMaterial), rewardThumb(undefined, q.rewardMaterial)) : null,
+          ...prizeGarments('quiz', q.id).map(garment => prizeRow(garment.name, !!p.wardrobe?.includes(garment.id))),
+        ].filter(row => row !== null);
         return { id: q.id, el: h('div', { class: 'play-card', style: { '--theme': theme.colour } as any },
           kindRow(q.id, `Quiz · ${q.questionCount} questions`),
           h('h3', null, q.title),
           h('p', null, q.blurb),
-          h('div', { class: 'row between' }, h('div', { class: 'row tight' }, rewardThumb(q.rewardItem ?? wear?.id, q.rewardMaterial), h('small', null, prize ? (got ? `${prize} collected` : `${prize} to win`) : 'Pebbles for every score')),
+          h('div', { class: 'row between wrap' }, prizes.length ? h('div', { class: 'stack' }, ...prizes) : h('small', null, 'Pebbles for every score'),
             btn('Start', () => { m.close(); openQuiz(q); }, 'primary'))) };
       }),
     ];

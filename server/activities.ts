@@ -121,12 +121,12 @@ function resultEarns(traits: Record<string, string>, kind: 'persona' | 'combinat
 
 /** Everything the player's current results entitle them to, compared with what they own (the
  *  collection includes placed furniture). Personality and combination keepsakes follow the latest
- *  results both ways. A perfect latest trivia run earns that quiz's furniture and garment prizes,
+ *  results both ways. A perfect latest trivia run earns that quiz's prizes,
  *  which are never taken back. Minigame bests aren't stored, so their prizes can't be checked. */
-export function rewardChanges(user: UserData): { earned: LostKeepsakes; lost: LostKeepsakes } {
+export function rewardChanges(user: UserData): { earned: LostKeepsakes & { materials: string[] }; lost: LostKeepsakes } {
   const traits = user.traits ?? {};
   const owned = { items: user.collection, garments: user.wardrobe ?? [], finishes: user.finishes ?? [] };
-  const earned: LostKeepsakes = { items: [], garments: [], finishes: [] };
+  const earned = { items: [] as string[], garments: [] as string[], finishes: [] as string[], materials: [] as string[] };
   const lost: LostKeepsakes = { items: [], garments: [], finishes: [] };
   const settle = (k: keyof LostKeepsakes, id: string, due: boolean) => {
     if (due && !owned[k].includes(id)) earned[k].push(id);
@@ -145,6 +145,7 @@ export function rewardChanges(user: UserData): { earned: LostKeepsakes; lost: Lo
     const quiz = QUIZ_BY_ID[quizId];
     if (!quiz || r.score < r.questionCount) continue;
     if (quiz.rewardItem && !owned.items.includes(quiz.rewardItem)) earned.items.push(quiz.rewardItem);
+    if (quiz.rewardMaterial && !user.materials.includes(quiz.rewardMaterial)) earned.materials.push(quiz.rewardMaterial);
     for (const g of prizeGarments('quiz', quizId)) if (!owned.garments.includes(g.id)) earned.garments.push(g.id);
   }
   return { earned, lost };

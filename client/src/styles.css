@@ -292,6 +292,8 @@ textarea { resize: none; }
 .finish-options { display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; }
 .item-toolbar .finish-options { position: absolute; top: 100%; left: 0; background: var(--panel); border-radius: 12px; }
 .finish-options [aria-pressed="true"] { outline: 2px solid var(--sage-dark); }
+.finish-help { flex-basis: 100%; }
+.finish-surface { margin-inline-start: 4px; font-weight: normal; }
 .finish-sample { display: inline-block; width: 1em; height: 1em; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
 .toolbar-name { font-weight: 800; padding: 0 6px; font-size: 0.9rem; }
 .placing-hint { position: absolute; left: 50%; top: 80px; transform: translate(-50%, -20px); opacity: 0; pointer-events: none; display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 14px; transition: all .2s; }

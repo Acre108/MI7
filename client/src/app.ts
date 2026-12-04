@@ -50,6 +50,10 @@ export const app = {
     return Promise.resolve(false);
   },
 
+  async goToOrHome(roomId: string) {
+    return await this.goTo(roomId) || await this.goHome();
+  },
+
   async decorate(piece?: FurnitureDef) {
     const fitsHere = state.isOwner && state.shape && (!piece || allowedHere(state.shape, piece));
     if (!fitsHere && !(await this.goHome())) return;

@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { FURNITURE_LIST, MATERIALS } from '../shared/catalogue';
-import { findPath } from '../shared/pathfinding';
+import { findPath, reachableFloor } from '../shared/pathfinding';
 import { blockedTiles, checkFloor, checkWall, onFixture, wallFixtures } from '../shared/placement';
 import { windowDef } from '../shared/windows';
 import { lanternHouseShape } from '../shared/lanternHouse';
@@ -64,9 +64,10 @@ for (const [id, makeLayout] of SEEDED) {
     const blocked = blockedTiles(shape, layout);
     const door: [number, number] = [shape.door.x, shape.door.z];
     assert.ok(isFloorTile(shape, ...door) && !blocked.has(door.join(',')), `${id}: the door tile is open floor`);
+    const reachable = reachableFloor(shape, blocked, door);
     for (let z = 0; z < shape.depth; z++) for (let x = 0; x < shape.width; x++) {
       if (!isFloorTile(shape, x, z) || blocked.has(`${x},${z}`) || (x === door[0] && z === door[1])) continue;
-      assert.ok(findPath(shape, blocked, door, [x, z]), `${id}: tile ${x},${z} is reachable from the door`);
+      assert.ok(reachable.has(`${x},${z}`), `${id}: tile ${x},${z} is reachable from the door`);
     }
     if (doorFor(shape, 'balcony')) {
       const out: [number, number] = [doorFor(shape, 'balcony')!.x, doorFor(shape, 'balcony')!.z];

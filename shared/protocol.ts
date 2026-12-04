@@ -212,6 +212,7 @@ export type ServerEvent =
   | { t: 'presence.join'; occupant: Occupant }
   | { t: 'presence.leave'; userId: string }
   | { t: 'avatar.move'; userId: string; from: [number, number]; path: [number, number][]; start: number; sit?: { y: number; facing: number } }
+  | { t: 'avatar.position'; occupant: Occupant }
   | { t: 'avatar.emote'; userId: string; kind: 'wave' | 'dance' | 'stand' }
   | { t: 'avatar.look'; userId: string; avatar: AvatarLook }
   | { t: 'avatar.traits'; userId: string; traits: Record<string, string>; avatarShape: AvatarShape | null }

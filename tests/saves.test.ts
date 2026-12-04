@@ -124,7 +124,7 @@ test('an old save signs in with everything it had, plus the keepsakes its result
   for (const id of due.items) assert.ok(d.collection.includes(id) && d.inventory[id] === 1, `earned ${id}`);
   for (const id of due.garments) assert.ok(d.wardrobe?.includes(id), `earned ${id}`);
   for (const id of due.finishes) assert.ok(d.finishes?.includes(id), `earned ${id}`);
-  assert.deepEqual(rewardChanges(d), { earned: { items: [], garments: [], finishes: [] }, lost: { items: [], garments: [], finishes: [] } },
+  assert.deepEqual(rewardChanges(d), { earned: { items: [], garments: [], finishes: [], materials: [] }, lost: { items: [], garments: [], finishes: [] } },
     'nothing is left to settle');
   assert.deepEqual(store.userById('old')!.data, d, 'and it was saved');
 
@@ -174,7 +174,18 @@ test('signing in hands out rewards added since a result, and takes back ones it 
 
   // A trivia run that wasn't perfect earns no prize.
   const near = testUser(0, { triviaResults: { [trivia.id]: { score: 3, questionCount: 4, completedAt: 0 } } });
-  assert.deepEqual(rewardChanges(near).earned, { items: [], garments: [], finishes: [] });
+  assert.deepEqual(rewardChanges(near).earned, { items: [], garments: [], finishes: [], materials: [] });
+}));
+
+test('a perfect Design Eye save restores Terrazzo and persists it across sign-ins', withGame((store, game) => {
+  const first = signIn(game, store, 'designer', testUser(0, {
+    playSeen: {},
+    triviaResults: { design: { score: 8, questionCount: 8, completedAt: 1 } },
+  }));
+  assert.deepEqual(first.client.user.data.materials, ['terrazzo']);
+  assert.deepEqual(store.userById('designer')!.data.materials, ['terrazzo']);
+  first.ws.emit('close');
+  assert.deepEqual(signIn(game, store, 'designer').client.user.data.materials, ['terrazzo']);
 }));
 
 test('homes saved before addresses get their own, oldest first, and balconies take their home\'s', async () => {

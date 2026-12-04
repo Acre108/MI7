@@ -8,6 +8,7 @@ import { net } from '../net';
 import { drawPostcard } from '../render/pinboard';
 import { state } from '../state';
 import { btn, h, icon, modal, toast } from './dom';
+import { openReport } from './report';
 
 const localTime = (at: number) => new Date(at).toLocaleString(undefined, { weekday: 'short', hour: '2-digit', minute: '2-digit' });
 
@@ -64,8 +65,7 @@ export function openPinboard(uid: string) {
           try { await net.request('post.unpin', { id: note.id, uid }); reading = null; toast('Taken down. The letter is still in your post if you kept it.'); }
           catch (e) { toast((e as Error).message, 'warn'); }
         }, 'ghost') : null,
-        note.senderId && note.senderId !== state.you ? btn([icon('flag', 16), 'Report'], async () => {
-          const { openReport } = await import('./hud');
+        note.senderId && note.senderId !== state.you ? btn([icon('flag', 16), 'Report'], () => {
           openReport(note.senderId!, note.from, { id: note.id.slice(0, 20), userId: note.senderId!, name: note.from, text: `${note.subject}: ${note.lines.join(' ')}`.slice(0, 280), ts: note.sentAt });
         }, 'ghost small') : null,
       )));

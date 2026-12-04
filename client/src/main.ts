@@ -23,8 +23,7 @@ import { buildHud } from './ui/hud';
 import { installDebugMenu } from './ui/debugMenu';
 import { showLogin } from './ui/login';
 import { showReward } from './ui/panels';
-import { openReversi } from './games/reversi';
-import { openGo } from './games/go';
+import { GAME_LAUNCHERS } from './games/registry';
 
 const root = document.getElementById('app')!;
 const TOKEN_KEY = 'pc.token';
@@ -80,6 +79,10 @@ function handle(ev: ServerEvent) {
     case 'presence.leave':
       state.occupants.delete(ev.userId);
       state.emit('leave', ev.userId);
+      break;
+    case 'avatar.position':
+      state.occupants.set(ev.occupant.userId, ev.occupant);
+      app.world?.addAvatar(ev.occupant, app.serverOffset);
       break;
     case 'avatar.move': {
       const o = state.occupants.get(ev.userId);
@@ -206,8 +209,8 @@ async function connect(token: string) {
     net.request('go.resume', {}).catch(() => null),
   ]);
   const resume = reversiRoom ?? goRoom;
-  await app.goTo(resume?.roomId ?? state.room?.id ?? state.profile!.apartmentId) || await app.goHome();
-  if (resume && state.room?.id === resume.roomId) void (goRoom ? openGo(resume.tableId) : openReversi(resume.tableId));
+  await app.goToOrHome(resume?.roomId ?? state.room?.id ?? state.profile!.apartmentId);
+  if (resume && state.room?.id === resume.roomId) GAME_LAUNCHERS[reversiRoom ? 'reversi' : 'go'](resume.tableId);
   if (state.profile?.isNew) {
     let prompted = false;
     openAvatarEditor(true, () => {
@@ -254,7 +257,11 @@ net.onStatus = (s) => {
   if (s === 'reconnecting') toast('Connection lost — reconnecting…', 'warn');
   // The server rejected the saved sign-in mid-session (e.g. signed out elsewhere).
   if (s === 'unauthorised' && signedIn) { setToken(null); location.reload(); }
-  if (s === 'open' && started && state.room) app.goTo(state.room.id);
+  if (s === 'open' && started && state.room) {
+    if (state.editingLocation && app.ctrl.canUndo) toast('The connection dropped. Your unsaved location edits were lost.', 'warn');
+    state.editingLocation = false;
+    void app.goToOrHome(state.room.id);
+  }
   if (s === 'replaced') {
     document.body.append(h('div', { class: 'modal-back' }, h('div', { class: 'modal' }, h('h2', null, 'Signed in elsewhere'),
       h('p', null, 'You opened Pebble Court in another tab or device.'), h('button', { class: 'btn primary', onclick: () => location.reload() }, 'Use it here'))));

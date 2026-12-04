@@ -88,14 +88,14 @@ export function openAvatarEditor(firstTime = false, onClose?: () => void) {
       },
     }, g.name);
   };
-  const fabricFinishes =FINISH_LIST.filter(f => state.profile!.finishes?.includes(f.id) && f.roles.includes('fabric'));
+  const fabricFinishes = FINISH_LIST.filter(f => state.profile!.finishes?.includes(f.id) && f.roles.includes('fabric'));
   const slotFinish = (slot: typeof GARMENT_FINISH_SLOTS[number], label: string) => {
-    if (!look[slot] || !fabricFinishes.length) return [];
+    if (!look[slot]) return [];
     const key = `${slot}Finish` as const;
     return [finishPicker(`${label} finish`, fabricFinishes, look[key], id => {
       if (id === null) delete look[key]; else look[key] = id;
       refresh();
-    })!];
+    }, ['fabric'])];
   };
   const optionalGarment = (slot: 'neck' | 'hat' | 'feet' | 'outfit', label: string) => h('button', {
     class: `chip-btn ${look[slot] ? '' : 'on'}`,

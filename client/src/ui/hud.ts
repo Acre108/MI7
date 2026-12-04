@@ -3,10 +3,11 @@
 
 import { PET_LIMIT, PETS } from '../../../shared/pets';
 import { FINISH_LIST, fitsFurniture } from '../../../shared/finishes';
-import { finishPicker } from './finishPicker';
+import { finishPicker, furnitureFinishRoles } from './finishPicker';
 import { FURNITURE, FURNITURE_LIST, MATERIALS_LIST } from '../../../shared/catalogue';
 import { CHAT_MAX, KICK_BAN_MINUTES } from '../../../shared/protocol';
 import type { Access, ChatMessage, DoorTo } from '../../../shared/types';
+import { openReport } from './report';
 import { app } from '../app';
 import { isMuted, onAudioSettings, settings, sfx, updateSettings, type WeatherDetail } from '../audio';
 import { areaAt, COURT_ID } from '../../../shared/rooms';
@@ -199,7 +200,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     refreshSnowman();
     refreshBoardSeat();
     refreshBuilding();
-    editBtn.style.display = state.isOwner ? '' : 'none';
+    refreshEditButton();
   };
 
   // ---------------------------------------------------------------- top right: pebbles + account
@@ -258,7 +259,12 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   });
 
   // ---------------------------------------------------------------- dock
-  const editBtn = btn([icon('brush'), h('span', null, 'Decorate')], () => state.setMode(state.mode === 'edit' ? 'walk' : 'edit'), 'dock-btn accent');
+  const editLabel = h('span', null, 'Decorate');
+  const editBtn = btn([icon('brush'), editLabel], () => state.setMode(state.mode === 'edit' ? 'walk' : 'edit'), 'dock-btn accent');
+  const refreshEditButton = () => {
+    editBtn.style.display = state.canDecorate ? '' : 'none';
+    editLabel.textContent = state.editingLocation ? (state.mode === 'edit' ? 'Preview draft' : 'Edit draft') : 'Decorate';
+  };
   const playBadge = h('span', { class: 'badge' });
   const dock = h('nav', { class: 'dock', 'aria-label': 'Main' },
     btn([icon('home'), h('span', null, 'Home')], () => { if (state.room?.id !== state.profile?.apartmentId) app.goHome(); else app.world.resetPan(); }, 'dock-btn'),
@@ -440,7 +446,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
           finally { savingLocation = false; renderDrawer(); }
         }, 'small primary', { disabled: savingLocation }) : btn([icon('check', 18), 'Done'], () => state.setMode('walk'), 'small primary')),
       tabs, ...(!shape?.outdoor && !location ? [btn('Pixel Paint', () => openPixelPaint(), 'small ghost')] : []), h('div', { class: 'drawer-body' }, body),
-      h('div', { class: 'hint' }, location ? 'Furniture and materials come from the project catalogue. Save to publish the draft.' : drawerTab === 'pets' ? `Choose a pet, then click an open floor tile for its home. Up to ${PET_LIMIT} pets can live here.` : 'Click an item to place it. Click placed items to move, turn or store them. Small things can stand on tables.'),
+      h('div', { class: 'hint' }, location ? 'Preview draft lets you walk around and try the furniture. Save to project publishes your changes.' : drawerTab === 'pets' ? `Choose a pet, then click an open floor tile for its home. Up to ${PET_LIMIT} pets can live here.` : 'Click an item to place it. Click placed items to move, turn or store them. Small things can stand on tables.'),
     );
     if (drawerTab !== 'items' || location) stopDrawerThumbnails = observeThumbnails(drawer.querySelector<HTMLElement>('.drawer-body')!);
   }
@@ -465,7 +471,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
         btn([icon('move', 18), 'Move'], () => c.startMoving(), 'small'),
         c.selected.wall ? null : btn([icon('turn', 18), 'Turn'], () => c.rotate(), 'small', { title: 'R' }),
         !state.editingLocation && it && Object.values<string>(ART_DISPLAY).includes(it.def) ? btn('Choose artwork', () => openPixelPaint(it.uid), 'small') : null,
-        it && def ? finishPicker('Finish', FINISH_LIST.filter(f => state.profile!.finishes?.includes(f.id) && fitsFurniture(f, def)), it.finish, id => c.applyFinish(id)) : null,
+        it && def ? finishPicker('Finishes', FINISH_LIST.filter(f => state.profile!.finishes?.includes(f.id) && fitsFurniture(f, def)), it.finish, id => c.applyFinish(id), furnitureFinishRoles(def)) : null,
         btn([icon('box', 18), state.editingLocation ? 'Remove' : 'Store'], () => c.pickupSelected(), 'small warn', { title: 'Delete' })].filter((x): x is HTMLElement => !!x));
       toolbar.classList.add('show');
     } else toolbar.classList.remove('show');
@@ -476,6 +482,7 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
   state.on('mode', (m) => {
     document.body.classList.toggle('editing', m === 'edit');
     editBtn.classList.toggle('on', m === 'edit');
+    refreshEditButton();
     renderDrawer();
     renderToolbar();
   });
@@ -650,28 +657,6 @@ function traitList(traits: Record<string, string>): Node {
   if (!shown.length) return document.createTextNode('');
   return h('div', { class: 'trait-list' }, ...shown.map((q) => h('div', { class: 'trait-chip', style: { '--theme': q.colour } as any, title: q.outcomes[traits[q.id]]?.blurb ?? '' },
     h('small', null, q.title), h('b', null, outcomeLabel(q.id, traits[q.id])))));
-}
-
-export function openReport(userId: string, name: string, message?: ChatMessage) {
-  const reasons = ['Rude or hurtful', 'Spam', 'Inappropriate name or content', 'Something else'];
-  let reason = reasons[0];
-  const details = h('textarea', { maxLength: 300, rows: 3, placeholder: 'Anything else we should know? (optional)' }) as HTMLTextAreaElement;
-  const body = h('div', { class: 'stack' },
-    message ? h('blockquote', { class: 'quote' }, `“${message.text}”`) : null,
-    h('div', { class: 'row wrap' }, ...reasons.map((r) => {
-      const b = h('button', { class: `chip-btn ${r === reason ? 'on' : ''}`, onclick: () => { reason = r; body.querySelectorAll('.chip-btn').forEach((c) => c.classList.toggle('on', c.textContent === r)); } }, r);
-      return b;
-    })),
-    details,
-  );
-  const m = modal(`Report ${name}`, body);
-  body.append(h('div', { class: 'row end' }, btn('Cancel', () => m.close(), 'ghost'), btn('Send report', async () => {
-    try {
-      await net.request('safety.report', { userId, reason, messageId: message?.id, text: [message?.text, details.value].filter(Boolean).join(' | ') });
-      m.close();
-      toast('Thanks — your report has been sent. You can also mute or block them.', 'good');
-    } catch (e) { toast((e as Error).message, 'warn'); }
-  }, 'primary')));
 }
 
 /** Sound effects and weather ambience, each on/off with a volume, plus how much weather to draw. */

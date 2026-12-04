@@ -747,9 +747,11 @@ export class RegionMap {
   private last = performance.now();
   private ray = new THREE.Raycaster();
   private still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private resizeObserver: ResizeObserver;
+  private conditionsTimer?: ReturnType<typeof setInterval>;
   /** Runs after each frame, so labels can follow the map. */
   onFrame: (() => void) | null = null;
-  /** The block's season, weather and time of day, read every frame. Whoever opens the map
+  /** The block's season, weather and time of day. Whoever opens the map
    *  sets it (in the game, from the live weather view); without it the map shows the real
    *  season and time under a clear sky. */
   conditions: (() => MapConditions) | null = null;
@@ -799,8 +801,18 @@ export class RegionMap {
     this.ring.visible = false;
     this.scene.add(this.ring);
 
+    this.resizeObserver = new ResizeObserver(() => {
+      this.resize();
+      this.requestDraw();
+    });
+    this.resizeObserver.observe(container);
+    if (this.still) {
+      // Keep live lighting and weather current without drawing at display refresh rate.
+      this.conditionsTimer = setInterval(this.requestDraw, 1000);
+    }
+    document.addEventListener('visibilitychange', this.requestDraw);
     this.resize();
-    this.loop();
+    this.requestDraw();
   }
 
   /** Map point → position in the container, in CSS pixels. */
@@ -818,6 +830,7 @@ export class RegionMap {
   }
 
   select(id: string | null) {
+    this.requestDraw();
     const s = id ? SETTLEMENTS.find((p) => p.id === id) : null;
     this.ring.visible = !!s;
     if (!s) { this.selectedAt = null; return; }
@@ -829,12 +842,16 @@ export class RegionMap {
     if (this.zoomTarget > 1.05) this.targetGoal.set(s.at[0], 0, s.at[1]);
   }
 
-  rotate(dir: 1 | -1) { this.azTarget += (dir * Math.PI) / 2; }
+  rotate(dir: 1 | -1) {
+    this.azTarget += (dir * Math.PI) / 2;
+    this.requestDraw();
+  }
 
   zoomBy(f: number) {
     this.zoomTarget = THREE.MathUtils.clamp(this.zoomTarget * f, 1, 2.8);
     if (this.zoomTarget <= 1.001) this.targetGoal.set(W / 2, 0, D / 2);
     else if (this.selectedAt && f > 1 && this.zoom < 1.05) this.targetGoal.set(this.selectedAt.x, 0, this.selectedAt.z);
+    this.requestDraw();
   }
 
   /** Pan by a screen-space drag, in CSS pixels. */
@@ -846,9 +863,10 @@ export class RegionMap {
     this.targetGoal.addScaledVector(right, -dx * perPx).addScaledVector(fwd, dy * perPx / Math.sin(ELEVATION));
     this.targetGoal.x = THREE.MathUtils.clamp(this.targetGoal.x, 0, W);
     this.targetGoal.z = THREE.MathUtils.clamp(this.targetGoal.z, 0, D);
+    this.requestDraw();
   }
 
-  resize() {
+  private resize() {
     const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
     this.renderer.setSize(w, h, false);
     this.renderer.domElement.style.width = '100%';
@@ -879,8 +897,13 @@ export class RegionMap {
     this.camera.updateProjectionMatrix();
   }
 
+  private requestDraw = () => {
+    if (!this.raf && !document.hidden) this.raf = requestAnimationFrame(this.loop);
+  };
+
   private loop = () => {
-    this.raf = requestAnimationFrame(this.loop);
+    this.raf = 0;
+    if (!this.still) this.raf = requestAnimationFrame(this.loop);
     if (document.hidden) return;
     const now = performance.now(), dt = Math.min(0.1, (now - this.last) / 1000);
     this.last = now;
@@ -888,9 +911,6 @@ export class RegionMap {
     this.az += (this.azTarget - this.az) * k;
     this.zoom += (this.zoomTarget - this.zoom) * k;
     this.target.lerp(this.targetGoal, k);
-    const w = this.container.clientWidth, h = this.container.clientHeight;
-    const size = this.renderer.getSize(new THREE.Vector2());
-    if (size.x !== w || size.y !== h) this.resize();
     if (!this.still) {
       const t = now / 1000;
       this.boats.position.y = Math.sin(t * 1.4) * 0.025;
@@ -930,6 +950,9 @@ export class RegionMap {
 
   dispose() {
     cancelAnimationFrame(this.raf);
+    this.resizeObserver.disconnect();
+    clearInterval(this.conditionsTimer);
+    document.removeEventListener('visibilitychange', this.requestDraw);
     this.scene.traverse((o) => { if (o instanceof THREE.Mesh) o.geometry.dispose(); });
     this.renderer.dispose();
     this.renderer.domElement.remove();

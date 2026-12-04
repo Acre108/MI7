@@ -34,6 +34,7 @@ import type { WeatherFx } from '../../../shared/weather';
 import { facadeTexture, groundTexture } from './textures';
 import { outdoorMaterial } from './weather';
 import { BackdropWeather } from './backdropWeather';
+import { makeGrazer, updateGrazers, type Grazer } from './grazers';
 import { GROUND_TINT, paletteTone, styleKey } from './style';
 import { AvatarModel } from './avatar';
 import { passerbyLook } from './ambientPeople';
@@ -387,7 +388,6 @@ const COMPOSITE_FRAG = /* glsl */`
 interface Mover { obj: THREE.Object3D; x: number; z: number; dir: number; speed: number; wait: number; span: number; lanes: number[] }
 /** An animal wandering its field on a map: where it is and where it's heading (in the map's
  *  frame), how fast it ambles, how long it'll graze before moving on, and the patch it keeps to. */
-interface Grazer { obj: THREE.Object3D; x: number; z: number; tx: number; tz: number; heading: number; speed: number; wait: number; roam: { x0: number; x1: number; z0: number; z1: number } }
 
 // ---------------------------------------------------------------- the backdrop
 
@@ -843,10 +843,7 @@ export class Backdrop {
       obj.rotation.y = heading;
       yard.add(obj);
       const speed = t.kind === 'horse' ? 0.35 : t.kind === 'cow' ? 0.18 : 0.24;
-      // Room to turn round in: keep its middle half a body in from the edge of its patch.
-      const m = len / 2 + 0.1;
-      this.grazers.push({ obj, x, z, tx: x, tz: z, heading, speed, wait: 2 + Math.random() * 10,
-        roam: { x0: roam.x0 + m, x1: roam.x1 - m, z0: roam.z0 + m, z1: roam.z1 - m } });
+      this.grazers.push(makeGrazer(obj, roam, len, speed));
       return true;
     };
     const yardThing = (t: GreenThing, n: number) => {
@@ -1369,6 +1366,9 @@ export class Backdrop {
     }
     // Behind a garden they walk the back lane, on the map's lane.
     if (garden) this.streetY = MAP_LANE_Y;
+    this.buildLife(def, bands, { place: map.place, building: spot.house.index, bay: 0 });
+  }
+
   /** A street flat's balcony in Pebble Court's block, as a spot on the block map
    *  (shared/blockMap.ts, docs/plan-place-maps.md §11): both rows of blocks round it, the tram
    *  street between them, the quay and the harbour, the side streets and the inland street.
@@ -1625,9 +1625,6 @@ export class Backdrop {
     // What passes: trams on the tram street, boats off the quay, fewer people elsewhere.
     const facing = bands.some((b) => b.use === 'road') ? def : bands.some((b) => b.use === 'sea') ? BACKDROPS.roof : { ...def, life: { walkers: 0.5, vehicle: null } };
     this.buildLife(facing, bands, a);
-  }
-
-    this.buildLife(def, bands, { place: map.place, building: spot.house.index, bay: 0 });
   }
 
   /** The whole of a place's map, sharp and uncut, in daylight, for looking round it (the
@@ -2563,32 +2560,7 @@ export class Backdrop {
    *  of the others in it, turning to face the way they go. They lie still after dark (`resting`).
    *  The map explorer calls this too, so its fields move. */
   graze(dt: number, resting = false) {
-    for (const g of this.grazers) {
-      if (g.wait > 0) { g.wait -= dt; continue; }
-      if (resting) continue;
-      const dx = g.tx - g.x, dz = g.tz - g.z, d = Math.hypot(dx, dz);
-      if (d < 0.05) {
-        g.wait = 4 + Math.random() * 12;
-        const { x0, x1, z0, z1 } = g.roam;
-        for (let k = 0; k < 6; k++) {
-          const nx = x1 > x0 ? Math.min(x1, Math.max(x0, g.x + (Math.random() * 2 - 1) * 4)) : (x0 + x1) / 2;
-          const nz = z1 > z0 ? Math.min(z1, Math.max(z0, g.z + (Math.random() * 2 - 1) * 4)) : (z0 + z1) / 2;
-          const crowded = this.grazers.some((o) => o !== g && o.roam === g.roam && (Math.hypot(o.x - nx, o.z - nz) < 2.2 || Math.hypot(o.tx - nx, o.tz - nz) < 2.2));
-          if (!crowded || k === 5) { g.tx = crowded ? g.x : nx; g.tz = crowded ? g.z : nz; break; }
-        }
-        continue;
-      }
-      // Turn first, then walk on as it comes round.
-      const want = Math.atan2(-dz, dx);
-      const turn = Math.atan2(Math.sin(want - g.heading), Math.cos(want - g.heading));
-      g.heading += turn * Math.min(1, dt * 2.5);
-      if (Math.abs(turn) < 0.6) {
-        const step = Math.min(d, g.speed * dt);
-        g.x += (dx / d) * step; g.z += (dz / d) * step;
-      }
-      g.obj.position.set(g.x, 0, g.z);
-      g.obj.rotation.y = g.heading;
-    }
+    updateGrazers(this.grazers, dt, resting);
   }
 
   /** Hold the walkers' pose between backdrop redraws so the blurred colour and the sharp

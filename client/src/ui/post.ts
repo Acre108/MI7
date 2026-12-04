@@ -7,10 +7,12 @@ import {
   type Letter, type PostcardId,
 } from '../../../shared/post';
 import { app } from '../app';
+import { GAME_LAUNCHERS } from '../games/registry';
 import { net } from '../net';
 import { state } from '../state';
 import { btn, confirmBox, h, icon, modal, timeAgo, toast } from './dom';
 import { myPinboards, postcardPicture } from './pinboard';
+import { openReport } from './report';
 
 let open: { close(): void; write(to?: string, subject?: string): void } | null = null;
 
@@ -86,18 +88,16 @@ export async function openPost() {
       h('div', { class: 'row wrap' },
         btn('Back to your post', list),
         sender ? btn('Reply', () => compose(sender.name, reply(letter.subject)), 'primary') : null,
-        about?.kind === 'werewolf' ? btn('Open the game', async () => {
+        about?.kind === 'werewolf' ? btn('Open the game', () => {
           m.close();
-          const { openWerewolf } = await import('../games/werewolf');
-          void openWerewolf(about.id);
+          GAME_LAUNCHERS.werewolf(about.id);
         }, 'primary') : null,
         pinned ? h('span', { class: 'post-meta' }, 'On your pinboard') : btn([icon('pin', 16), 'Pin to your pinboard'], () => void pin()),
         btn('Throw away', async () => {
           try { await throwAway(letter); list(); } catch (e) { toast((e as Error).message, 'warn'); }
         }, 'ghost')),
       sender ? h('div', { class: 'row wrap' },
-        btn([icon('flag', 16), 'Report'], async () => {
-          const { openReport } = await import('./hud');
+        btn([icon('flag', 16), 'Report'], () => {
           openReport(sender.id, sender.name, { id: letter.id.slice(0, 20), userId: sender.id, name: sender.name, text: `${letter.subject}: ${lines.join(' ')}`.slice(0, 280), ts: letter.sentAt });
         }, 'ghost small'),
         state.blocked.has(sender.id) ? null : btn('Block', () => confirmBox(`Block ${sender.name}? Neither of you can send the other post, see each other’s chat or visit each other’s home. This letter goes in the bin.`, 'Block', async () => {

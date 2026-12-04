@@ -10,11 +10,11 @@ import { net } from '../net';
 import { setGameNight } from '../render/daylight';
 import { state } from '../state';
 import { h } from '../ui/dom';
-import { openWerewolf } from './werewolf';
+import { GAME_LAUNCHERS } from './registry';
 
 export function werewolfStage(overlay: HTMLElement): HTMLElement {
   let view: WerewolfView | null = null;
-  const chip = h('button', { class: 'chip-btn small room-link ww-chip', type: 'button', hidden: true, onclick: () => void openWerewolf(view?.id) });
+  const chip = h('button', { class: 'chip-btn small room-link ww-chip', type: 'button', hidden: true, onclick: () => GAME_LAUNCHERS.werewolf(view?.id) });
   const tags = new Map<string, HTMLElement>();
 
   const label = (v: WerewolfView) => {
