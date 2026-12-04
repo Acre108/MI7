@@ -4,7 +4,7 @@
 //                 ├─ expiry: no action by `expiresAt` + grace ─→ released by the sweep, unpaid
 //                 └─ abandonment: the player starts again or disconnects ─→ released, unpaid
 //
-// Settling marks the session done before paying, so finishing twice can only pay once.
+// A session is retired after its synchronous payout succeeds.
 
 import { randomUUID } from 'node:crypto';
 import type { Requests } from '../../shared/protocol';
@@ -27,7 +27,7 @@ export interface GameSession {
 export interface Player {
   userId: string;
   data: UserData;
-  save(): void;
+  save(data?: UserData): void;
 }
 
 export type GameHandler<O extends keyof Requests> = (player: Player, params: Requests[O][0], now?: number) => Requests[O][1];
@@ -59,9 +59,10 @@ export class SessionStore<S extends GameSession> {
   /** Finish a session and pay out exactly once. */
   settle(s: S, pay: () => Reward): Reward {
     if (s.done) throw new Error('That game has finished');
+    const reward = pay();
     s.done = true;
     this.sessions.delete(s.id);
-    return pay();
+    return reward;
   }
 
   /** Release sessions whose deadline (plus grace) has passed without a word from the player. */

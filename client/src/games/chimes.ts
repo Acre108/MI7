@@ -20,6 +20,8 @@ export async function openChimes() {
 
   let finished = false;
   let listening = true;
+  let saving = false;
+  let ending = false;
   let tune = session.tune;
   let taps: number[] = [];
   let answerTimer: ReturnType<typeof setInterval> | null = null;
@@ -32,8 +34,9 @@ export async function openChimes() {
     onclick: () => tap(i),
   }, h('span', { class: 'chime-key' }, String(i + 1))) as HTMLButtonElement);
   const row = h('div', { class: 'chimes-row', style: { gridTemplateColumns: `repeat(${R.chimes}, 1fr)` } }, ...chimes);
-  const body = h('div', { class: 'chimes' }, h('p', { class: 'muted-text' }, minigameCard(CHIMES_GAME).howTo), status, timeBar, row, stats,
-    h('div', { class: 'row end' }, btn('Finish early', () => m.close(), 'ghost small')));
+  const early = btn('Finish early', () => void endEarly(), 'ghost small');
+  const actions = h('div', { class: 'row end' }, early);
+  const body = h('div', { class: 'chimes' }, h('p', { class: 'muted-text' }, minigameCard(CHIMES_GAME).howTo), status, timeBar, row, stats, actions);
 
   const onKey = (e: KeyboardEvent) => {
     const n = Number(e.key);
@@ -44,7 +47,11 @@ export async function openChimes() {
     onClose: () => {
       document.removeEventListener('keydown', onKey);
       stopTimer();
-      if (!finished) { finished = true; net.request('chimes.end', { sessionId: session.sessionId }).then((r) => showReward(r.reward)).catch(() => {}); }
+      if (!finished) {
+        finished = true;
+        net.request('chimes.end', { sessionId: session.sessionId }).then(r => showReward(r.reward))
+          .catch(e => toast((e as Error).message, 'warn'));
+      }
     },
   });
 
@@ -66,11 +73,11 @@ export async function openChimes() {
     (timeBar.firstChild as HTMLElement).style.width = '100%';
     await wait(500);
     for (const n of tune) {
-      if (finished) return;
+      if (finished || ending) return;
       await ring(n, R.notePace * 1000 * 0.6);
       await wait(R.notePace * 1000 * 0.4);
     }
-    if (finished) return;
+    if (finished || ending) return;
     listening = false;
     row.classList.remove('listening');
     status.textContent = `Your turn: 0 of ${tune.length}`;
@@ -92,7 +99,7 @@ export async function openChimes() {
   }
 
   function tap(i: number) {
-    if (finished || listening || taps.length >= tune.length) return;
+    if (finished || ending || saving || listening || taps.length >= tune.length) return;
     taps.push(i);
     ring(i, 180);
     status.textContent = `Your turn: ${taps.length} of ${tune.length}`;
@@ -101,15 +108,21 @@ export async function openChimes() {
   }
 
   async function submit() {
-    if (finished || listening) return;
+    if (finished || listening || saving) return;
     listening = true;
+    saving = true;
     stopTimer();
     // Hand in a full-length answer: after a slip, the rest repeats the wrong note.
     const notes = taps.length ? [...taps] : [0];
     while (notes.length < tune.length) notes.push(notes[notes.length - 1] === tune[notes.length] ? (tune[notes.length] + 1) % R.chimes : notes[notes.length - 1]);
     let res;
     try { res = await net.request('chimes.play', { sessionId: session.sessionId, notes }); }
-    catch (e) { toast((e as Error).message, 'warn'); finish(); return; }
+    catch (e) {
+      retry(e, () => { listening = false; void submit(); });
+      return;
+    } finally { saving = false; }
+    if (finished) return;
+    actions.replaceChildren(early);
     (stats.querySelector('.best') as HTMLElement).textContent = `Best: ${res.best || '—'}`;
     if (res.correct && !res.done) {
       sfx.right();
@@ -125,6 +138,26 @@ export async function openChimes() {
       if (res.expected && !res.timedOut) for (const n of res.expected) { await ring(n, 220); await wait(80); }
     } else status.textContent = 'Every chime in tune!';
     finish(res.reward);
+  }
+
+  async function endEarly() {
+    if (finished || saving) return;
+    ending = true;
+    saving = true;
+    listening = true;
+    stopTimer();
+    try { finish((await net.request('chimes.end', { sessionId: session.sessionId })).reward); }
+    catch (e) { retry(e, () => void endEarly()); }
+    finally { saving = false; }
+  }
+
+  function retry(error: unknown, action: () => void) {
+    if (finished) return;
+    const message = (error as Error).message;
+    status.textContent = message;
+    actions.replaceChildren(message === 'That game has finished'
+      ? btn('Close', () => finish(), 'ghost small')
+      : btn('Try again', action, 'primary small'));
   }
 
   function finish(reward?: Reward) {

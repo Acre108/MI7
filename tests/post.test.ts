@@ -49,6 +49,10 @@ test('letters need someone real, not yourself, something written, and no block e
     await bo.ask('safety.block', { userId: 'ada' });
     await assert.rejects(bo.ask('post.send', { to: 'ada', subject: '', text: 'hi' }), /can’t send post/, 'bo blocked ada, so bo can’t write either');
     assert.deepEqual(await bo.ask('post.list', {}), [], 'letters from someone you’ve blocked stay out of sight');
+    assert.equal(game.werewolf.post.unread('bo'), 0);
+    assert.ok(bo.sent.some(event => event.t === 'post' && event.unread === 0));
+    await bo.ask('safety.unblock', { userId: 'ada' });
+    assert.equal(game.werewolf.post.unread('bo'), 1);
   } finally { game.stop(); }
 });
 

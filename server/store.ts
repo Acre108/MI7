@@ -7,7 +7,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import type { AvatarLook, GuestbookPost, RoomRecord } from '../shared/types';
 import type { Address } from '../shared/backdrops';
-import type { QuizResult } from '../shared/protocol';
+import type { QuizResult, Requests } from '../shared/protocol';
 import { CreativeStore } from './creative';
 
 type QuizComparison = Omit<Extract<QuizResult, { kind: 'personality' }>, 'title'>
@@ -29,6 +29,8 @@ export interface UserData {
   activity: Record<string, number[]>;
   /** Fewest moves in a completed Tide Pool Pairs round. */
   memoryBest?: number;
+  /** The latest Wind Chimes payout and its reply, saved together for retries. */
+  chimesReceipt?: { sessionId: string; reward: Requests['chimes.end'][1]['reward']; play?: Requests['chimes.play'][1] };
   /** When each personality quiz was last taken (quiz id → ms), for the weekly retake. */
   personaTakenAt?: Record<string, number>;
   /** When each Play card (quiz or game id) was last seen in the menu. Seeded on first connection. */

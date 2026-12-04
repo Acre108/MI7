@@ -16,6 +16,10 @@ export interface NewLetter extends Omit<Letter, 'id' | 'sentAt' | 'readAt'> { to
 
 export class PostError extends Error {}
 const DAY = 86_400_000;
+const VISIBLE_POST = `NOT EXISTS (
+  SELECT 1 FROM blocks WHERE (user_id = post.recipient AND blocked_id = post.sender)
+    OR (user_id = post.sender AND blocked_id = post.recipient)
+)`;
 
 export class PostOffice {
   constructor(private store: Store) {
@@ -68,13 +72,13 @@ export class PostOffice {
   }
 
   list(to: string): Letter[] {
-    const rows = this.store.db.prepare('SELECT id, sent_at, read_at, data FROM post WHERE recipient = ? ORDER BY sent_at DESC, rowid DESC')
+    const rows = this.store.db.prepare(`SELECT id, sent_at, read_at, data FROM post WHERE recipient = ? AND ${VISIBLE_POST} ORDER BY sent_at DESC, rowid DESC`)
       .all(to) as { id: string; sent_at: number; read_at: number | null; data: string }[];
     return rows.map(r => ({ ...JSON.parse(r.data), id: r.id, sentAt: r.sent_at, readAt: r.read_at }));
   }
 
   unread(to: string): number {
-    return (this.store.db.prepare('SELECT COUNT(*) AS n FROM post WHERE recipient = ? AND read_at IS NULL').get(to) as { n: number }).n;
+    return (this.store.db.prepare(`SELECT COUNT(*) AS n FROM post WHERE recipient = ? AND read_at IS NULL AND ${VISIBLE_POST}`).get(to) as { n: number }).n;
   }
 
   read(to: string, id: string, now: number) {

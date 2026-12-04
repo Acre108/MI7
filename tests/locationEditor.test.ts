@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -7,6 +7,28 @@ import { Game } from '../server/game';
 import { Store } from '../server/store';
 import { SHOP_COUNTER } from '../shared/shops';
 import { requests, signIn, testUser } from './helpers';
+
+test('bad location overrides keep saved layouts or use seeded defaults on a fresh database', t => {
+  const folder = mkdtempSync(join(tmpdir(), 'pebble-locations-'));
+  const store = new Store(':memory:');
+  const fresh = new Store(':memory:');
+  t.after(() => { store.db.close(); fresh.db.close(); rmSync(folder, { recursive: true, force: true }); });
+  const seed = new Game(store, undefined, folder);
+  seed.stop();
+  const common = store.room('common:marrowgate')!;
+  const original = structuredClone(common.layout);
+  common.layout.wall = 'sage-limewash';
+  store.saveRoom(common);
+  writeFileSync(join(folder, 'common--marrowgate.json'), '{');
+  writeFileSync(join(folder, 'willow-lane--building-2.json'), JSON.stringify({ floor: 'not-a-material', items: [], wallItems: [] }));
+  const logs = t.mock.method(console, 'error', () => {});
+  new Game(store, undefined, folder).stop();
+  new Game(fresh, undefined, folder).stop();
+  assert.equal(store.room(common.id)!.layout.wall, 'sage-limewash');
+  assert.deepEqual(fresh.room(common.id)!.layout, original);
+  assert.ok(fresh.room('willow-lane:building-2')!.layout.items.some(item => item.uid === SHOP_COUNTER));
+  assert.ok(logs.mock.calls.some(call => String(call.arguments[0]).includes('common--marrowgate.json')));
+});
 
 test('only Acre can draft a public location and publish its design to the project', async t => {
   const folder = mkdtempSync(join(tmpdir(), 'pebble-locations-'));

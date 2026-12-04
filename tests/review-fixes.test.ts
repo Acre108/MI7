@@ -17,6 +17,25 @@ function home(owner: string, shape = HOUSES.flat.shape.id): RoomRecord {
     name: `${owner}'s home`, shape, access: 'open', layout: emptyLayout(), createdAt: 0 };
 }
 
+test('blocking the owner during a visit sends the visitor home without a kick ban', async () => {
+  const store = new Store(':memory:');
+  const game = new Game(store);
+  try {
+    const record = home('Alma');
+    store.saveRoom(record);
+    signIn(game, store, 'Alma', testUser(0, { apartmentId: record.id }));
+    const { client, sent } = signIn(game, store, 'Bea', testUser());
+    const h = game.handlers;
+    await h['room.enter'](client, { roomId: record.id });
+    await h['safety.block'](client, { userId: 'Alma' });
+    assert.equal(client.roomId, null);
+    assert.ok(sent.some(event => event.t === 'room.closed' && event.roomId === record.id));
+    await assert.rejects(async () => h['room.enter'](client, { roomId: record.id }), /visit/);
+    await h['safety.unblock'](client, { userId: 'Alma' });
+    await h['room.enter'](client, { roomId: record.id });
+    assert.equal(client.roomId, record.id);
+  } finally { game.stop(); store.db.close(); }
+});
 test('a failed retake save leaves the result and stacked furniture intact', async t => {
   const store = new Store(':memory:');
   const game = new Game(store);

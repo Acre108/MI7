@@ -209,8 +209,9 @@ export class Game {
   private ensureCommonRoom(place: SettlementDef) {
     const id = commonRoomIdFor(place.id);
     const saved = this.store.room(id);
-    const designed = readLocationLayout(this.locationFolder, id);
+    const designed = readLocationLayout(this.locationFolder, id, commonRoomShape);
     if (saved) {
+      if (designed === null) return;
       if (designed) {
         this.store.saveRoom({ ...saved, layout: { ...designed, pets: saved.layout.pets } });
         return;
@@ -260,7 +261,8 @@ export class Game {
     // Nobody owns a shared place, so its layout and address come from the code each start:
     // a redesign reaches every server.
     const was = this.store.room(id);
-    const designed = readLocationLayout(this.locationFolder, id) ?? layout();
+    const override = readLocationLayout(this.locationFolder, id, SHAPES[id]);
+    const designed = override === null ? was?.layout ?? layout() : override ?? layout();
     if (was) {
       const fresh = { ...was, layout: { ...designed, pets: was.layout.pets }, ...(PUBLIC_ADDRESS[id] ? { address: PUBLIC_ADDRESS[id] } : {}) };
       if (JSON.stringify(fresh) !== JSON.stringify(was)) this.store.saveRoom(fresh);
@@ -374,7 +376,15 @@ export class Game {
     const out: Record<string, Handler<any>> = {};
     for (const op of GAME_OPS) {
       out[op] = (c, params) => {
-        const player: Player = { userId: c.user.id, data: c.user.data, save: () => this.saveUser(c) };
+        const player: Player = {
+          userId: c.user.id,
+          data: c.user.data,
+          save: (data = c.user.data) => {
+            this.store.saveUserData(c.user.id, data);
+            c.user.data = data;
+            this.send(c, { t: 'profile', profile: toProfile(c.user) });
+          },
+        };
         try { return (GAME_HANDLERS[op] as (p: Player, params: unknown) => unknown)(player, params); }
         catch (e) { return err((e as Error).message); }
       };
@@ -818,7 +828,9 @@ export class Game {
   private visitError(c: Client, record: RoomRecord, blockedBy?: Set<string>, friends?: Set<string>): string | null {
     const r = this.gateRecord(record);
     if (r.ownerId === c.user.id) return null;
-    if (r.ownerId && (blockedBy ? blockedBy.has(r.ownerId) : this.store.blocked(r.ownerId).includes(c.user.id))) return 'You can’t visit this home';
+    if (r.ownerId && (c.blocked.has(r.ownerId) || (blockedBy ? blockedBy.has(r.ownerId) : this.store.blocked(r.ownerId).includes(c.user.id)))) {
+      return 'You can’t visit this home';
+    }
     // Being asked to leave a home or its balcony keeps you out of both for a while.
     const ban = this.bans.get(`${r.id}:${c.user.id}`) ?? 0;
     if (ban > Date.now()) return 'You were asked to leave. Try again a bit later.';
@@ -1803,8 +1815,7 @@ export class Game {
       return { ok: true as const };
     },
     'werewolf.messages': (c, { id, channel }) => this.werewolf.messages(this.werewolfGame(id).id, c.user.id, channel),
-    // Letters from someone you've blocked stay out of sight.
-    'post.list': c => this.werewolf.post.list(c.user.id).filter(l => !l.sender || !c.blocked.has(l.sender.id)),
+    'post.list': c => this.werewolf.post.list(c.user.id),
     'post.read': (c, { id }) => {
       this.werewolf.post.read(c.user.id, String(id), Date.now());
       return { unread: this.werewolf.post.unread(c.user.id) };
@@ -1994,12 +2005,24 @@ export class Game {
       const target = this.clients.get(id);
       const room = target?.roomId ? this.rooms.get(target.roomId) : null;
       if (room && target && room.record.ownerId === c.user.id) this.eject(room, target, c.user.username);
+      if (c.roomId && this.rooms.get(c.roomId)?.record.ownerId === id) {
+        const roomId = c.roomId;
+        this.leaveRoom(c);
+        this.send(c, { t: 'room.closed', roomId, text: 'You’ve left their home.' });
+      }
+      for (const client of [c, target]) if (client) {
+        this.send(client, { t: 'post', unread: this.werewolf.post.unread(client.user.id) });
+      }
       return { blocked: [...c.blocked] };
     },
 
     'safety.unblock': (c, { userId }) => {
-      this.store.unblock(c.user.id, String(userId));
-      c.blocked.delete(String(userId));
+      const id = String(userId);
+      this.store.unblock(c.user.id, id);
+      c.blocked.delete(id);
+      for (const client of [c, this.clients.get(id)]) if (client) {
+        this.send(client, { t: 'post', unread: this.werewolf.post.unread(client.user.id) });
+      }
       return { blocked: [...c.blocked] };
     },
 

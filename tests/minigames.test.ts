@@ -221,8 +221,32 @@ test('the server composes every game: requests work, rewards persist, and a disc
     const { reward } = await h['chimes.end'](c, { sessionId: chimes.sessionId });
     assert.equal(reward.tokens, C.startLength * C.pebblesPerNote);
     assert.equal(store.userById('p')!.data.tokens, reward.tokens, 'the reward was saved');
-    await assert.rejects(async () => h['chimes.end'](c, { sessionId: chimes.sessionId }), /finished/, 'and only paid once');
+    assert.deepEqual(await h['chimes.end'](c, { sessionId: chimes.sessionId }), { reward }, 'a retry returns the same receipt');
+    assert.equal(store.userById('p')!.data.tokens, reward.tokens, 'and only paid once');
     ws.emit('close');
     await assert.rejects(async () => h['memory.end'](c, { sessionId: mem.sessionId }), /finished/, 'disconnecting abandoned the memory game');
+  } finally { game.stop(); store.db.close(); }
+});
+
+test('failed chimes payout can be retried and its receipt survives reconnect', async t => {
+  const store = new Store(':memory:');
+  const game = new Game(store);
+  try {
+    const { client, ws } = signIn(game, store, 'chimer', user(0));
+    const h = game.handlers;
+    const start = await h['chimes.start'](client, {});
+    const end = { sessionId: start.sessionId };
+    await h['chimes.play'](client, { ...end, notes: start.tune });
+    const failure = t.mock.method(store, 'saveUserData', () => { throw new Error('Temporary write failure'); });
+    await assert.rejects(async () => h['chimes.end'](client, end), /save your reward/);
+    assert.equal(client.user.data.tokens, 0);
+    assert.equal(store.userById('chimer')!.data.tokens, 0);
+    failure.mock.restore();
+    const result = await h['chimes.end'](client, end);
+    assert.equal(result.reward.tokens, C.startLength * C.pebblesPerNote);
+    ws.emit('close');
+    const returning = signIn(game, store, 'chimer').client;
+    assert.deepEqual(await h['chimes.end'](returning, end), result);
+    assert.equal(store.userById('chimer')!.data.tokens, result.reward.tokens);
   } finally { game.stop(); store.db.close(); }
 });

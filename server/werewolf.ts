@@ -102,19 +102,19 @@ export class WerewolfHall {
   }
 
   join(id: string, who: { id: string; name: string }, now = Date.now()) {
-    const game = this.need(id);
+    const game = structuredClone(this.need(id));
     if (!game.players.some(p => p.id === who.id) && this.liveGameOf(who.id, game.speed)) throw new WerewolfError(`You’re already in ${game.speed === 'slow' ? 'a slow' : 'an evening'} game`);
     joinGame(game, who, now);
     this.commit(game, []);
   }
 
   leave(id: string, userId: string, now = Date.now()) {
-    const game = this.need(id);
+    const game = structuredClone(this.need(id));
     this.commit(game, leaveGame(game, userId, now, this.rng));
   }
 
   start(id: string, userId: string, now = Date.now()) {
-    const game = this.need(id);
+    const game = structuredClone(this.need(id));
     if (game.speed === 'evening') {
       const present = this.hooks.presentIn(game.roomId);
       const missing = game.players.filter(p => !present.has(p.id)).map(p => p.name);
@@ -124,20 +124,20 @@ export class WerewolfHall {
   }
 
   vote(id: string, userId: string, target: string, now = Date.now()) {
-    const game = this.need(id);
+    const game = structuredClone(this.need(id));
     castVote(game, userId, target);
     // A majority ends an evening day at once.
     this.commit(game, tickGame(game, now, this.rng));
   }
 
   order(id: string, userId: string, target: string, now = Date.now()) {
-    const game = this.need(id);
+    const game = structuredClone(this.need(id));
     giveOrder(game, userId, target);
     this.commit(game, tickGame(game, now, this.rng));
   }
 
   end(id: string, userId: string) {
-    const game = this.need(id);
+    const game = structuredClone(this.need(id));
     this.commit(game, endGame(game, userId));
   }
 
@@ -158,16 +158,20 @@ export class WerewolfHall {
     const game = this.need(id);
     if (!channelsFor(game, userId).read.includes(channel)) throw new WerewolfError('You can’t read that channel');
     const rows = this.store.db.prepare(`SELECT id, channel, user_id, name, text, ts FROM werewolf_messages
-      WHERE game_id = ? AND channel = ? ORDER BY id DESC LIMIT ?`).all(game.id, channel, limit) as
+      WHERE game_id = ? AND channel = ? AND (? OR NOT EXISTS (
+        SELECT 1 FROM blocks WHERE (user_id = ? AND blocked_id = werewolf_messages.user_id)
+          OR (user_id = werewolf_messages.user_id AND blocked_id = ?)
+      )) ORDER BY id DESC LIMIT ?`).all(game.id, channel, isLive(game) ? 1 : 0, userId, userId, limit) as
       { id: number; channel: Channel; user_id: string; name: string; text: string; ts: number }[];
     return rows.reverse().map(r => ({ id: r.id, channel: r.channel, userId: r.user_id, name: r.name, text: r.text, ts: r.ts }));
   }
 
   /** Run every game's clock: evening presence, deadlines, reminders. */
   tick(now = Date.now()) {
-    for (const game of this.games.values()) {
-      if (!isLive(game)) continue;
-      const before = JSON.stringify(game);
+    for (const current of this.games.values()) {
+      if (!isLive(current)) continue;
+      const before = JSON.stringify(current);
+      const game = structuredClone(current);
       const moved = game.speed === 'evening' ? presence(game, this.hooks.presentIn(game.roomId), now) : false;
       const letters = tickGame(game, now, this.rng);
       if (moved || letters.length || JSON.stringify(game) !== before) this.commit(game, letters, now);
@@ -210,10 +214,11 @@ export class WerewolfHall {
       this.store.db.exec('COMMIT');
     } catch (error) {
       this.store.db.exec('ROLLBACK');
-      game.revision--;
       throw error;
     }
-    this.games.set(game.id, game);
+    const live = this.games.get(game.id);
+    if (live) Object.assign(live, game);
+    else this.games.set(game.id, game);
     for (const { user, data, reward } of prizes) { user.data = data; if (reward) this.hooks.rewarded(user, reward); }
     this.hooks.changed(game);
     if (posted.length) this.hooks.posted(posted);

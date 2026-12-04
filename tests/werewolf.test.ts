@@ -21,6 +21,43 @@ function seeded(seed = 1) {
 const T0 = Date.UTC(2026, 10, 1, 12, 0);
 const HOUR = 3_600_000;
 
+test('a failed dusk write leaves the live turn available for retry', t => {
+  const store = new Store(':memory:');
+  t.after(() => store.db.close());
+  const hall = new WerewolfHall(store, hooks(), seeded(), T0);
+  const game = hall.host({ roomId: 'court', roomName: 'the Court', host: { id: 'a', name: 'A' }, speed: 'slow' }, T0);
+  for (const id of ['b', 'c', 'd', 'e', 'f']) hall.join(game.id, { id, name: id }, T0);
+  hall.start(game.id, 'a', T0);
+  const dusk = game.deadline!;
+  const before = structuredClone(game);
+  const failed = t.mock.method(hall.post, 'insert', () => { throw new Error('Temporary write failure'); });
+  assert.throws(() => hall.tick(dusk), /Temporary write failure/);
+  assert.deepEqual(hall.get(game.id), before);
+  assert.equal(hall.post.list('a').length, 1);
+  failed.mock.restore();
+  hall.tick(dusk + 1);
+  hall.tick(dusk + 2);
+  assert.equal(hall.get(game.id)!.day, 2);
+  assert.equal(hall.post.list('a').length, 2);
+});
+
+test('Werewolf messages respect a block once the game is over', t => {
+  const store = new Store(':memory:');
+  t.after(() => store.db.close());
+  const hall = new WerewolfHall(store, hooks(), seeded(), T0);
+  const host = { id: 'a', name: 'A' }, guest = { id: 'b', name: 'B' };
+  const game = hall.host({ roomId: 'court', roomName: 'the Court', host, speed: 'slow' }, T0);
+  hall.join(game.id, guest, T0);
+  hall.say(game.id, guest, 'village', 'Hello', T0);
+  store.block(host.id, guest.id);
+  assert.equal(hall.messages(game.id, host.id, 'village').length, 1);
+  hall.end(game.id, host.id);
+  hall.say(game.id, guest, 'village', 'Good game', T0);
+  hall.say(game.id, host, 'village', 'Thanks', T0);
+  assert.deepEqual(hall.messages(game.id, host.id, 'village').map(message => message.text), ['Thanks']);
+  assert.deepEqual(hall.messages(game.id, guest.id, 'village').map(message => message.text), ['Hello', 'Good game']);
+});
+
 /** A started game with these roles, in order: players p0, p1, … */
 function started(roles: RoleId[], speed: 'evening' | 'slow' = 'slow', revealRoles = true): WerewolfGame {
   const game = newGame({ id: 'g', roomId: 'room', roomName: 'the Court', host: { id: 'p0', name: 'P0' }, speed, revealRoles, duskMinute: 21 * 60 }, T0);

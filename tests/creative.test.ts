@@ -96,7 +96,8 @@ test('visitors see published pixels, can thank an offline maker, and lose access
     assert.equal((await visitor('work.give', gift)).remaining, KUDOS_ALLOWANCE - 1);
     assert.equal((await visitor('work.give', gift)).remaining, KUDOS_ALLOWANCE - 1);
     await visitor('safety.block', { userId: 'maker' });
-    await assert.rejects(visitor('work.read', { roomId }), /unavailable/);
+    await assert.rejects(visitor('work.read', { roomId }), /Step into a room first/);
+    await assert.rejects(visitor('room.enter', { roomId }), /visit this home/);
   } finally { game.stop(); store.db.close(); }
 });
 
