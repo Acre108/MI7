@@ -2,7 +2,9 @@
 
 Pebble Court's design plans, what state each one is in, and the decisions still open. Update this page, and the date, when a plan's status changes.
 
-Last updated 4 December 2026: milestone 3 of the place-maps plan is done. Pebble Court's block is one map, and every flat's balcony, the Court and the Roof Terrace are drawn from it: back flats look into their own yard, the Roof Terrace looks down into the Court as it's set out, and the whole block can be walked round at `/?showroom&map=pebble-court`.
+Last updated 4 December 2026: Pebble Court's block is filled out. The Court fills its whole yard, every block has a roof terrace on its south wing, and from a street balcony the building across the street is cut away, so the street in front is clear (place-maps plan §11.3, stage 6).
+
+Earlier on 4 December: milestone 3 of the place-maps plan is done. Pebble Court's block is one map, and every flat's balcony, the Court and the Roof Terrace are drawn from it: back flats look into their own yard, the Roof Terrace looks down into the Court as it's set out, and the whole block can be walked round at `/?showroom&map=pebble-court`.
 
 Earlier on 4 December: milestone 2 of the place-maps plan is done. Willow Lane's shops now stand at the town's scale in the room as well as on the map, with their doors and windows unchanged, so the shops' interiors still match. Milestone 3 (Pebble Court's block) was planned, and its first two stages built: one map of the block in two rows either side of the tram street, and every starter street flat's balcony drawn from it.
 

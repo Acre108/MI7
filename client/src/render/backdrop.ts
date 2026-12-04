@@ -21,9 +21,12 @@ import {
   buildingSeed, buildingStoreys, buildingTint, overlooksCourt, placeBackdrop, sideStreetAfter, streetLife, STARTER_PLACE,
   BACKDROPS, type Address, type BackdropDef, type CourtFigure, type CourtView, type NeighbourBalcony,
 } from '../../../shared/backdrops';
-import { balconyAt, balconyOn, BLOCK_BAYS, BLOCK_STOREYS, BLOCK_STREETS, blocksBetween, courtSpot, fromMap, onMap, rooftopSpot, SIDE_STREET, spotBox, TRAM_STREET, upperBox, WING_DEPTH, YARD, type BlockBox, type BlockSpot } from '../../../shared/blockMap';
-import { COURT_ID, SHAPES } from '../../../shared/rooms';
-import { balconyShape } from '../../../shared/balcony';
+import { balconyAt, balconyOn, BLOCK_BAYS, BLOCK_STOREYS, BLOCK_STREETS, blocksBetween, courtSpot, fromMap, onMap, roofTerraceAt, rooftopSpot, SIDE_STREET, spotBox, TRAM_STREET, upperBox, WING_DEPTH, YARD, type BlockBox, type BlockSpot } from '../../../shared/blockMap';
+import { COURT_ID, SHAPES, WALL_ROW_HEIGHT } from '../../../shared/rooms';
+import { rooftopLayout, rooftopShape } from '../../../shared/rooftop';
+import { balconyShape, windowsSeenFrom } from '../../../shared/balcony';
+import { homeDesign, HOUSES } from '../../../shared/houses';
+import { windowPane } from '../../../shared/windows';
 import { gardenTree, GRAZERS, HEDGEROW, HEDGEROW_HEIGHT, MAP_LANE_Y, MAP_TREES, OUTSKIRTS, placeMap, PLOT_GARDEN_SHORT, SLAB_MARGIN, SPOT_INSET, spotFor, TERRACE_DEPTH, treeHeight, type GreenThing, type GreenThingKind, type MapSpot, type MapTree, type PlaceMap } from '../../../shared/placeMaps';
 import { PAL } from '../../../shared/furniture/parts';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
@@ -54,6 +57,11 @@ const S = STOREY_HEIGHT;
 const BW = BAY_WIDTH;
 /** The front of the home's building: the outside face of the balcony's wall. */
 const FZ = -0.22;
+/** In Pebble Court's block, a balcony's wall is set into its wing: the building's face is just
+ *  behind the wall's inside, so the room's wall reads as part of the facade, not stuck on. */
+const BLOCK_FACE = -0.02;
+/** What a neighbour might have out on a balcony that the server doesn't send: a seeded few. */
+const BALCONY_DOODADS = ['potted-fern', 'monstera', 'wicker-chair', 'potting-bench', 'succulent', 'watering-can', 'lemon-tree', 'box-bush', 'hydrangea', 'balcony-parasol'];
 /** Gardens meet the outside face of the room's playable wall, at z = 0. */
 const GARDEN_FRONT = 0;
 /** How far along the street the scenery is built, each way. */
@@ -193,6 +201,17 @@ const groundMat = (k: GroundKind) => mat(`ground|${k}`, () => {
   const t = groundTexture(k).clone();
   t.needsUpdate = true;
   return outdoorMaterial(new THREE.MeshStandardMaterial({ map: t, color: GROUND_TINT, roughness: 0.95 }), false, GROUND[k].grows ? 'grass' : undefined);
+});
+/** A flat's window glass in Pebble Court's block, lit warm from inside after dark (GLOW.uGlow). */
+const litGlass = () => mat('lit-glass', () => {
+  const m = new THREE.MeshStandardMaterial({ color: '#4a5a66', emissive: '#ffc982', roughness: 0.3 });
+  m.onBeforeCompile = (sh) => {
+    sh.uniforms.uGlow = GLOW.uGlow;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uGlow;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= 0.9 * uGlow;');
+  };
+  m.customProgramCacheKey = () => 'backdrop-lit-glass';
+  return m;
 });
 /** A lamp head: glows warm after dark (GLOW.uGlow). */
 const lampHead = () => mat('lamp-head', () => {
@@ -1384,7 +1403,7 @@ export class Backdrop {
     // wall is (FZ in the room): a balcony's on its wing's face, the Court's on both its walls'.
     // The Roof Terrace's corner is the room's own, at the back of the roof. The whole block is
     // drawn where it is on the map.
-    const ox = kind === 'court' ? FZ : 0, oz = kind === 'roof' || kind === 'whole' ? 0 : FZ;
+    const ox = kind === 'court' ? FZ : 0, oz = kind === 'roof' || kind === 'whole' ? 0 : kind === 'balcony' ? BLOCK_FACE : FZ;
     const toRoom = (x: number, z: number): [number, number] => { const [rx, rz] = fromMap(spot, x, z); return [rx + ox, rz + oz]; };
     /** A box in the room's frame, on the map. */
     const inRoom = (x0: number, z0: number, x1: number, z1: number) => spotBox(spot, x0 - ox, z0 - oz, x1 - ox, z1 - oz);
@@ -1394,7 +1413,7 @@ export class Backdrop {
     // Where what stands in front drops to: just under a balcony's floor, the roof under the
     // terrace, the ground round the Court.
     const pivot = kind === 'court' ? 0 : kind === 'roof' ? spot.y - 0.02 : spot.y + PODIUM_TOP;
-    const room = { x0: kind === 'court' ? FZ - 0.05 : -0.4, x1: this.room.width + 0.4, z0: FZ - 0.05, z1: this.room.depth + 0.35 };
+    const room = { x0: kind === 'court' ? FZ - 0.05 : -0.4, x1: this.room.width + 0.4, z0: oz - 0.05, z1: this.room.depth + 0.35 };
     const mapRoom = inRoom(room.x0, room.z0, room.x1, room.z1);
     const overlaps = (p: BlockBox, q: BlockBox, m: number) => p.x1 > q.x0 - m && p.x0 < q.x1 + m && p.z1 > q.z0 - m && p.z0 < q.z1 + m;
     /** A long strip less the part of it within `m` of a box: what's left at either end. */
@@ -1412,12 +1431,23 @@ export class Backdrop {
     const ground = new Kit(), lower = new Kit(), caps = new Kit();
     const cutKits: Partial<Record<CutSide, { body: Kit; roof: Kit; top: number }>> = {};
 
-    /** Which side of the room a piece stands on, if it has to drop when the camera's that side. */
-    const cutFor = (x0: number, z0: number, x1: number, z1: number, top: number): CutSide | null => {
+    // From a street flat's balcony, the building across the street drops right to the ground when
+    // its side faces the camera, so the street in front is clear; everything else on that side
+    // drops with it. Elsewhere what drops goes to just under the room's floor (`pivot`).
+    const acrossDrops = kind === 'balcony' && (a.side ?? 'street') === 'street';
+    const pivotOf = (side: CutSide | null) => (acrossDrops && side === 's' ? 0 : pivot);
+    /** How far past the room's front the building across the street can start: past the widest
+     *  street and a wing, so the next block's yard and beyond keep to the sight line. */
+    const ACROSS = 40;
+    /** Which side of the room a piece stands on, if it has to drop when the camera's that side.
+     *  A `building` across the street always does, from a street balcony. */
+    const cutFor = (x0: number, z0: number, x1: number, z1: number, top: number, building = false): CutSide | null => {
+      if (kind === 'whole') return null;
       const [ax, az] = toRoom(x0, z0), [bx, bz] = toRoom(x1, z1);
       const lo = { x: Math.min(ax, bx), z: Math.min(az, bz) }, hi = { x: Math.max(ax, bx), z: Math.max(az, bz) };
       const above = top - spot.y;
-      if (above <= 0.05 || kind === 'whole') return null;
+      if (building && acrossDrops && lo.z >= room.z1 - 0.15 && lo.z - room.z1 < ACROSS && top > 0.05) return 's';
+      if (above <= 0.05) return null;
       let side: CutSide, gap: number;
       // The wing behind ends on the room's wall line, give or take rounding: it counts as behind.
       if (hi.z <= room.z0 + 0.15) { side = 'n'; gap = Math.max(0, room.z0 - hi.z); }
@@ -1432,26 +1462,31 @@ export class Backdrop {
       return above > SIGHT * gap - 0.5 ? side : null;
     };
     /** Whole objects (the neighbours' pieces), added once the kits are built. */
-    const objects: { side: CutSide | null; obj: THREE.Object3D }[] = [];
-    /** A piece of the scenery, cut by its own place and height, or with what it hangs off (`withSide`). */
-    const piece = (b: BlockBox, top: number, withSide?: CutSide | null) => {
-      const side = withSide !== undefined ? withSide : cutFor(b.x0, b.z0, b.x1, b.z1, top);
+    const objects: { side: CutSide | null; obj: THREE.Object3D; onTop: boolean }[] = [];
+    /** A piece of the scenery, cut by its own place and height, or with what it hangs off (`withSide`).
+     *  One `onTop` of a roof (a roof terrace and what's on it) goes altogether when it's cut,
+     *  with the roof, rather than squashing down to the section. */
+    const piece = (b: BlockBox, top: number, withSide?: CutSide | null, building = false, onTop = false) => {
+      const side = withSide !== undefined ? withSide : cutFor(b.x0, b.z0, b.x1, b.z1, top, building);
       const kit = side ? (cutKits[side] ??= { body: new Kit(), roof: new Kit(), top: 0 }) : null;
       if (kit) kit.top = Math.max(kit.top, top);
+      const pv = pivotOf(side);
       return {
         cut: !!kit,
-        object: (obj: THREE.Object3D) => objects.push({ side: kit && obj.position.y >= pivot ? side : null, obj }),
+        side,
+        object: (obj: THREE.Object3D) => objects.push({ side: kit && (onTop || obj.position.y >= pv) ? side : null, obj, onTop }),
         box: (m: THREE.Material, x0: number, y0: number, z0: number, x1: number, y1: number, z1: number, uv?: UV) => {
           const [za, zb] = z0 < z1 ? [z0, z1] : [z1, z0], [xa, xb] = x0 < x1 ? [x0, x1] : [x1, x0];
-          if (!kit || y1 <= pivot) lower.box(m, xa, y0, za, xb, y1, zb, uv);
-          else if (y0 >= pivot) kit.body.box(m, xa, y0, za, xb, y1, zb, uv);
-          else { lower.box(m, xa, y0, za, xb, pivot, zb, uv); kit.body.box(m, xa, pivot, za, xb, y1, zb, uv); }
+          if (kit && onTop) kit.roof.box(m, xa, y0, za, xb, y1, zb, uv);
+          else if (!kit || y1 <= pv) lower.box(m, xa, y0, za, xb, y1, zb, uv);
+          else if (y0 >= pv) kit.body.box(m, xa, y0, za, xb, y1, zb, uv);
+          else { lower.box(m, xa, y0, za, xb, pv, zb, uv); kit.body.box(m, xa, pv, za, xb, y1, zb, uv); }
         },
         add: (m: THREE.Material, g: Geo, roof = false) => (kit ? (roof ? kit.roof : kit.body) : lower).add(m, g),
       };
     };
-    const sectionCap = (b: BlockBox) =>
-      caps.box(sectionMat(), b.x0 + 0.03, pivot + STUB, b.z0 + 0.03, b.x1 - 0.03, pivot + STUB + 0.02, b.z1 - 0.03, { w: BW, h: 1, ox: 0, oy: 0 });
+    const sectionCap = (b: BlockBox, side: CutSide | null) =>
+      caps.box(sectionMat(), b.x0 + 0.03, pivotOf(side) + STUB, b.z0 + 0.03, b.x1 - 0.03, pivotOf(side) + STUB + 0.02, b.z1 - 0.03, { w: BW, h: 1, ox: 0, oy: 0 });
 
     const flat = { w: 2, h: 2, ox: 0, oy: 0 };
     const fk = look.facade.kind, trim = look.facade.trim;
@@ -1492,6 +1527,34 @@ export class Backdrop {
       lamp(x, T.z1 - 0.7); lamp(x + 6, T.z0 + 0.7); lamp(x, Q.z0 + 0.8);
     }
     const blocks = blocksBetween(X0, X1);
+    // The neighbours' balconies: the flats' windows either side of each door, by face, and
+    // the things on them.
+    const seen = { street: windowsSeenFrom(homeDesign(HOUSES.flat, 'street').shape), back: windowsSeenFrom(homeDesign(HOUSES.flat, 'back').shape) };
+    const glass = plain('#4a5a66', 0.25, 0.1), BALCONY_WALL = balconyShape.wallRows * WALL_ROW_HEIGHT;
+    const DOODADS = kind === 'whole' ? 70 : 26;
+    const doodads = (building: number, side: 'street' | 'back', bay: number, floor: number) => {
+      const r = rng(buildingSeed(a.place, 70000 + building * 401 + bay * 37 + floor * 7 + (side === 'back' ? 3 : 0)));
+      const du = balconyShape.door.u, taken = new Set([`${du},0`, `${du},1`]), out: { uid: string; def: string; x: number; z: number; rot: 0 | 1 | 2 | 3; parent?: string }[] = [];
+      const n = Math.floor(r() * 4);
+      for (let i = 0; i < n * 3 && out.length < n; i++) {
+        const def = BALCONY_DOODADS[Math.floor(r() * BALCONY_DOODADS.length)], fd = FURNITURE[def];
+        if (!fd || out.some((o) => o.def === def) || (def === 'balcony-parasol' && r() < 0.6)) continue;
+        // Out on the balcony, clear of the wall and the way in from the door.
+        const [sw, sd] = fd.size, x = Math.floor(r() * (balconyShape.width - sw + 1)), z = 1 + Math.floor(r() * (balconyShape.depth - sd));
+        const tiles = Array.from({ length: sw * sd }, (_, k) => `${x + (k % sw)},${z + Math.floor(k / sw)}`);
+        if (tiles.some((t) => taken.has(t))) continue;
+        tiles.forEach((t) => taken.add(t));
+        out.push({ uid: `d${i}`, def, x, z, rot: 0 });
+      }
+      return out;
+    };
+    // Where the roof terraces are, so the roofs' parapets and chimneys keep clear of them. Every
+    // block has one on its south wing, but a room shows only its own building's: the rest are
+    // for walking round the whole block.
+    const terraces = blocks.filter((b) => b.homes && (kind === 'whole' || b.wings[2].building === a.building)).map((b) => {
+      const spot = roofTerraceAt(b.index);
+      return { b, spot, box: spotBox(spot, -0.5, -3.6, rooftopShape.width + 0.5, rooftopShape.depth + 0.5) };
+    });
     for (const b of blocks) {
       const yardBox = b.yard;
       // The side street east of the block, from the inland street to the quay.
@@ -1501,30 +1564,14 @@ export class Backdrop {
       ground.box(groundMat('p'), east + SIDE_STREET - 3, -1, rowZ0, east + SIDE_STREET, 0.12, rowZ1, flat);
       for (const x of [east + 3, east + SIDE_STREET - 3]) ground.box(kerb, x - 0.1, -0.2, rowZ0, x + 0.1, 0.14, rowZ1);
       for (let z = rowZ0 + 6; z < rowZ1; z += 12) { lamp(east + 0.7, z); lamp(east + SIDE_STREET - 0.7, z + 6); }
-      // The yard: a lawn with a path across and trees round it. Block 0's is the Court: its own
-      // ground in the north-west corner (the room itself, or drawn by courtBelow from above), and
-      // round it the lawn, two paths crossing beyond it, trees and lamps.
+      // The yard: a lawn with a path across and trees round it. Block 0's is the Court, which fills
+      // it wall to wall (the room itself, or drawn by courtBelow from above); lawn shows only in
+      // the strips between its hedge and the east and south wings.
       if (b.index === 0) {
         const cs = courtSpot(), courtShape = SHAPES[COURT_ID];
         const cx1 = cs.x - FZ + courtShape.width, cz1 = cs.z - FZ + courtShape.depth;
-        ground.box(groundMat('g'), cx1, -0.6, yardBox.z0, yardBox.x1, -0.004, yardBox.z1, flat);
-        ground.box(groundMat('g'), yardBox.x0, -0.6, cz1, cx1, -0.004, yardBox.z1, flat);
-        ground.box(groundMat('p'), yardBox.x0 + 20, -0.5, yardBox.z0, yardBox.x0 + 22.4, -0.002, yardBox.z1, flat);
-        ground.box(groundMat('p'), yardBox.x0, -0.5, yardBox.z0 + 19, yardBox.x1, -0.002, yardBox.z0 + 21.4, flat);
-        const r = rng(buildingSeed(a.place, 77));
-        for (const [ux, uz] of [[27, 6], [27.5, 27], [8, 27], [16, 28.5], [28, 15]]) {
-          const tx = yardBox.x0 + ux, tz = yardBox.z0 + uz, h = 3.6 + r() * 0.8;
-          const t = piece({ x0: tx - 1.6, x1: tx + 1.6, z0: tz - 1.6, z1: tz + 1.6 }, h * 0.72 + 1.6);
-          t.box(plain('#7a5b44', 0.9), tx - 0.14, 0, tz - 0.14, tx + 0.14, h * 0.55, tz + 0.14);
-          const crown = new THREE.IcosahedronGeometry(1.3 + r() * 0.4, 1); crown.scale(1, 1.1, 1); crown.translate(tx, h * 0.72, tz);
-          t.add(leafy(['#5e8a4c', '#6f9a58', '#7da35d'][Math.floor(r() * 3)]), crown, true);
-        }
-        for (const [ux, uz] of [[19.4, 18.4], [23, 26]]) {
-          const lx = yardBox.x0 + ux, lz = yardBox.z0 + uz;
-          const p = piece({ x0: lx - 0.2, x1: lx + 0.2, z0: lz - 0.2, z1: lz + 0.2 }, 3.32);
-          p.box(plain('#3f4a48', 0.5, 0.4), lx - 0.05, 0, lz - 0.05, lx + 0.05, 3, lz + 0.05);
-          p.add(lampHead(), boxGeo(lx - 0.16, 3, lz - 0.16, lx + 0.16, 3.32, lz + 0.16));
-        }
+        if (cx1 < yardBox.x1) ground.box(groundMat('g'), cx1, -0.6, yardBox.z0, yardBox.x1, -0.004, yardBox.z1, flat);
+        if (cz1 < yardBox.z1) ground.box(groundMat('g'), yardBox.x0, -0.6, cz1, cx1, -0.004, yardBox.z1, flat);
       } else if (nearby(yardBox.x0, yardBox.z0, yardBox.x1, yardBox.z1)) {
         ground.box(groundMat('g'), yardBox.x0, -0.6, yardBox.z0, yardBox.x1, 0.004, yardBox.z1, flat);
         const pz = (yardBox.z0 + yardBox.z1) / 2;
@@ -1556,7 +1603,7 @@ export class Backdrop {
           const seg = (bx: BlockBox): BlockBox => (alongX ? { ...bx, x0: s0, x1: s1 } : { ...bx, z0: s0, z1: s1 });
           const foot = seg(w), top = seg(up);
           // The ground floor, the full footprint, with doors or shopfronts on its faces.
-          const g = piece(foot, S);
+          const g = piece(foot, S, undefined, true);
           g.box(blank, foot.x0, 0, foot.z0, foot.x1, S - 0.45, foot.z1);
           g.box(roofMat, foot.x0, S - 0.45, foot.z0, foot.x1, S - 0.4, foot.z1);
           const faceUV = (s: number): UV => ({ w: BW, h: S, ox: s, oy: 0 });
@@ -1577,20 +1624,21 @@ export class Backdrop {
             awn.translate((s0 + s1) / 2, S - 0.95, z + out * 0.6);
             g.add(plain(awnings[Math.abs(w.building * 3 + k) % awnings.length], 0.9), awn);
           }
-          // The storeys above, set back behind the balconies, windows all round, and a flat roof
-          // behind a parapet.
+          // The storeys above, set back behind the balconies, and a flat roof behind a parapet.
+          // The long faces are plain: every flat's door and windows are drawn at its balcony, so
+          // they keep the room's own cadence. The ends have windows all the way up.
           // The roof's surface is just under H, where the Roof Terrace's floor is.
-          const u = piece(top, H - 0.02), Hw = H - 0.12;
+          const u = piece(top, H - 0.02, undefined, true), Hw = H - 0.12;
           u.box(blank, top.x0, S - 0.4, top.z0, top.x1, Hw, top.z1);
           const cellUV = (o: number): UV => ({ w: BW / 2, h: S, ox: o, oy: 0 });
           if (alongX) {
-            u.box(windows, top.x0, S - 0.4, top.z0 - 0.05, top.x1, Hw, top.z0, cellUV(top.x0));
-            u.box(windows, top.x0, S - 0.4, top.z1, top.x1, Hw, top.z1 + 0.05, cellUV(top.x0));
+            u.box(blank, top.x0, S - 0.4, top.z0 - 0.05, top.x1, Hw, top.z0, cellUV(top.x0));
+            u.box(blank, top.x0, S - 0.4, top.z1, top.x1, Hw, top.z1 + 0.05, cellUV(top.x0));
             if (k === 0) u.box(windows, top.x0 - 0.05, S - 0.4, top.z0, top.x0, Hw, top.z1, cellUV(0));
             if (k === n - 1) u.box(windows, top.x1, S - 0.4, top.z0, top.x1 + 0.05, Hw, top.z1, cellUV(0));
           } else {
-            u.box(windows, top.x0 - 0.05, S - 0.4, top.z0, top.x0, Hw, top.z1, cellUV(0));
-            u.box(windows, top.x1, S - 0.4, top.z0, top.x1 + 0.05, Hw, top.z1, cellUV(0));
+            u.box(blank, top.x0 - 0.05, S - 0.4, top.z0, top.x0, Hw, top.z1, cellUV(0));
+            u.box(blank, top.x1, S - 0.4, top.z0, top.x1 + 0.05, Hw, top.z1, cellUV(0));
           }
           u.add(roofMat, boxGeo(top.x0 - 0.05, Hw, top.z0 - 0.05, top.x1 + 0.05, H - 0.02, top.z1 + 0.05), true);
           // A parapet along each long edge, each its own piece, so it drops on its own; on the
@@ -1598,8 +1646,8 @@ export class Backdrop {
           const strips: BlockBox[] = alongX
             ? [{ ...top, z1: top.z0 + 0.25 }, { ...top, z0: top.z1 - 0.25 }]
             : [{ ...top, x1: top.x0 + 0.25 }, { ...top, x0: top.x1 - 0.25 }];
-          for (const strip of strips) for (const part of kind === 'roof' ? outside(strip, mapRoom, 1.2) : [strip]) {
-            const pp = piece(part, H + 0.6);
+          for (const strip of strips) for (const part of terraces.reduce((parts, t) => parts.flatMap((q) => outside(q, t.box, 0.7)), [strip])) {
+            const pp = piece(part, H + 0.6, undefined, true);
             pp.add(ledge, boxGeo(part.x0, Hw, part.z0, part.x1, H + 0.6, part.z1), true);
           }
           // Now and then a chimney stack on the roof, clear of the terrace.
@@ -1608,53 +1656,102 @@ export class Backdrop {
             const along = 0.25 + rr() * 0.5, across = 0.25 + rr() * 0.5;
             const sx = top.x0 + (alongX ? along : across) * (top.x1 - top.x0), sz = top.z0 + (alongX ? across : along) * (top.z1 - top.z0);
             const box = { x0: sx - 0.6, x1: sx + 0.6, z0: sz - 0.5, z1: sz + 0.5 };
-            if (!(kind === 'roof' && overlaps(box, mapRoom, 1))) {
-              const c = piece(box, H + 2.4);
+            if (!terraces.some((t) => overlaps(box, t.box, 0.5))) {
+              const c = piece(box, H + 2.4, undefined, true);
               c.box(blank, sx - 0.5, Hw, sz - 0.4, sx + 0.5, H + 1.9, sz + 0.4);
               c.box(ledge, sx - 0.58, H + 1.9, sz - 0.48, sx + 0.58, H + 2.02, sz + 0.48);
               for (const dx of [-0.25, 0.05, 0.3]) { const pot = new THREE.CylinderGeometry(0.09, 0.11, 0.36, 7); pot.translate(sx + dx, H + 2.2, sz); c.add(plain('#b8674a', 0.8), pot, true); }
             }
           }
-          if (g.cut) sectionCap(foot);
-          else if (u.cut) sectionCap(top);
+          if (g.cut) sectionCap(foot, g.side);
+          else if (u.cut) sectionCap(top, u.side);
         }
-        // The balconies on both faces, a floor at a time. On your own face, none above your
-        // floor: they'd hang over the room. Near ones get their railings' posts; far ones a panel.
+        // The balconies on both faces, a floor at a time, each with its flat's door and windows.
+        // On your own face, above your floor, only the door and windows: a balcony would hang
+        // over the room. Near ones get their railings' posts; far ones a panel.
         for (const side of ['street', 'back'] as const) for (let bay = 0; bay < BLOCK_BAYS; bay++) for (let floor = 1; floor < BLOCK_STOREYS; floor++) {
           const mineFace = kind === 'balcony' && w.building === a.building && side === (a.side ?? 'street');
-          if (mineFace && (floor > floorOf(a) || (floor === floorOf(a) && bay === a.bay))) continue;
-                    const bs = balconyOn(w, side, bay, floor);
+          if (mineFace && floor === floorOf(a) && bay === a.bay) continue;
+          const wallOnly = mineFace && floor > floorOf(a);
+          const bs = balconyOn(w, side, bay, floor);
           const W = balconyShape.width, D = balconyShape.depth + RAIL_OUT, y = bs.y;
-          // In the balcony's own frame, as its room is: its wall's outside face at FZ.
-          const at = (x0: number, z0: number, x1: number, z1: number) => spotBox(bs, x0, z0 - FZ, x1, z1 - FZ);
-          const area = at(-0.3, FZ, W + 0.3, D);
+          // In the balcony's own frame, as its room is: the building's face at BLOCK_FACE.
+          const F = BLOCK_FACE;
+          const at = (x0: number, z0: number, x1: number, z1: number) => spotBox(bs, x0, z0 - F, x1, z1 - F);
+          const area = at(-0.3, F, W + 0.3, D);
           if (!nearby(area.x0, area.z0, area.x1, area.z1)) continue;
           // It drops with the stretch of wing behind it, so no railing is left hanging in the air;
           // where that stands, by its own height.
           const behind = alongX ? { ...up, x0: area.x0, x1: area.x1 } : { ...up, z0: area.z0, z1: area.z1 };
-          const p = piece(area, y + 0.9, cutFor(behind.x0, behind.z0, behind.x1, behind.z1, H) ?? cutFor(area.x0, area.z0, area.x1, area.z1, y + 0.9));
-          const bx = (m: THREE.Material, r: BlockBox, y0: number, y1: number) => p.box(m, r.x0, y0, r.z0, r.x1, y1, r.z1);
-          if (floor > 1) bx(slab, at(-0.3, FZ, W + 0.3, D), y - 0.2, y);
-          if (close(area.x0, area.z0, area.x1, area.z1)) {
+          const p = piece(area, y + 0.9, cutFor(behind.x0, behind.z0, behind.x1, behind.z1, H, true) ?? cutFor(area.x0, area.z0, area.x1, area.z1, y + 0.9));
+          const bx = (m: THREE.Material, r: BlockBox, y0: number, y1: number, uv?: UV) => p.box(m, r.x0, y0, r.z0, r.x1, y1, r.z1, uv);
+          if (floor > 1 && !wallOnly) bx(slab, at(-0.3, F, W + 0.3, D), y - 0.2, y);
+          const near = close(area.x0, area.z0, area.x1, area.z1);
+          // Its wall as the room's is: the glazed door out and the flat's own windows either side
+          // of it, where the room has them, on the facade's plain face (0.05 proud of the wing).
+          // Some lit after dark, by seed. Close to, with frames, bars and sills.
+          {
+            const Fw = F + 0.05, lit = rng(buildingSeed(a.place, 60000 + w.building * 401 + bay * 37 + floor * 7 + (side === 'back' ? 3 : 0)));
+            const glassFor = () => (lit() < 0.5 ? litGlass() : glass);
+            const du = balconyShape.door.u;
+            // With no balcony to step out onto (above yours, on your face), a narrow window where
+            // the door would be, as wide as the door and level with the others.
+            const list = seen[side];
+            const ref = list[0] && windowPane(FURNITURE[list[0].def]);
+            if (wallOnly && ref) {
+              const cy = y + list[0].v * WALL_ROW_HEIGHT + ref.y, x0 = du + 0.2, x1 = du + 0.8;
+              bx(cap, at(x0 - 0.09, Fw, x1 + 0.09, Fw + 0.07), cy - ref.h / 2 - 0.09, cy + ref.h / 2 + 0.09);
+              bx(glassFor(), at(x0, Fw, x1, Fw + 0.08), cy - ref.h / 2, cy + ref.h / 2);
+              if (near) {
+                bx(cap, at(x0, Fw, x1, Fw + 0.1), cy - 0.025, cy + 0.025);
+                bx(cap, at(x0 - 0.18, Fw, x1 + 0.18, Fw + 0.16), cy - ref.h / 2 - 0.1, cy - ref.h / 2 - 0.03);
+              }
+            } else {
+              if (near) bx(cap, at(du - 0.02, Fw, du + 1.02, Fw + 0.07), y, y + 2.2);
+              bx(plain(doorOf(w.building), 0.7), at(du + 0.08, Fw, du + 0.92, Fw + 0.09), y, y + 2.12);
+              bx(glassFor(), at(du + 0.22, Fw, du + 0.78, Fw + 0.1), y + 1.0, y + 1.95);
+            }
+            if (near && !wallOnly) bx(cap, at(-0.26, Fw, W + 0.26, Fw + 0.08), y + BALCONY_WALL - 0.08, y + BALCONY_WALL);
+            for (const sw of list) {
+              const pane2 = windowPane(FURNITURE[sw.def]);
+              if (!pane2) continue;
+              const pw = pane2.w, ph = pane2.h;
+              const mid = sw.u + FURNITURE[sw.def].size[0] / 2 + (sw.mirror ? -pane2.x : pane2.x), cy = y + sw.v * WALL_ROW_HEIGHT + pane2.y;
+              const g = glassFor();
+              if (!near) { bx(cap, at(mid - pw / 2 - 0.09, Fw, mid + pw / 2 + 0.09, Fw + 0.04), cy - ph / 2 - 0.09, cy + ph / 2 + 0.09); bx(g, at(mid - pw / 2, Fw, mid + pw / 2, Fw + 0.06), cy - ph / 2, cy + ph / 2); continue; }
+              const pane = { w: pw, h: ph };
+              bx(cap, at(mid - pane.w / 2 - 0.09, Fw, mid + pane.w / 2 + 0.09, Fw + 0.07), cy - pane.h / 2 - 0.09, cy + pane.h / 2 + 0.09);
+              bx(g, at(mid - pane.w / 2, Fw, mid + pane.w / 2, Fw + 0.08), cy - pane.h / 2, cy + pane.h / 2);
+              // The glazing bars, as the room's own windows have them.
+              const [cols, rows] = FURNITURE[sw.def].window!.panes;
+              for (let i = 1; i < cols; i++) { const gx = mid - pane.w / 2 + (pane.w * i) / cols; bx(cap, at(gx - 0.025, Fw, gx + 0.025, Fw + 0.1), cy - pane.h / 2, cy + pane.h / 2); }
+              for (let i = 1; i < rows; i++) { const gy = cy - pane.h / 2 + (pane.h * i) / rows; bx(cap, at(mid - pane.w / 2, Fw, mid + pane.w / 2, Fw + 0.1), gy - 0.025, gy + 0.025); }
+              bx(cap, at(mid - pane.w / 2 - 0.18, Fw, mid + pane.w / 2 + 0.18, Fw + 0.16), cy - pane.h / 2 - 0.1, cy - pane.h / 2 - 0.03);
+            }
+          }
+          if (wallOnly) continue;
+          if (near) {
             for (let x = -0.25; x <= W + 0.26; x += 0.5) bx(metal, at(x - 0.025, D - 0.06, x + 0.025, D - 0.01), y, y + 0.85);
             for (const x of [-0.25, W + 0.25]) for (let z = 0.5; z < D; z += 0.5) bx(metal, at(x - 0.025, z - 0.025, x + 0.025, z + 0.025), y, y + 0.85);
           } else {
             bx(metal, at(-0.25, D - 0.05, W + 0.25, D - 0.02), y + 0.1, y + 0.8);
-            for (const x of [-0.25, W + 0.25]) bx(metal, at(x - 0.02, FZ, x + 0.02, D), y + 0.1, y + 0.8);
+            for (const x of [-0.25, W + 0.25]) bx(metal, at(x - 0.02, F, x + 0.02, D), y + 0.1, y + 0.8);
           }
           bx(cap, at(-0.28, D - 0.08, W + 0.28, D + 0.01), y + 0.85, y + 0.9);
-          for (const x of [-0.25, W + 0.25]) bx(cap, at(x - 0.03, FZ, x + 0.03, D), y + 0.85, y + 0.9);
+          for (const x of [-0.25, W + 0.25]) bx(cap, at(x - 0.03, F, x + 0.03, D), y + 0.85, y + 0.9);
           // A neighbour's balcony over the yard, as they've set it out (the server sends those
           // round the Court): their pieces at their own places, turned with the balcony.
           const nb = side === 'back' ? neighbours.find((n) => n.building === w.building && n.bay === bay && n.floor === floor) : undefined;
-          for (const it of nb?.items ?? []) {
+          // Anyone else's, close by, gets a seeded few things, so the balconies aren't all bare.
+          const items = nb?.items ?? (Math.hypot((area.x0 + area.x1) / 2 - cx, (area.z0 + area.z1) / 2 - cz) < DOODADS ? doodads(w.building, side, bay, floor) : []);
+          for (const it of items) {
             const fd = FURNITURE[it.def];
             if (!fd || fd.kind !== 'floor') continue;
-            const parent = it.parent ? nb!.items.find((q) => q.uid === it.parent) : undefined;
+            const parent = it.parent ? items.find((q) => q.uid === it.parent) : undefined;
             const lift = parent ? FURNITURE[parent.def]?.surface ?? 0 : 0;
             const obj = buildFurniture(fd);
             const [fx, fz] = footprintCentre(fd, it.x, it.z, it.rot);
-            const [mx, mz] = onMap(bs, fx, fz - FZ);
+            const [mx, mz] = onMap(bs, fx, fz - F);
             obj.position.set(mx, y + lift, mz);
             obj.rotation.y = (it.rot * Math.PI) / 2 - [0, Math.PI / 2, Math.PI, -Math.PI / 2][bs.turn];
             p.object(obj);
@@ -1662,16 +1759,64 @@ export class Backdrop {
         }
       }
     }
+    // ---- a roof terrace on each block's south wing (roofTerraceAt): decking, beds and lawn laid
+    // as the Roof Terrace's, a railing round its open sides and its stair tower behind. Block 0's
+    // is the Roof Terrace itself, with its pieces; the others take a different few of the same
+    // pieces each. Pieces only close to: further off, the terrace's deck, railing and tower.
+    const TW = rooftopShape.width, TD = rooftopShape.depth, furnished = kind === 'whole' ? 130 : DETAIL;
+    for (const t of terraces) {
+      if (kind === 'roof' && t.b.index === 0) continue; // that one is the room
+      if (!nearby(t.box.x0, t.box.z0, t.box.x1, t.box.z1)) continue;
+      const sp = t.spot, at = (x0: number, z0: number, x1: number, z1: number) => spotBox(sp, x0, z0, x1, z1);
+      const deck = piece(at(-0.3, 0, TW + 0.3, TD + 0.3), H + 0.9, undefined, false, true);
+      const bx = (p: ReturnType<typeof piece>, m: THREE.Material, r: BlockBox, y0: number, y1: number, uv?: UV) => p.box(m, r.x0, y0, r.z0, r.x1, y1, r.z1, uv);
+      (rooftopShape.ground ?? []).forEach((row, z) => {
+        for (let x = 0; x < row.length;) {
+          const letter = row[x] as GroundKind;
+          let end = x + 1;
+          while (end < row.length && row[end] === letter) end++;
+          bx(deck, groundMat(letter), at(x, z, end, z + 1), H - 0.1, H + (GROUND[letter]?.raised ?? 0), flat);
+          x = end;
+        }
+      });
+      for (let x = -0.27; x <= TW + 0.28; x += 1) bx(deck, metal, at(x - 0.03, TD + 0.24, x + 0.03, TD + 0.3), H, H + 0.85);
+      for (const x of [-0.27, TW + 0.27]) for (let z = 0.6; z < TD + 0.27; z += 1) bx(deck, metal, at(x - 0.03, z - 0.03, x + 0.03, z + 0.03), H, H + 0.85);
+      bx(deck, cap, at(-0.31, TD + 0.22, TW + 0.31, TD + 0.32), H + 0.82, H + 0.9);
+      for (const x of [-0.27, TW + 0.27]) bx(deck, cap, at(x - 0.04, 0, x + 0.04, TD + 0.3), H + 0.82, H + 0.9);
+      // The stair tower, with the door out onto the terrace.
+      const wing = t.b.wings[2], tower = piece(at(-0.2, -3.6, TW + 0.2, 0.1), H + 3.7, undefined, true, true);
+      const tb = at(0, -3.4, TW, 0), tr = at(-0.18, -3.6, TW + 0.18, 0.08), door = at(2.1, 0, 2.9, 0.05);
+      bx(tower, facadeMat(fk, 'blank', tintOf(wing.building), trim), tb, H - 0.02, H + 3.5, { w: BW / 2, h: S, ox: 0, oy: 0 });
+      tower.add(roofMat, boxGeo(tr.x0, H + 3.5, tr.z0, tr.x1, H + 3.7, tr.z1), true);
+      bx(tower, plain(doorOf(wing.building), 0.7), door, H, H + 2.1);
+      if (!close(t.box.x0 - furnished + DETAIL, t.box.z0 - furnished + DETAIL, t.box.x1 + furnished - DETAIL, t.box.z1 + furnished - DETAIL)) continue;
+      const r = rng(buildingSeed(a.place, 9500 + t.b.index * 17));
+      const all = rooftopLayout().items, kept = t.b.index === 0 ? all : all.filter((it) => !it.parent && r() < 0.55);
+      for (const it of kept) {
+        const fd = FURNITURE[it.def];
+        if (!fd || fd.kind !== 'floor') continue;
+        const parent = it.parent ? kept.find((q) => q.uid === it.parent) : undefined;
+        if (it.parent && !parent) continue;
+        const lift = parent ? FURNITURE[parent.def]?.surface ?? 0 : 0;
+        const [fx, fz] = footprintCentre(fd, it.x, it.z, it.rot);
+        const [mx, mz] = onMap(sp, fx, fz);
+        const obj = buildFurniture(fd);
+        obj.position.set(mx, H + lift, mz);
+        obj.rotation.y = (it.rot * Math.PI) / 2;
+        piece(at(fx - 0.5, fz - 0.5, fx + 0.5, fz + 0.5), H + lift + fd.height, undefined, false, true).object(obj);
+      }
+    }
+
     // North of the inland street, the rest of the city: plain blocks, no balconies, to fill the view.
     for (let x = Math.floor(X0 / 15) * 15, i = 0; x < X1; x += 15, i++) {
       const col = Math.round(x / 15);
       const storeys = BLOCK_STOREYS + (buildingSeed(a.place, 9000 + col) % 2);
       const box = { x0: x, x1: x + 15, z0: I.z0 - WING_DEPTH, z1: I.z0 };
-      const p = piece(box, storeys * S + 0.12);
+      const p = piece(box, storeys * S + 0.12, undefined, true);
       const tint = tintOf(9000 + col);
       p.box(facadeMat(fk, 'window', tint, trim), box.x0, 0, box.z0, box.x1, storeys * S, box.z1, { w: BW / 2, h: S, ox: box.x0, oy: 0 });
       p.add(roofMat, boxGeo(box.x0, storeys * S, box.z0, box.x1, storeys * S + 0.12, box.z1), true);
-      if (p.cut) sectionCap(box);
+      if (p.cut) sectionCap(box, p.side);
     }
 
     // The Roof Terrace's stair tower, behind its wall, the full width of it.
@@ -1686,16 +1831,16 @@ export class Backdrop {
     yard.add(ground.build(), caps.build());
     const lowerG = lower.build();
     yard.add(lowerG);
-    const groups: Partial<Record<CutSide, THREE.Group>> = {};
+    const groups: Partial<Record<CutSide, THREE.Group>> = {}, roofs: Partial<Record<CutSide, THREE.Group>> = {};
     for (const [side, kit] of Object.entries(cutKits) as [CutSide, { body: Kit; roof: Kit; top: number }][]) {
-      const bodyG = kit.body.build(pivot), roofG = kit.roof.build(pivot);
+      const pv = pivotOf(side), bodyG = kit.body.build(pv), roofG = kit.roof.build(pv);
       yard.add(bodyG, roofG);
-      groups[side] = bodyG;
-      this.cuts.push({ side, body: bodyG, roof: roofG, stub: STUB / Math.max(0.5, kit.top - pivot), cut: 1 });
+      groups[side] = bodyG; roofs[side] = roofG;
+      this.cuts.push({ side, body: bodyG, roof: roofG, stub: STUB / Math.max(0.5, kit.top - pv), cut: 1 });
     }
     // The neighbours' pieces, in the group of the piece they stand on.
-    for (const { side, obj } of objects) {
-      const into = (side && groups[side]) || lowerG;
+    for (const { side, obj, onTop } of objects) {
+      const into = (side && (onTop ? roofs : groups)[side]) || lowerG;
       obj.position.y -= into.position.y;
       into.add(obj);
     }

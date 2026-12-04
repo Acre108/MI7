@@ -209,9 +209,9 @@ const MAX = {
   light: { rain: 500, snow: 260, leaves: 16, splash: 40, puff: 32, prints: 120, breath: 12 },
   off: { rain: 0, snow: 0, leaves: 0, splash: 0, puff: 0, prints: 0, breath: 0 },
 };
-/** Rain and snow fall at the same density everywhere: MAX's counts are for the Court
- *  (16 × 14 tiles), and other rooms scale them by their area. A balcony gets about a ninth;
- *  a big place like Willow Lane gets more, up to FALL_CAP times the Court's count. */
+/** Rain and snow fall at the same density everywhere: MAX's counts are for a patch of
+ *  16 × 14 tiles, and each room scales them by its area. A balcony gets about a ninth; a big
+ *  place like the Court or Willow Lane gets more, up to FALL_CAP times the patch's count. */
 const REFERENCE_AREA = 16 * 14;
 const FALL_CAP = 3;
 export const fallScale = (s: Pick<RoomShape, 'width' | 'depth'>) => Math.min(FALL_CAP, (s.width * s.depth) / REFERENCE_AREA);

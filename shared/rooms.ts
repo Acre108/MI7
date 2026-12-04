@@ -17,22 +17,42 @@ export const WALL_ROW_HEIGHT = 0.5;
 export const DOOR_ROWS = 4; // door opening is 1 slot wide and 2.0 units tall
 
 /** The Court's surfaces (letters from shared/ground.ts): g grass, c cobbles, s gravel, w pond,
- *  o stepping stones, b planting bed. */
+ *  o stepping stones, b planting bed, f wildflower meadow, e dirt path, t vegetable patch. It
+ *  fills the block's yard, wall to wall: the old garden in the north-west corner, a lawn and a
+ *  gravel sitting area to the east, a big pond to the south-west, and a meadow and a vegetable
+ *  patch to the south-east. */
 const COURT_GROUND = [
-  'cccccccccccccccc',
-  'ccgggggggggggbbb',
-  'ccgggggggggggbbb',
-  'cccccccccccccggg',
-  'ccggggggcggggggg',
-  'ccggggggcggggggg',
-  'ccggggggcggggggg',
-  'ccssssssssssgggg',
-  'ccsssssssssgwwwg',
-  'ccsssssssssgooog', // stepping stones across the pond
-  'ccggggggcgggwwgg',
-  'bbggggggcggggggg',
-  'bbbgggggcgggggbb',
-  'bbbbggggcggggbbb',
+  'ccccccccccccccccccccccccccccccc',
+  'ccgggggggggggbbbgggggggggggbbbb',
+  'ccgggggggggggbbbgggggggggggbbbb',
+  'ccccccccccccccccccccccccccccccc',
+  'ccggggggcgggggggggggggcgggggggg',
+  'ccggggggcgggggggggggggcgggggggg',
+  'ccggggggcgggggggggggggcgssssssg',
+  'ccssssssssssggggggggggcgssssssg',
+  'ccsssssssssgwwwgggggggcgssssssg',
+  'ccsssssssssgooogggggggcgssssssg',
+  'ccggggggcgggwwggggggggcgssssssg',
+  'bbggggggcgggggggggggggcgssssssg',
+  'bbbgggggcgggggbbggggggcgggggggg',
+  'bbbbggggcggggbbbggggggcffffffff',
+  'bbggggggcgggggggggggggcffffffff',
+  'bbggggggcgggggggggggggcffffffff',
+  'bbggggggcgggggggggggggcffffffff',
+  'bbggggggcgggggggggggggcffffffff',
+  'bbggggggcgggggggggggggcffffffff',
+  'bbggggggcgggggggggggggcffffffff',
+  'bbggggggcgggggggggggggcgggggggg',
+  'bbccccccccccccccccccccccccccccc',
+  'bbggggggcgggggggggggggcgggggggb',
+  'bbggggggcgsssssssssgggcgggggggb',
+  'bbggggggcgswwwowwwsgggcgeeeeeeb',
+  'bbggggggcgswwwowwwsgggcgetttteb',
+  'bbggggggcgswwwowwwsgggcgetttteb',
+  'bbggggggcgswwwowwwsgggcgetttteb',
+  'bbggggggcgsssssssssgggcgeeeeeeb',
+  'bbbbbbbbcgggggggbbbbbgcgggggggb',
+  'bbbbbbbbcgggggggbbbbbgcgggggggb',
 ];
 
 export const COURT_ID = 'court';
@@ -62,24 +82,27 @@ export const SHAPES: Record<string, RoomShape> = {
     // One outside wall, the back: the front is the corridor, and neighbours either side.
     outside: ['s'],
   },
-  // The Court: the garden in the middle of Pebble Court's block, open to the sky. The north
-  // and west walls are the ground floor of the block's wings, a storey high, with the rest of
-  // each wing rising behind in the backdrop; the other edges are open to the lawn.
+  // The Court: the garden in the middle of Pebble Court's block, open to the sky, filling the
+  // yard. The north and west walls are the ground floor of the block's wings, a storey high,
+  // with the rest of each wing rising behind in the backdrop; along the other two edges a hedge
+  // stands in front of the east and south wings.
   court: {
     id: 'court',
     name: 'The Court',
-    width: 16,
-    depth: 14,
+    width: 31,
+    depth: 31,
     ground: COURT_GROUND,
     mask: groundMask(COURT_GROUND),
     walls: [
-      { id: 'n', x: 0, z: 0, axis: 'x', length: 16 },
-      { id: 'w', x: 0, z: 0, axis: 'z', length: 14 },
+      { id: 'n', x: 0, z: 0, axis: 'x', length: 31 },
+      { id: 'w', x: 0, z: 0, axis: 'z', length: 31 },
     ],
     wallRows: 6,
     door: { wall: 'w', u: 3, x: 0, z: 3, to: 'out' },
     capacity: 30,
     outdoor: true,
+    // Too big to see at once: the camera follows the player round it.
+    followPlayer: true,
     backdrop: 'court',
   },
   // Example of a future shared space; not used by the first version, but the
@@ -259,15 +282,30 @@ export function courtLayout(): RoomLayout {
       it('ptable', 'parasol-table', 8, 8),
       it('chair1', 'cafe-chair', 7, 8, 1), it('chair2', 'cafe-chair', 9, 8, 3),
       it('chair3', 'cafe-chair', 8, 9, 2), it('chair4', 'cafe-chair', 8, 7, 0),
-      it('planter1', 'planter-box', 13, 3), it('planter2', 'planter-box', 5, 12),
+      it('planter1', 'planter-box', 13, 4), it('planter2', 'planter-box', 5, 12),
       it('birdbath', 'bird-bath', 13, 5),
       it('lemon', 'lemon-tree', 14, 6),
       // A pine by the pond and clipped box either side of the lobby door.
       it('pine', 'scots-pine', 15, 9), it('box1', 'box-bush', 1, 2), it('box2', 'box-bush', 1, 4),
+      // East of the old garden: trees and a bench along the north wall, and a second café table
+      // in the gravel.
+      it('tree3', 'court-tree', 18, 1), it('tree4', 'court-tree', 25, 1), it('bench5', 'park-bench', 20, 1),
+      it('lamp4', 'lamp-post', 21, 4), it('ptable2', 'parasol-table', 26, 8),
+      it('chair5', 'cafe-chair', 25, 8, 1), it('chair6', 'cafe-chair', 27, 8, 3),
+      it('chair7', 'cafe-chair', 26, 9, 2), it('chair8', 'cafe-chair', 26, 7, 0),
+      it('planter3', 'planter-box', 24, 12),
+      // Birches in the meadow.
+      it('birch1', 'silver-birch', 26, 15), it('birch2', 'silver-birch', 29, 18), it('box3', 'box-bush', 24, 17),
+      // Along the path across the south half, and round the big pond.
+      it('tree5', 'court-tree', 4, 16), it('tree6', 'court-tree', 4, 25),
+      it('bench6', 'park-bench', 10, 20), it('bench7', 'park-bench', 23, 20),
+      it('bench8', 'park-bench', 15, 22), it('bench9', 'park-bench', 11, 29, 2),
+      it('lamp5', 'lamp-post', 7, 20), it('lamp6', 'lamp-post', 21, 20), it('lamp7', 'lamp-post', 19, 25),
+      it('lemon2', 'lemon-tree', 20, 23), it('planter4', 'planter-box', 24, 22), it('pine2', 'scots-pine', 20, 28),
     ],
     // The ground floor flats' windows, either side of the lobby door.
-    wallItems: [5, 9, 13].map((u) => ({ uid: `win-n${u}`, def: 'facade-window', wall: 'n', u, v: 1 }))
-      .concat([6, 10].map((u) => ({ uid: `win-w${u}`, def: 'facade-window', wall: 'w', u, v: 1 }))),
+    wallItems: [5, 9, 13, 17, 21, 25, 29].map((u) => ({ uid: `win-n${u}`, def: 'facade-window', wall: 'n', u, v: 1 }))
+      .concat([6, 10, 14, 18, 22, 26].map((u) => ({ uid: `win-w${u}`, def: 'facade-window', wall: 'w', u, v: 1 }))),
   };
 }
 

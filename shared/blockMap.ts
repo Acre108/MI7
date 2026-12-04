@@ -217,12 +217,17 @@ export function courtSpot(): BlockSpot {
   return { x: yard.x0, z: yard.z0, turn: 0, y: 0 };
 }
 
-/** The Roof Terrace: on the roof of block 0's south wing (building 2, over the quay), halfway
- *  along it, its railing along the roof's quay edge, facing the harbour. */
-export function rooftopSpot(): BlockSpot {
-  const roof = upperBox(wingOf(2)), { yard } = block(0);
-  return { x: (yard.x0 + yard.x1) / 2 - rooftopShape.width / 2, z: roof.z1 - rooftopShape.depth, turn: 0, y: BLOCK_STOREYS * STOREY_HEIGHT };
+/** Every block has a roof terrace on its south wing's roof, halfway along it, its railing along
+ *  the roof's south edge and its stair tower behind. Block 0's is the Roof Terrace; the others
+ *  are scenery, seen from the balconies and the map. */
+export function roofTerraceAt(k: number): BlockSpot {
+  const b = block(k), roof = upperBox(b.wings[2]);
+  return { x: (b.yard.x0 + b.yard.x1) / 2 - rooftopShape.width / 2, z: roof.z1 - rooftopShape.depth, turn: 0, y: BLOCK_STOREYS * STOREY_HEIGHT };
 }
+
+/** The Roof Terrace: block 0's roof terrace, on its south wing (building 2, over the quay),
+ *  facing the harbour. */
+export const rooftopSpot = (): BlockSpot => roofTerraceAt(0);
 
 /** The spot of a shared room in the block, by its id. */
 export function sharedSpot(id: string): BlockSpot | null {

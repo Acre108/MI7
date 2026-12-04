@@ -16,7 +16,7 @@ import { starSignGarments } from '../../shared/starSignClothing';
 import { starSignFurniture } from '../../shared/furniture/starSign';
 import { World } from './render/world';
 import { h } from './ui/dom';
-import { HOUSES, PLOT_GARDENS } from '../../shared/houses';
+import { homeDesign, HOUSES, PLOT_GARDENS } from '../../shared/houses';
 import { SETTLEMENT, SETTLEMENTS } from '../../shared/settlements';
 import { courtLayout, isFloorTile, PUBLIC_ADDRESS, PUBLIC_LAYOUTS, SHAPES } from '../../shared/rooms';
 import { VILLAGE_STREETS } from '../../shared/village';
@@ -102,10 +102,14 @@ function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
   const court = view && (overlooksCourt(address) || key === ROOFTOP_ID) ? { items: courtLayout().items, people } : undefined;
   world.setRoom(shape, layout, 'a', view && { ...view, neighbours, court }, outlook(shape, address), labels);
   // The windows of the home behind, as a new resident of that place has them.
-  const home = shape.id === BALCONY_SHAPE_ID ? SETTLEMENT[from] && HOUSES[SETTLEMENT[from].house] : null;
-  if (home) world.setSeenWindows(windowsSeenFrom(home.shape));
+  // Pebble Court isn't a settlement: its homes are flats, on the side of the block the address says.
+  const house = shape.id !== BALCONY_SHAPE_ID ? null : from === STARTER_PLACE ? HOUSES.flat : SETTLEMENT[from] && HOUSES[SETTLEMENT[from].house];
+  if (house) world.setSeenWindows(windowsSeenFrom(homeDesign(house, address.side).shape));
   const turns = (Number.parseInt(params.get('turn') ?? '', 10) || 0) % 4;
   for (let i = 0; i < turns; i++) world.rotateView(1, true);
+  // &zoom=0.5 to step back and see more of what's round the room.
+  const zoom = Number(params.get('zoom'));
+  if (zoom > 0) world.zoomBy(zoom);
   const [x, z] = previewSpot(shape, layout, params.get('spot'), key === 'court');
   world.addAvatar({ userId: 'a', name: 'Model', avatar: randomLook(0.3), x, z, path: [], pathStart: 0, facing: 0.6, state: 'stand' }, 0);
   if (shape.outdoor) {
