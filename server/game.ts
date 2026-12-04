@@ -1021,9 +1021,10 @@ export class Game {
       ...(court ? { court } : {}) };
   }
 
-  /** Is this a balcony that looks down into the Court (a back flat's, in one of its wings)? */
+  /** Does this room look down into the Court: a back flat's balcony in one of its wings, or the
+   *  Roof Terrace on top of its south wing? */
   private overCourt(record: RoomRecord): boolean {
-    return annexOf(record.id)?.kind === 'balcony' && overlooksCourt(record.address);
+    return record.id === ROOFTOP_ID || (annexOf(record.id)?.kind === 'balcony' && overlooksCourt(record.address));
   }
 
   /** The balconies that look down into a block's yard: its back flats in the buildings that

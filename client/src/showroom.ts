@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { Backdrop } from './render/backdrop';
 import { HOUSE_SIZES, placeMap } from '../../shared/placeMaps';
+import { block, BLOCK_BAYS, BLOCK_STOREYS } from '../../shared/blockMap';
 import { ELEVATION, VIEW_HEIGHT } from '../../shared/camera';
 import { FURNITURE_LIST } from '../../shared/catalogue';
 import { blockedTiles, checkFloor, checkWall, dims } from '../../shared/placement';
@@ -92,13 +93,13 @@ function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
   const labels = shape.id === CORRIDOR_SHAPE_ID ? Object.fromEntries((shape.doors ?? []).map((d, i) => [`${d.wall}:${d.u}`, `${['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Flo', 'Gus', 'Hal'][i % 8]}'s flat`])) : {};
   // The Court's wings show a few made-up neighbours' balconies, as residents might set them out.
   const view = backdropFor(shape, { address });
-  const neighbours = view?.def.enclosed ? [[0, 1, 2], [0, 3, 3], [3, 0, 1], [1, 2, 2], [2, 1, 4], [2, 2, 2], [2, 0, 1]].map(([building, bay, floor]) => ({ building, bay, floor, items: sampleBalcony().items })) : [];
+  const neighbours = view?.def.enclosed || key === ROOFTOP_ID ? [[0, 1, 2], [0, 3, 3], [3, 0, 1], [1, 2, 2], [2, 1, 4], [2, 2, 2], [2, 0, 1]].map(([building, bay, floor]) => ({ building, bay, floor, items: sampleBalcony().items })) : [];
   // A back balcony over the Court (&side=back, in the starter block) looks down on it as it's
   // laid out, with a few people about: walking, standing, and one on a bench.
   const people: CourtFigure[] = [[6, 5, 0.4], [10, 3, 2.2], [12, 10, -1], [5, 9, 1.4], [9, 12, 3]]
     .map(([x, z, facing], i) => ({ id: `p${i}`, avatar: randomLook(i / 5 + 0.07), x, z, facing }));
   people.push({ id: 'sitter', avatar: randomLook(0.93), x: 5, z: 1, facing: 0, sitY: 0.42 });
-  const court = view && overlooksCourt(address) ? { items: courtLayout().items, people } : undefined;
+  const court = view && (overlooksCourt(address) || key === ROOFTOP_ID) ? { items: courtLayout().items, people } : undefined;
   world.setRoom(shape, layout, 'a', view && { ...view, neighbours, court }, outlook(shape, address), labels);
   // The windows of the home behind, as a new resident of that place has them.
   const home = shape.id === BALCONY_SHAPE_ID ? SETTLEMENT[from] && HOUSES[SETTLEMENT[from].house] : null;
@@ -199,12 +200,71 @@ function showStarSign(root: HTMLElement, sign: string) {
  *  uncut, to review it. Drag or WASD/arrows to move, the wheel to zoom, Q/E to turn. Each house
  *  has its number over it; open its balcony or garden from the card. */
 function showMap(root: HTMLElement, place: string) {
+  if (place === STARTER_PLACE) return showBlock(root);
   const map = placeMap(place);
   root.replaceChildren();
   if (!map) {
     root.append(h('div', { class: 'card', style: { margin: '20px', padding: '14px' } }, `${SETTLEMENT[place]?.name ?? place} doesn’t have a map yet.`));
     return;
   }
+  const backdrop = new Backdrop();
+  const scene = backdrop.buildWholeMap(placeBackdrop(place), map);
+  const counts = Object.keys(HOUSE_SIZES).map((s) => `${map.houses.filter((hs) => hs.size === s).length} ${s}s`).join(', ');
+  // House numbers over the roofs: the address index, which the balcony and garden links take.
+  const tags = map.houses.map((hs) => ({ text: String(hs.index), at: new THREE.Vector3((hs.x0 + hs.x1) / 2, hs.storeys * STOREY_HEIGHT + 2.6, hs.front - (hs.facing * hs.depth) / 2) }));
+  const bays = placeBackdrop(place).baysPerBuilding;
+  const input = h('input', { type: 'number', min: '0', max: String(map.houses.length - 1), value: '0', style: { width: '64px' } }) as HTMLInputElement;
+  const open = (room: string) => {
+    const i = Math.max(0, Number(input.value) || 0);
+    location.search = `?showroom&house=${room}&place=${place}&building=${Math.floor(i / bays)}&bay=${i % bays}`;
+  };
+  const card = h('div', { class: 'card', style: { position: 'fixed', top: '14px', left: '14px', padding: '10px 14px', maxWidth: '320px' } },
+    h('b', null, `${SETTLEMENT[place]?.name ?? place} · map`),
+    h('div', { class: 'muted-text' }, `${map.houses.length} houses: ${counts}`),
+    h('div', { class: 'muted-text' }, 'Drag or WASD to move · wheel to zoom · Q/E to turn'),
+    h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginTop: '8px' } }, 'House', input,
+      h('button', { class: 'debug-chip', type: 'button', onclick: () => open(BALCONY_SHAPE_ID) }, 'Balcony'),
+      h('button', { class: 'debug-chip', type: 'button', onclick: () => open(PLOT_GARDENS[map.houses[Math.max(0, Number(input.value) || 0)]?.size ?? 'terrace'].id) }, 'Garden')));
+  // Start over the high street, in the middle of town, or where `&x=&z=&zoom=` say.
+  const start = map.street ? { x: map.street.x + 24, z: map.street.z + 9 } : { x: (map.bounds.x0 + map.bounds.x1) / 2, z: (map.bounds.z0 + map.bounds.z1) / 2 };
+  explore(root, backdrop, scene, start, tags, card, [input]);
+}
+
+/** /?showroom&map=pebble-court: walk round Pebble Court's block map (shared/blockMap.ts): both
+ *  rows of blocks either side of the tram street, the Court as it's set out, the quay and the
+ *  harbour. Each wing has its building number over it; open any flat's balcony, the Court or the
+ *  Roof Terrace from the card. */
+function showBlock(root: HTMLElement) {
+  root.replaceChildren();
+  const def = placeBackdrop(STARTER_PLACE);
+  const backdrop = new Backdrop();
+  const scene = backdrop.buildWholeBlock(def, { place: STARTER_PLACE, building: 0, bay: 0 }, { items: courtLayout().items, people: [] });
+  const tags = [];
+  for (let k = -2; k < 12; k++) for (const w of block(k).wings) {
+    tags.push({ text: k < 0 ? '·' : String(w.building), at: new THREE.Vector3((w.x0 + w.x1) / 2, BLOCK_STOREYS * STOREY_HEIGHT + 2.6, (w.z0 + w.z1) / 2) });
+  }
+  const field = (value: string, max: number) => h('input', { type: 'number', min: '0', max: String(max), value, style: { width: '64px' } }) as HTMLInputElement;
+  const building = field('0', 999), bay = field('1', BLOCK_BAYS - 1), floor = field('2', BLOCK_STOREYS - 1);
+  const side = h('select', null, h('option', { value: 'street' }, 'street'), h('option', { value: 'back' }, 'back')) as HTMLSelectElement;
+  const go = (query: string) => { location.search = `?showroom&${query}`; };
+  const card = h('div', { class: 'card', style: { position: 'fixed', top: '14px', left: '14px', padding: '10px 14px', maxWidth: '360px' } },
+    h('b', null, 'Pebble Court · block map'),
+    h('div', { class: 'muted-text' }, 'Two rows of blocks either side of the tram street; the Court is block 0’s yard'),
+    h('div', { class: 'muted-text' }, 'Drag or WASD to move · wheel to zoom · Q/E to turn'),
+    h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', marginTop: '8px' } },
+      'Building', building, 'bay', bay, 'floor', floor, side,
+      h('button', { class: 'debug-chip', type: 'button', onclick: () => go(`house=${BALCONY_SHAPE_ID}&place=${STARTER_PLACE}&building=${building.value}&bay=${bay.value}&floor=${floor.value}${side.value === 'back' ? '&side=back' : ''}`) }, 'Balcony')),
+    h('div', { style: { display: 'flex', gap: '6px', marginTop: '6px' } },
+      h('button', { class: 'debug-chip', type: 'button', onclick: () => go('house=court') }, 'The Court'),
+      h('button', { class: 'debug-chip', type: 'button', onclick: () => go(`house=${ROOFTOP_ID}&building=2`) }, 'The Roof Terrace')));
+  const yard = block(0).yard;
+  explore(root, backdrop, scene, { x: (yard.x0 + yard.x1) / 2, z: (yard.z0 + yard.z1) / 2 }, tags, card, [building, bay, floor]);
+}
+
+/** Look round a whole map's scene from above: drag or WASD/arrows to move, the wheel to zoom,
+ *  Q/E to turn, starting at `start` or where `&x=&z=&zoom=` say. Each tag is a label kept over
+ *  its point. Keys typed into the card's `inputs` don't move the view. */
+function explore(root: HTMLElement, backdrop: Backdrop, scene: THREE.Scene, start: { x: number; z: number }, tagList: { text: string; at: THREE.Vector3 }[], card: HTMLElement, inputs: HTMLElement[]) {
   const stage = h('div', { id: 'stage' });
   root.append(stage);
   const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -212,35 +272,17 @@ function showMap(root: HTMLElement, place: string) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   stage.append(renderer.domElement);
-  const backdrop = new Backdrop();
-  const scene = backdrop.buildWholeMap(placeBackdrop(place), map);
   scene.background = new THREE.Color('#cfe0e6');
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 2000);
-  // Start over the high street, in the middle of town, or where `&x=&z=&zoom=` say.
   const at = new URLSearchParams(location.search), num = (k: string) => (at.has(k) && Number.isFinite(Number(at.get(k))) ? Number(at.get(k)) : null);
-  const view = { x: num('x') ?? (map.street ? map.street.x + 24 : (map.bounds.x0 + map.bounds.x1) / 2), z: num('z') ?? (map.street ? map.street.z + 9 : (map.bounds.z0 + map.bounds.z1) / 2),
-    zoom: Math.min(3, Math.max(0.08, num('zoom') ?? 0.3)), turn: 0 };
-  const counts = Object.keys(HOUSE_SIZES).map((s) => `${map.houses.filter((hs) => hs.size === s).length} ${s}s`).join(', ');
-  // House numbers over the roofs: the address index, which the balcony and garden links take.
+  const view = { x: num('x') ?? start.x, z: num('z') ?? start.z, zoom: Math.min(3, Math.max(0.08, num('zoom') ?? 0.3)), turn: 0 };
   const labels = h('div', { style: { position: 'fixed', inset: '0', pointerEvents: 'none' } });
-  const tags = map.houses.map((hs) => {
-    const tag = h('div', { class: 'debug-chip', style: { position: 'fixed', transform: 'translate(-50%, -50%)', fontSize: '11px', padding: '1px 6px' } }, String(hs.index));
+  const tags = tagList.map(({ text, at: point }) => {
+    const tag = h('div', { class: 'debug-chip', style: { position: 'fixed', transform: 'translate(-50%, -50%)', fontSize: '11px', padding: '1px 6px' } }, text);
     labels.append(tag);
-    return { tag, at: new THREE.Vector3((hs.x0 + hs.x1) / 2, hs.storeys * STOREY_HEIGHT + 2.6, hs.front - (hs.facing * hs.depth) / 2) };
+    return { tag, at: point };
   });
-  const bays = placeBackdrop(place).baysPerBuilding;
-  const input = h('input', { type: 'number', min: '0', max: String(map.houses.length - 1), value: '0', style: { width: '64px' } }) as HTMLInputElement;
-  const open = (room: string) => {
-    const i = Math.max(0, Number(input.value) || 0);
-    location.search = `?showroom&house=${room}&place=${place}&building=${Math.floor(i / bays)}&bay=${i % bays}`;
-  };
-  root.append(labels, h('div', { class: 'card', style: { position: 'fixed', top: '14px', left: '14px', padding: '10px 14px', maxWidth: '320px' } },
-    h('b', null, `${SETTLEMENT[place]?.name ?? place} · map`),
-    h('div', { class: 'muted-text' }, `${map.houses.length} houses: ${counts}`),
-    h('div', { class: 'muted-text' }, 'Drag or WASD to move · wheel to zoom · Q/E to turn'),
-    h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', marginTop: '8px' } }, 'House', input,
-      h('button', { class: 'debug-chip', type: 'button', onclick: () => open(BALCONY_SHAPE_ID) }, 'Balcony'),
-      h('button', { class: 'debug-chip', type: 'button', onclick: () => open(PLOT_GARDENS[map.houses[Math.max(0, Number(input.value) || 0)]?.size ?? 'terrace'].id) }, 'Garden'))));
+  root.append(labels, card);
   const resize = () => renderer.setSize(innerWidth, innerHeight);
   addEventListener('resize', resize);
   resize();
@@ -263,7 +305,7 @@ function showMap(root: HTMLElement, place: string) {
   stage.addEventListener('wheel', (e) => { view.zoom = Math.min(3, Math.max(0.08, view.zoom * (e.deltaY < 0 ? 1.15 : 1 / 1.15))); }, { passive: true });
   const held = new Set<string>();
   addEventListener('keydown', (e) => {
-    if (e.target === input) return;
+    if (inputs.includes(e.target as HTMLElement)) return;
     if (e.key === 'q' || e.key === 'Q') view.turn = (view.turn + 3) % 4;
     else if (e.key === 'e' || e.key === 'E') view.turn = (view.turn + 1) % 4;
     else held.add(e.key.toLowerCase());
@@ -284,8 +326,8 @@ function showMap(root: HTMLElement, place: string) {
     backdrop.graze(dt);
     renderer.render(scene, camera);
     const show = view.zoom > 0.22;
-    for (const { tag, at } of tags) {
-      const p = at.clone().project(camera);
+    for (const { tag, at: point } of tags) {
+      const p = point.clone().project(camera);
       const on = show && Math.abs(p.x) < 1.05 && Math.abs(p.y) < 1.05;
       tag.style.display = on ? '' : 'none';
       if (on) Object.assign(tag.style, { left: `${((p.x + 1) / 2) * innerWidth}px`, top: `${((1 - p.y) / 2) * innerHeight}px` });

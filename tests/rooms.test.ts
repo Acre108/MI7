@@ -705,7 +705,9 @@ test("the Court sits in its block, with the neighbours' balconies round it as th
     assert.deepEqual(court.neighbours, [{ building: 1, bay: 1, floor: 3, items: chair }], 'only the back flats round it, and only balconies with something on');
     assert.deepEqual(court.links!.map((l) => [l.kind, l.to]), [['out', PANEL]], 'its door leads into the block');
     const roof = await game.handlers['room.enter'](client, { roomId: rooftopShape.id });
-    assert.equal(roof.neighbours, undefined, 'the roof has no yard to look into');
+    assert.deepEqual(roof.neighbours, court.neighbours, 'the roof looks down into the Court, at the same balconies round it');
+    assert.deepEqual(roof.court!.items.map((i) => i.uid), store.room(COURT_ID)!.layout.items.map((i) => i.uid), "and the Court's pieces, as they're set out");
+    assert.deepEqual(roof.court!.people.map((p) => p.id), [], 'and nobody in it now that Wes is up here');
     assert.deepEqual(roof.room.address, PUBLIC_ADDRESS[rooftopShape.id], 'the Roof Terrace is on top of the same block');
     assert.deepEqual(roof.links!.map((l) => [l.kind, l.to]), [['out', PANEL]], 'and its door leads down');
     assert.equal(SHAPES[COURT_ID].wallRows * WALL_ROW_HEIGHT, STOREY_HEIGHT, "the Court's walls are a storey high: the wings' ground floor");
