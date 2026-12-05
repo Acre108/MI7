@@ -17,10 +17,11 @@ const hemi = new THREE.HemisphereLight('#fff6e8', '#d9bfa3', 2.2);
 const sun = new THREE.DirectionalLight('#fff0d6', 1.8);
 const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 50);
 const cache = new Map<string, string>();
-const queue: { id: string; kind: 'material' | 'furniture'; resolve: (url: string) => void; signal?: AbortSignal }[] = [];
+const queue: { id: string; kind: 'material' | 'furniture'; resolve: (url: string) => void; signal?: AbortSignal; quarter?: number }[] = [];
 let busy = false;
 
-const thumbnailKey = (kind: 'material' | 'furniture', id: string) => `${kind}:${id}:${styleKey()}`;
+const thumbnailKey = (kind: 'material' | 'furniture', id: string, quarter?: number) =>
+  `${kind}:${id}:${styleKey()}${quarter === undefined ? '' : `:preview:${quarter}`}`;
 
 function setup() {
   renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
@@ -32,7 +33,7 @@ function setup() {
   scene.add(hemi, sun);
 }
 
-function render(id: string): string {
+function render(id: string, quarter?: number): string {
   if (!renderer) setup();
   const def = FURNITURE[id];
   // Umbrellas share the furniture thumbnails: an open one, shaft and all.
@@ -49,9 +50,12 @@ function render(id: string): string {
   const r = Math.max(size.x, size.y, size.z) * 0.72 + 0.05;
   camera.left = -r; camera.right = r; camera.top = r; camera.bottom = -r;
   const dir = def?.kind === 'wall' ? new THREE.Vector3(0.2, 0.25, 1) : umbrella ? new THREE.Vector3(0.3, 0.45, 1) : new THREE.Vector3(1, 0.85, 1);
+  if (quarter !== undefined) dir.applyAxisAngle(new THREE.Vector3(0, 1, 0), quarter * Math.PI / 2);
   camera.position.copy(centre).addScaledVector(dir.normalize(), 20);
   camera.lookAt(centre);
   camera.updateProjectionMatrix();
+  const pixels = quarter === undefined ? 160 : 320;
+  if (renderer!.domElement.width !== pixels) renderer!.setSize(pixels, pixels, false);
   renderer!.render(scene, camera);
   const url = renderer!.domElement.toDataURL('image/png');
   scene.remove(model);
@@ -66,10 +70,10 @@ function pump() {
     while (queue.length && performance.now() - start < 12) {
       const job = queue.shift()!;
       if (job.signal?.aborted) { job.resolve(''); continue; }
-      const key = thumbnailKey(job.kind, job.id);
+      const key = thumbnailKey(job.kind, job.id, job.quarter);
       let url = cache.get(key);
       if (!url) {
-        url = job.kind === 'material' ? swatch(job.id) : render(job.id);
+        url = job.kind === 'material' ? swatch(job.id) : render(job.id, job.quarter);
         cache.set(key, url);
       }
       job.resolve(url);
@@ -79,10 +83,10 @@ function pump() {
   requestAnimationFrame(step);
 }
 
-export function thumbnail(id: string, signal?: AbortSignal, kind: 'material' | 'furniture' = 'furniture'): Promise<string> {
-  const hit = cache.get(thumbnailKey(kind, id));
+export function thumbnail(id: string, signal?: AbortSignal, kind: 'material' | 'furniture' = 'furniture', quarter?: number): Promise<string> {
+  const hit = cache.get(thumbnailKey(kind, id, quarter));
   if (hit) return Promise.resolve(hit);
-  return new Promise((resolve) => { queue.push({ kind, id, resolve, signal }); pump(); });
+  return new Promise((resolve) => { queue.push({ kind, id, resolve, signal, quarter }); pump(); });
 }
 
 /** Fill an <img> with an item thumbnail as soon as it's ready. */

@@ -65,6 +65,8 @@ function roomBox(w: number, h: number, d: number, r: number, segments = 2) {
 export interface PickResult {
   shopkeeper?: string;
   workStand?: boolean;
+  doormat?: boolean;
+  werewolfNotice?: boolean;
   tile: [number, number] | null;
   item: PlacedItem | null;
   itemPoint: THREE.Vector3 | null;
@@ -340,9 +342,11 @@ export class World {
   }
 
   refreshRenderStyle() {
+    const hasNotice = !!this.werewolfNotice;
     if (this.shape && this.layout) {
       this.buildRoom(this.shape, this.layout);
       this.setItemHidden(this.hiddenUid);
+      if (hasNotice) this.setWerewolfNotice(true);
     }
     for (const [id, { model }] of this.avatars) { model.rebuildAppearance(); this.applyGhost(id, model); }
     this.ambientPeople.refreshStyle();
@@ -375,6 +379,7 @@ export class World {
     for (const mat of materials) mat.dispose();
     this.groundMaterials.clear();
     this.roomGroup.clear();
+    this.werewolfNotice = null;
     this.wallFaces = [];
     this.wallGroups.clear();
     this.wallPick.clear();
@@ -1463,6 +1468,43 @@ export class World {
 
   private matLetters = 0;
   private mat: THREE.Group | null = null;
+  private werewolfNotice: THREE.Group | null = null;
+
+  /** A light noticeboard beyond the doorway's walking tile. The room chip is its keyboard equivalent. */
+  setWerewolfNotice(show: boolean) {
+    if (!show) {
+      this.werewolfNotice?.traverse(obj => {
+        if (obj instanceof THREE.Mesh) { obj.geometry.dispose(); (obj.material as THREE.Material).dispose(); }
+      });
+      this.werewolfNotice?.removeFromParent();
+      this.werewolfNotice = null;
+      return;
+    }
+    const shape = this.shape;
+    if (!shape || this.werewolfNotice) return;
+    const { x, z, nx, nz } = doorFrame(shape, shape.door);
+    const candidates = [-1, 1].map(side => [x + nx * 0.12 + nz * side, z + nz * 0.12 - nx * side]);
+    const spot = candidates.find(([px, pz]) => isFloorTile(shape, Math.floor(px), Math.floor(pz)));
+    if (!spot) return;
+    const board = new THREE.Group();
+    board.position.set(spot[0], 0, spot[1]);
+    board.rotation.y = Math.atan2(nx, nz);
+    const panel = (width: number, height: number, depth: number, px: number, py: number, pz: number, colour: string) => {
+      const mesh = new THREE.Mesh(roomBox(width, height, depth, 0.025), new THREE.MeshStandardMaterial({ color: tone(colour), roughness: 0.9 }));
+      mesh.position.set(px, py, pz);
+      board.add(mesh);
+    };
+    panel(0.08, 1.15, 0.09, -0.33, 0.575, 0, PAL.walnut);
+    panel(0.08, 1.15, 0.09, 0.33, 0.575, 0, PAL.walnut);
+    panel(0.88, 0.58, 0.09, 0, 1.04, 0, PAL.walnut);
+    for (const side of [-1, 1]) {
+      panel(0.7, 0.43, 0.02, 0, 1.04, side * 0.05, PAL.cream);
+      panel(0.49, 0.045, 0.014, 0, 1.17, side * 0.065, PAL.plum);
+      for (const y of [1.06, 0.99]) panel(0.39, 0.023, 0.01, 0, y, side * 0.065, PAL.walnut);
+    }
+    this.werewolfNotice = board;
+    this.roomGroup.add(board);
+  }
   /** Letters waiting on the mat inside your front door (shared/post.ts): flat envelopes, so
    *  they read from all four views and never need to fade. 0 clears them. */
   setDoormat(count: number) {
@@ -1642,7 +1684,7 @@ export class World {
   }
 
   // ------------------------------------------------------------ picking
-  pick(clientX: number, clientY: number, opts: { items?: boolean; walls?: boolean; avatars?: boolean; thresholds?: boolean } = {}): PickResult {
+  pick(clientX: number, clientY: number, opts: { items?: boolean; walls?: boolean; avatars?: boolean; thresholds?: boolean; doormat?: boolean; werewolfNotice?: boolean } = {}): PickResult {
     const r = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.camera);
@@ -1674,12 +1716,27 @@ export class World {
         out.shopkeeper = hit.object.userData.shopkeeper;
       }
     }
-    if (opts.items || opts.walls) {
+    if (opts.items || opts.walls || opts.doormat || opts.werewolfNotice) {
       const targets: THREE.Object3D[] = [];
       if (opts.items) for (const obj of [...this.items.values(), ...this.wallItems.values(), ...this.gameBoards.values()]) if (obj.visible && this.objectShown(obj)) targets.push(obj);
-      if (opts.walls) for (const [id, m] of this.wallPick) if ((this.wallCut.get(id) ?? 1) > 0.5) targets.push(m);
+      if (opts.walls || (opts.doormat && this.mat) || (opts.werewolfNotice && this.werewolfNotice)) {
+        for (const [id, m] of this.wallPick) if ((this.wallCut.get(id) ?? 1) > 0.5) targets.push(m);
+      }
+      if (opts.doormat && this.mat) targets.push(this.mat);
+      if (opts.werewolfNotice && this.werewolfNotice) targets.push(this.werewolfNotice);
       const hits = this.raycaster.intersectObjects(targets, true).filter((h) => !h.object.userData.noPick && !(h.object as THREE.Sprite).isSprite);
       for (const h of hits) {
+        if (this.werewolfNotice && h.object.parent === this.werewolfNotice) {
+          if (!out.item && !out.wallItem && !out.wall && !out.doormat) { out.werewolfNotice = true; break; }
+          continue;
+        }
+        if (this.mat && h.object.parent === this.mat) {
+          if (!out.item && !out.wallItem && !out.wall) {
+            out.doormat = true;
+            break;
+          }
+          continue;
+        }
         let o: THREE.Object3D | null = h.object;
         while (o && !o.userData.uid && !o.userData.wall) o = o.parent;
         if (!o) continue;

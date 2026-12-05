@@ -47,7 +47,7 @@ export type ThemeId = 'cabin' | 'seaside' | 'garden' | 'studio';
 /** 'fixtures' are fixed pieces: windows, and the shared spaces' own (the Court's benches and lamp
  *  posts). They are never sold, listed or owned. 'weather' pieces are sold only in
  *  their `seasons`. */
-export type FurnitureSectionId = ThemeId | 'keepsakes' | 'weather' | 'essentials' | 'fixtures';
+export type FurnitureSectionId = ThemeId | 'keepsakes' | 'werewolf' | 'weather' | 'essentials' | 'fixtures';
 /** A balcony is a home's private outdoor room: owned with the home, and visited on the
  *  home's terms (see `balconyHome` in shared/rooms.ts). */
 /** A corridor is the shared landing outside a city building's flats (shared/corridor.ts).
@@ -280,7 +280,7 @@ export interface Part {
 }
 
 export type ItemSource = { id: string; label: string } & (
-  | { type: 'quiz' | 'minigame' | 'set' | 'starter' }
+  | { type: 'quiz' | 'minigame' | 'set' | 'starter' | 'interaction' }
   | { type: 'persona' | 'combination'; outcome: string }
 );
 

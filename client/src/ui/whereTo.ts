@@ -12,6 +12,8 @@ import { annexOf } from '../../../shared/balcony';
 import type { Address } from '../../../shared/backdrops';
 import { app } from '../app';
 import { sfx } from '../audio';
+import { GAME_LAUNCHERS } from '../games/registry';
+import { net } from '../net';
 import { state } from '../state';
 import { btn, h, modal } from './dom';
 
@@ -49,6 +51,7 @@ export function openWhereTo(from: 'lift' | 'out', onMap: () => void, onClose?: (
   const at = addr && (from === 'lift' || (state.room?.kind === 'public' && addr.floor !== undefined && hasFlats(addr.place))) ? addr : undefined;
   const home = state.profile && state.profile.apartmentId;
   const floors = at ? floorsIn(at.place).filter((f) => f !== floorOf(at)) : [];
+  const games = h('section', { class: 'stack', hidden: true });
   const body = h('div', { class: 'stack where-to' },
     floors.length ? h('h3', null, 'This building') : null,
     ...floors.map((f) => {
@@ -61,7 +64,19 @@ export function openWhereTo(from: 'lift' | 'out', onMap: () => void, onClose?: (
     around.length ? h('h3', null, settlement ? `Around ${settlement.name}` : 'Around here') : null,
     ...around.map((p) => h('button', { class: 'where-to-row', type: 'button', onclick: () => go(p.id) },
       h('b', null, p.name), h('small', { class: 'muted-text' }, p.blurb))),
+    games,
     h('h3', null, 'Further afield'),
     btn('Open the map', () => { m.close(); onMap(); }, 'ghost'));
   const m = modal(from === 'lift' ? 'Lift: where to?' : 'Where to?', body, { onClose });
+  void net.request('werewolf.destinations', {}).then(destinations => {
+    if (!destinations.length || !m.el.isConnected) return;
+    games.append(h('h3', null, 'Werewolf'), ...destinations.map(game =>
+      h('button', { class: 'where-to-row', type: 'button', onclick: async () => {
+        sfx.click();
+        m.close();
+        if (await app.goTo(game.roomId) && state.werewolfHere === game.id) GAME_LAUNCHERS.werewolf(game.id);
+      } }, h('b', null, game.roomName),
+      h('small', { class: 'muted-text' }, `${game.speed === 'slow' ? 'Slow game' : 'Evening game'} · ${game.phase === 'lobby' ? 'Signing up' : 'In progress'}`))));
+    games.hidden = false;
+  }).catch(() => { /* The other destinations are still available. */ });
 }

@@ -27,6 +27,8 @@ Open <http://localhost:5173>, create an account, pick where to live on the map o
 
 Environment variables: `PORT` (default 8787) and `DB_FILE` (default `data/pebble-court.db`). Delete the database file to start the block afresh. `WEATHER_SEED` gives a deployment its own sky (default `pebble-court`), and `WEATHER_HEMISPHERE=south` flips the seasons.
 
+To offer opt-in Werewolf email alerts, set `WEREWOLF_RESEND_KEY` to a sending API key, `WEREWOLF_MAIL_FROM` to a sender on your verified Resend domain, and `WEREWOLF_GAME_URL` to the public HTTPS address of the game. Players enable and verify their address in **Your post → Email alerts**. With mail configured, only verified subscribers receive alerts. Each alert links to the game and keeps letter text in the player's post. [Resend sending documentation](https://resend.com/docs/api-reference/emails/send-email)
+
 **Showroom.** Open `/?showroom` (or `/?showroom&theme=seaside`, `&floor=terrazzo`, `&wall=fern-paper`) to see every catalogue item laid out in one room, with no server or account needed. It's the quickest way to check a new model.
 
 **Palette.** The game and showroom draw in Lamplight & Plum. See [the palette notes](docs/plan-palette.md) for how plum, lamplight gold and paper are used.

@@ -46,6 +46,7 @@ export interface UserData {
   furnished?: string[];
   /** Counted Werewolf wins (shared/werewolf.ts), for the milestone keepsakes. Missing means none. */
   werewolfWins?: number;
+  werewolfCorrectGuesses?: number;
 }
 
 export interface UserRow {

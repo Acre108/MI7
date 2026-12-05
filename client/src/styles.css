@@ -398,6 +398,22 @@ body.editing .bottom .chatbar { display: none; }
 .shop-card .desc { font-size: 0.75rem; line-height: 1.3; min-height: 2.6em; }
 .shop-card .row { width: 100%; margin-top: auto; }
 .shop-card.collected { background: linear-gradient(var(--surface), var(--collected)); }
+.werewolf-catalogue-card { padding: 14px; }
+.werewolf-catalogue-card .thumb { width: 112px; height: 112px; }
+.werewolf-catalogue-card h3 { font-size: 1rem; }
+.werewolf-catalogue-card p { margin: 0; }
+.werewolf-card-condition { flex: 1; line-height: 1.4; }
+.werewolf-preview { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 20px; align-items: center; }
+.werewolf-preview-stage { display: grid; justify-items: center; gap: 10px; padding: 16px; background: var(--panel); border: 2px solid var(--line); border-radius: 18px; }
+.thumb.werewolf-preview-image { width: min(100%, 320px); height: auto; aspect-ratio: 1; }
+.werewolf-preview-stage .row { justify-content: center; }
+.werewolf-preview-copy { display: grid; gap: 10px; }
+.werewolf-preview-copy p { margin: 0; }
+.werewolf-condition { display: grid; gap: 5px; padding: 12px 14px; background: var(--surface); border: 2px solid var(--line); border-radius: 14px; }
+@media (max-width: 580px) {
+  .werewolf-preview { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .thumb.werewolf-preview-image { width: min(100%, 230px); }
+}
 .shop-card.selected-stock { border-color: var(--sage-dark); background: var(--picked); }
 .stock-location { display: grid; gap: 4px; width: 100%; margin-top: auto; }
 .stock-location > .row { justify-content: space-between; flex-wrap: wrap; }
@@ -746,7 +762,10 @@ select { font: inherit; border: 2px solid var(--line); border-radius: 14px; back
 .ww-log { list-style: none; margin: 0; padding: 8px 10px; max-height: 180px; overflow-y: auto; border: 2px solid var(--line); border-radius: 12px; background: var(--surface); }
 .ww-log li { margin: 2px 0; overflow-wrap: anywhere; }
 .ww-talk input { flex: 1; min-width: 0; }
+.ww-role-bets select { max-width: 100%; }
 .ww-news { margin: 0; padding-left: 22px; }
+.ww-vote-changes { margin: 0; padding-left: 22px; max-height: 14rem; overflow: auto; }
+.ww-recap p { margin: 4px 0; overflow-wrap: anywhere; }
 .ww-result { border-radius: 14px; padding: 8px 14px; background: var(--earn-soft); border: 2px solid var(--earn-edge); }
 .ww-result h3 { margin: 0; }
 .ww-check { display: flex; align-items: center; justify-content: flex-start; gap: 8px; font-weight: 700; }

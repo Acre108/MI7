@@ -38,9 +38,10 @@ import { limits } from './ratelimit';
 import type { Store, UserRow } from './store';
 import { defaultLocationFolder, readLocationLayout, writeLocationLayout } from './locationLayouts';
 import { WerewolfHall } from './werewolf';
+import { werewolfMailFromEnv, type WerewolfMail } from './werewolfMail';
 import { PostError } from './post';
 import { PIN_LIMIT, PINBOARD, pinNote } from '../shared/post';
-import { viewFor, WerewolfError, type WerewolfGame } from '../shared/werewolf';
+import { channelsFor, isPhalla, isWerewolfSetup, minWerewolfPlayers, SLOW_DAY_LENGTHS, viewFor, WEREWOLF_CHANNELS, WerewolfError, type WerewolfGame } from '../shared/werewolf';
 import { COURT_ID } from '../shared/rooms';
 import { ROOFTOP_ID } from '../shared/rooftop';
 
@@ -92,6 +93,7 @@ export class Game {
   private go: ReturnType<typeof goTables>;
   /** Werewolf games and the post (server/werewolf.ts). */
   readonly werewolf: WerewolfHall;
+  private readonly werewolfMail: WerewolfMail;
   private weatherSince = 0;
   private nextStrike = 0;
   /** The project file is already committed. Retry its SQLite copy while the server is up. */
@@ -126,10 +128,13 @@ export class Game {
     this.reversi = reversiTables(store, changed('Reversi', 'reversi.changed'));
     this.go = goTables(store, changed('Go', 'go.changed'));
     this.onTick.push(now => { this.reversi.sweep(now); this.go.sweep(now); });
+    this.werewolfMail = werewolfMailFromEnv(store);
     this.werewolf = new WerewolfHall(store, {
       changed: game => this.werewolfChanged(game),
       message: (game, channel) => {
-        for (const c of this.werewolfAudience(game)) this.send(c, { t: 'werewolf.message', id: game.id, channel });
+        for (const c of this.werewolfAudience(game)) if (channelsFor(game, c.user.id).read.includes(channel)) {
+          this.send(c, { t: 'werewolf.message', id: game.id, channel });
+        }
       },
       posted: ids => {
         for (const id of ids) {
@@ -137,6 +142,7 @@ export class Game {
           if (c) this.send(c, { t: 'post', unread: this.werewolf.post.unread(id), arrived: 1 });
         }
       },
+      queueMail: (ids, now) => this.werewolfMail.enqueue(ids, now),
       rewarded: (user, reward) => {
         const c = this.clients.get(user.id);
         if (!c) return;
@@ -147,6 +153,7 @@ export class Game {
       presentIn: roomId => new Set([...(this.rooms.get(roomId)?.occupants.keys() ?? [])].filter(id => this.clients.has(id))),
     });
     this.onTick.push(now => this.werewolf.tick(now));
+    this.onTick.push(now => { void this.werewolfMail.flush(now).catch(error => console.error('[Werewolf mail queue]', error)); });
     for (const [id, layout] of Object.entries(PUBLIC_LAYOUTS)) this.ensurePublicRoom(id, layout);
     for (const s of SETTLEMENTS) this.ensureCommonRoom(s);
     this.assignAddresses();
@@ -633,6 +640,13 @@ export class Game {
   // ------------------------------------------------------------ werewolf
   private werewolfGame(id: unknown): WerewolfGame {
     return this.werewolf.get(String(id)) ?? err('That game has been cleared away');
+  }
+
+  private werewolfAction(c: Client, id: string, revision: number | undefined, apply: (game: WerewolfGame) => void) {
+    const game = this.werewolfGame(id);
+    if (revision !== undefined && revision !== game.revision) return { ...viewFor(game, c.user.id), stale: true as const };
+    apply(game);
+    return viewFor(game, c.user.id);
   }
 
   /** Who hears that a game changed: its players wherever they are, and everyone in its room. */
@@ -1778,44 +1792,74 @@ export class Game {
     'werewolf.list': c => {
       const here = c.roomId ? this.werewolf.inRoom(c.roomId) : null;
       const mine = this.werewolf.gamesOf(c.user.id).filter(g => g.id !== here?.id).map(g => viewFor(g, c.user.id));
-      return { here: here ? viewFor(here, c.user.id) : null, mine, wins: c.user.data.werewolfWins ?? 0 };
+      return {
+        here: here ? viewFor(here, c.user.id) : null, mine,
+        wins: c.user.data.werewolfWins ?? 0, correctGuesses: c.user.data.werewolfCorrectGuesses ?? 0,
+      };
+    },
+    'werewolf.destinations': c => {
+      const friends = new Set(this.store.friendIds(c.user.id));
+      const blockedBy = new Set(this.store.blockedBy(c.user.id));
+      return this.werewolf.liveGames().flatMap(game => {
+        const room = this.rooms.get(game.roomId)?.record ?? this.store.room(game.roomId);
+        if (!room || room.id === c.roomId || this.visitError(c, room, blockedBy, friends)) return [];
+        if (game.players.some(p => c.blocked.has(p.id) || blockedBy.has(p.id))) return [];
+        const { id, roomId, speed, phase } = viewFor(game, c.user.id);
+        return [{ id, roomId, roomName: room.name, speed, phase }];
+      }).sort((a, b) => Number(b.phase === 'lobby') - Number(a.phase === 'lobby') || a.roomName.localeCompare(b.roomName));
     },
     'werewolf.view': (c, { id }) => this.werewolf.view(String(id), c.user.id),
-    'werewolf.host': (c, { speed, revealRoles, duskMinute }) => {
+    'werewolf.host': (c, { speed, setup = 'classic', revealRoles, duskMinute, slowDayHours, weekdaysOnly }) => {
       const room = this.currentRoom(c);
       const why = this.werewolfHostError(c, room);
       if (why) err(why);
       if (speed !== 'evening' && speed !== 'slow') err('Choose an evening game or a slow one');
+      if (!isWerewolfSetup(setup)) err('Choose a Werewolf setup');
+      if (slowDayHours !== undefined && !SLOW_DAY_LENGTHS.includes(slowDayHours)) err('Choose one of the listed day lengths');
+      if (isPhalla(setup) && room.shape.capacity < minWerewolfPlayers(setup)) err('Host this setup in a room with more seats.');
       const game = this.werewolf.host({
-        roomId: room.record.id, roomName: room.record.name, host: { id: c.user.id, name: c.user.username }, speed,
+        roomId: room.record.id, roomName: room.record.name, host: { id: c.user.id, name: c.user.username }, speed, setup,
+        ...(isPhalla(setup) ? { seatLimit: room.shape.capacity } : {}),
         revealRoles: revealRoles !== false, duskMinute: Number.isFinite(duskMinute) ? Number(duskMinute) : undefined,
+        slowDayHours, weekdaysOnly: weekdaysOnly === true,
       });
       return viewFor(game, c.user.id);
     },
-    'werewolf.join': (c, { id }) => {
-      const game = this.werewolfGame(id);
+    'werewolf.join': (c, { id, revision }) => this.werewolfAction(c, id, revision, game => {
       if (c.roomId !== game.roomId) err(`Go to ${game.roomName} to join this game`);
       // A game where one player can't see another's messages doesn't work.
       if (game.players.some(p => c.blocked.has(p.id) || this.store.blocked(p.id).includes(c.user.id))) {
         err('There’s a block between you and someone in this game, so you can’t join it');
       }
       this.werewolf.join(game.id, { id: c.user.id, name: c.user.username });
-      return viewFor(game, c.user.id);
-    },
-    'werewolf.leave': (c, { id }) => { const game = this.werewolfGame(id); this.werewolf.leave(game.id, c.user.id); return viewFor(game, c.user.id); },
-    'werewolf.start': (c, { id }) => { const game = this.werewolfGame(id); this.werewolf.start(game.id, c.user.id); return viewFor(game, c.user.id); },
-    'werewolf.vote': (c, { id, target }) => { const game = this.werewolfGame(id); this.werewolf.vote(game.id, c.user.id, String(target)); return viewFor(game, c.user.id); },
-    'werewolf.order': (c, { id, target }) => { const game = this.werewolfGame(id); this.werewolf.order(game.id, c.user.id, String(target)); return viewFor(game, c.user.id); },
-    'werewolf.end': (c, { id }) => { const game = this.werewolfGame(id); this.werewolf.end(game.id, c.user.id); return viewFor(game, c.user.id); },
-    'werewolf.say': (c, { id, channel, text }) => {
+    }),
+    'werewolf.leave': (c, { id, revision }) => this.werewolfAction(c, id, revision, game => this.werewolf.leave(game.id, c.user.id)),
+    'werewolf.start': (c, { id, revision }) => this.werewolfAction(c, id, revision, game => this.werewolf.start(game.id, c.user.id)),
+    'werewolf.vote': (c, { id, revision, target }) => this.werewolfAction(c, id, revision, game => this.werewolf.vote(game.id, c.user.id, String(target))),
+    'werewolf.order': (c, { id, revision, target, secondTarget }) => this.werewolfAction(c, id, revision, game => {
+      this.werewolf.order(game.id, c.user.id, target === null ? null : String(target), undefined, secondTarget === undefined ? undefined : String(secondTarget));
+    }),
+    'werewolf.mafia': (c, { id, revision, target }) => this.werewolfAction(c, id, revision, game => {
+      this.werewolf.mafiaOrder(game.id, c.user.id, target === null ? null : String(target));
+    }),
+    'werewolf.bet': (c, { id, revision, target, role }) => this.werewolfAction(c, id, revision, game => {
+      this.werewolf.bet(game.id, c.user.id, String(target), role);
+    }),
+    'werewolf.end': (c, { id, revision }) => this.werewolfAction(c, id, revision, game => this.werewolf.end(game.id, c.user.id)),
+    'werewolf.say': (c, { id, channel, text, actionId }) => {
       const game = this.werewolfGame(id);
       if (!limits.chat.take(`chat:${c.user.id}`)) err('You’re chatting very fast — take a breath');
-      if (channel !== 'village' && channel !== 'wolves' && channel !== 'graveyard') err('Choose a channel');
-      this.werewolf.say(game.id, { id: c.user.id, name: c.user.username }, channel, filterText(String(text ?? '')).text);
+      if (!WEREWOLF_CHANNELS.includes(channel)) err('Choose a channel');
+      if (actionId !== undefined && (typeof actionId !== 'string' || !/^[a-z0-9-]{16,64}$/i.test(actionId))) err('Invalid message request');
+      this.werewolf.say(game.id, { id: c.user.id, name: c.user.username }, channel, filterText(String(text ?? '')).text, undefined, actionId);
       return { ok: true as const };
     },
     'werewolf.messages': (c, { id, channel }) => this.werewolf.messages(this.werewolfGame(id).id, c.user.id, channel),
     'post.list': c => this.werewolf.post.list(c.user.id),
+    'post.email.status': c => this.werewolfMail.status(c.user.id),
+    'post.email.begin': (c, { address }) => this.werewolfMail.begin(c.user.id, String(address ?? '')),
+    'post.email.confirm': (c, { code }) => this.werewolfMail.confirm(c.user.id, String(code ?? '')),
+    'post.email.disable': c => this.werewolfMail.disable(c.user.id),
     'post.read': (c, { id }) => {
       this.werewolf.post.read(c.user.id, String(id), Date.now());
       return { unread: this.werewolf.post.unread(c.user.id) };

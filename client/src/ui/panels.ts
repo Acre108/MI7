@@ -18,7 +18,7 @@ import { GARMENTS, personaSource, prizeGarments, shopSource, UMBRELLAS } from '.
 import { FINISH_LIST } from '../../../shared/finishes';
 import { currentAlerts, knowledgeQuizzes } from './playAlerts';
 import { net } from '../net';
-import { observeThumbnails, swatch, thumbInto } from '../render/thumbs';
+import { observeThumbnails, swatch, thumbInto, thumbnail } from '../render/thumbs';
 import { state } from '../state';
 import { btn, h, icon, modal, NO_AUTOFILL, timeAgo, toast } from './dom';
 import { openReport } from './report';
@@ -174,19 +174,81 @@ export function openCatalogue(tab: FurnitureSectionId | 'pets' | 'materials' = '
   const body = h('div', { class: 'catalogue' });
   let active = tab;
   let stopThumbnails: (() => void) | undefined;
-  const m = modal('Catalogue', body, { wide: true, onClose: () => { off(); stopThumbnails?.(); } });
+  let previewId: string | null = null;
+  let previewAngle = 0;
+  let previewRender: AbortController | undefined;
+  const m = modal('Catalogue', body, { wide: true, onClose: () => { off(); stopThumbnails?.(); previewRender?.abort(); } });
+  const openPreview = (id: string | null) => {
+    const previous = previewId;
+    previewId = id;
+    previewAngle = 0;
+    draw();
+    const focus = id ? body.querySelector<HTMLElement>('.werewolf-back')
+      : [...body.querySelectorAll<HTMLElement>('[data-preview-id]')].find(button => button.dataset.previewId === previous);
+    focus?.focus();
+  };
   const draw = () => {
     stopThumbnails?.();
+    previewRender?.abort();
     const p = state.profile!;
     const tabs = h('div', { class: 'tabs big' },
       h('button', { class: `tab ${active === 'pets' ? 'on' : ''}`, onclick: () => { active = 'pets'; draw(); } }, 'Pets'),
-      ...FURNITURE_SECTIONS.map((t) => h('button', { class: `tab ${active === t.id ? 'on' : ''}`, style: { '--theme': t.colour }, onclick: () => { sfx.click(); active = t.id; draw(); } }, t.name)),
+      ...FURNITURE_SECTIONS.map((t) => h('button', { class: `tab ${active === t.id ? 'on' : ''}`, style: { '--theme': t.colour },
+        'aria-pressed': String(active === t.id), onclick: () => {
+          sfx.click();
+          if (active !== t.id) previewId = null;
+          active = t.id;
+          m.el.scrollTop = 0;
+          draw();
+        } }, t.name)),
       h('button', { class: `tab ${active === 'materials' ? 'on' : ''}`, onclick: () => { sfx.click(); active = 'materials'; draw(); } }, 'Floors & walls'));
     let content: HTMLElement;
     if (active === 'pets') {
       content = h('div', { class: 'grid shop-grid' }, ...Array.from(PETS.values(), pet =>
         h('div', { class: 'shop-card' }, catalogueThumb(pet.id), h('b', null, pet.name),
           h('small', { class: 'muted-text' }, pet.desc), findStock({ id: pet.id, kind: 'pet' }, pet.price, m.close))));
+    } else if (active === 'werewolf') {
+      const selected = previewId && FURNITURE[previewId];
+      if (selected) {
+        const img = h('img', { class: 'thumb werewolf-preview-image', alt: selected.name, width: 320, height: 320 });
+        const angle = h('span', { class: 'muted-text', 'aria-live': 'polite' });
+        const turn = (step: number) => {
+          previewAngle = (previewAngle + step + 4) % 4;
+          previewRender?.abort();
+          const controller = new AbortController();
+          previewRender = controller;
+          const number = previewAngle + 1;
+          void thumbnail(selected.id, controller.signal, 'furniture', previewAngle).then(url => {
+            if (!url || controller.signal.aborted) return;
+            img.src = url;
+            img.classList.add('ready');
+            img.alt = `${selected.name}, view ${number} of 4`;
+            angle.textContent = `View ${number} of 4`;
+          });
+        };
+        content = h('section', { class: 'stack werewolf-catalogue' },
+          h('div', { class: 'row' }, btn('Back to Werewolf keepsakes', () => openPreview(null), 'small ghost werewolf-back')),
+          h('div', { class: 'werewolf-preview' },
+            h('div', { class: 'werewolf-preview-stage' }, img,
+              h('div', { class: 'row tight wrap' }, btn('Rotate left', () => turn(-1), 'small'),
+                btn('Rotate right', () => turn(1), 'small')), angle),
+            h('div', { class: 'werewolf-preview-copy' }, h('h3', null, selected.name),
+              h('p', null, selected.desc),
+              h('div', { class: 'werewolf-condition' }, h('strong', null, p.collection.includes(selected.id) ? 'Collected' : 'How to earn it'),
+                h('p', null, selected.source?.label),
+                h('small', { class: 'muted-text' }, 'Awarded at the end of the game that triggers it.')))));
+        turn(0);
+      } else {
+        content = h('section', { class: 'stack werewolf-catalogue', 'aria-label': 'Werewolf keepsakes' },
+          h('div', { class: 'grid shop-grid' }, furnitureInSection('werewolf').map(f =>
+            h('article', { class: `shop-card werewolf-catalogue-card${p.collection.includes(f.id) ? ' collected' : ''}` }, catalogueThumb(f.id),
+              h('h3', null, f.name), h('p', { class: 'desc muted-text' }, f.desc),
+              h('small', { class: 'werewolf-card-condition' }, f.source?.label),
+              p.collection.includes(f.id) ? h('small', null, 'Collected') : null,
+              btn('Preview', () => openPreview(f.id), 'small', {
+                'aria-label': `Preview ${f.name}`, dataset: { previewId: f.id },
+              })))));
+      }
     } else if (active === 'materials') {
       content = h('div', { class: 'grid shop-grid' }, ...MATERIALS_LIST.map((mat) => {
         const owned = p.materials.includes(mat.id);
@@ -269,7 +331,8 @@ export function openCatalogue(tab: FurnitureSectionId | 'pets' | 'materials' = '
             h('small', { class: 'muted-text' }, owned ? 'Owned · wear it in Your look' : 'Umbrella · wear it in Your look'), action)];
         })));
     }
-    body.replaceChildren(tabs, content);
+    if (active === 'werewolf' && previewId) body.replaceChildren(content);
+    else body.replaceChildren(tabs, content);
     stopThumbnails = observeThumbnails(m.el);
   };
   draw();

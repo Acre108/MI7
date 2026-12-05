@@ -4,7 +4,7 @@
 // room card opens the panel.
 
 import type { WerewolfView } from '../../../shared/werewolf';
-import { NOBODY } from '../../../shared/werewolf';
+import { NOBODY, isPhalla } from '../../../shared/werewolf';
 import { app } from '../app';
 import { net } from '../net';
 import { setGameNight } from '../render/daylight';
@@ -25,7 +25,7 @@ export function werewolfStage(overlay: HTMLElement): HTMLElement {
       const s = Math.max(0, Math.ceil((v.deadline - Date.now() - app.serverOffset) / 1000));
       left = ` · ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
     }
-    return `Werewolf · ${phase}${left}`;
+    return `${isPhalla(v.setup) ? 'Phalla' : 'Werewolf'} · ${phase}${left}`;
   };
 
   const clearTags = () => { for (const el of tags.values()) el.remove(); tags.clear(); };
@@ -39,6 +39,7 @@ export function werewolfStage(overlay: HTMLElement): HTMLElement {
     const here = view && view.roomId === state.room?.id ? view : null;
     chip.hidden = !here;
     if (here) chip.textContent = label(here);
+    app.world.setWerewolfNotice(!!here && here.phase !== 'over');
     setGameNight(!!here && here.speed === 'evening' && here.phase === 'night');
     app.world.setGhosts(new Set(here && here.phase !== 'lobby' ? here.players.filter(p => !p.alive).map(p => p.id) : []));
     clearTags();

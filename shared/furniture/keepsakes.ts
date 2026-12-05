@@ -1,7 +1,7 @@
 import type { FurnitureDef } from '../types';
 import { initialReversiBoard, REVERSI_PRIZE, REVERSI_SIZE, REVERSI_WINS } from '../reversi';
 import { GO_PRIZE, GO_SIZE, GO_WINS } from '../go';
-import { WEREWOLF_MILESTONES, WEREWOLF_PRIZE, WEREWOLF_WINS } from '../werewolf';
+import { WEREWOLF_GUESS_MILESTONES, WEREWOLF_MILESTONES, WEREWOLF_PRIZE, WEREWOLF_WINS } from '../werewolf';
 import { B, C, K, S, T, PAL, game, quiz } from './parts';
 import { fourLettersFurniture } from './fourLetters';
 import { starSignFurniture } from './starSign';
@@ -159,6 +159,7 @@ export const keepsakeFurniture: FurnitureDef[] = [
     ],
   },
   ...werewolfMilestoneFurniture(),
+  ...werewolfGuessFurniture(),
   {
     id: 'chime-mobile', name: 'Chime Mobile', theme: 'keepsakes',
     desc: 'Five brass tubes on a wooden ring, tuned to the tune you played back. Won at Wind Chimes.',
@@ -179,6 +180,61 @@ export const keepsakeFurniture: FurnitureDef[] = [
     ],
   },
 ];
+
+function werewolfGuessFurniture(): FurnitureDef[] {
+  const source = (prize: string) => {
+    const { guesses } = WEREWOLF_GUESS_MILESTONES.find(m => m.prize === prize)!;
+    return game('werewolf', `Make ${guesses} correct graveyard guesses in Werewolf`);
+  };
+  return [
+    {
+      id: 'ghost-in-a-jar', name: 'Ghost in a Jar', theme: 'keepsakes', kind: 'floor', size: [1, 1],
+      desc: 'A little porcelain ghost under glass. It looks like it knows something.',
+      source: source('ghost-in-a-jar'), height: .56, small: true, price: null,
+      parts: [
+        C([.41, .06, .41], [0, 0, 0], PAL.plum, { role: 'hard' }),
+        C([.37, .4, .37], [0, .06, 0], PAL.powder, { role: 'glass' }),
+        C([.39, .06, .39], [0, .46, 0], PAL.honey, { role: 'wood' }),
+        S([.08, .04, .08], [0, .52, 0], PAL.brass, { role: 'metal' }),
+        S([.21, .28, .17], [0, .11, 0], PAL.white, { role: 'hard' }),
+        ...[-.06, 0, .06].map(x => S([.075, .09, .13], [x, .105, 0], PAL.white, { role: 'hard' })),
+        ...[-1, 1].flatMap(side => [-.039, .039].map(x =>
+          S([.022, .032, .02], [x, .275, side * .079], PAL.charcoal, { role: 'hard' }))),
+      ],
+    },
+    {
+      id: 'graveyard-abacus', name: 'Graveyard Abacus', theme: 'keepsakes', kind: 'floor', size: [1, 1],
+      desc: 'Lilac and brass beads for keeping count after lights out.',
+      source: source('graveyard-abacus'), height: .5, small: true, price: null,
+      parts: [
+        B([.56, .06, .24], [0, 0, 0], PAL.walnut, { role: 'wood' }),
+        ...[-.24, .24].map(x => B([.042, .42, .095], [x, .06, 0], PAL.walnut, { role: 'wood' })),
+        B([.52, .04, .095], [0, .46, 0], PAL.honey, { role: 'wood' }),
+        ...[.15, .25, .35].flatMap((y, row) => [
+          C([.019, .46, .019], [0, y - .23, 0], PAL.brass, { role: 'metal', rot: [0, 0, 90] }),
+          ...[-.16, -.1, .04, .105, .17].map((x, index) =>
+            S([.06, .074, .074], [x + (index < 2 ? row * .025 : 0), y - .037, 0],
+              (row + index) % 2 ? PAL.lilac : PAL.brass, { role: (row + index) % 2 ? 'hard' : 'metal' })),
+        ]),
+      ],
+    },
+    {
+      id: 'midnight-bell', name: 'Midnight Bell', theme: 'keepsakes', kind: 'floor', size: [1, 1],
+      desc: 'A dark bronze bell on a walnut stand, with a moon on either face.',
+      source: source('midnight-bell'), height: .74, small: true, price: null,
+      parts: [
+        B([.61, .07, .39], [0, 0, 0], PAL.walnut, { role: 'wood' }),
+        ...[-.245, .245].map(x => B([.065, .61, .09], [x, .07, 0], PAL.walnut, { role: 'wood' })),
+        B([.56, .064, .09], [0, .676, 0], PAL.honey, { role: 'wood' }),
+        T([.12, .023, .12], [0, .58, 0], PAL.iron, { role: 'metal', rot: [90, 0, 0] }),
+        C([.32, .32, .32], [0, .244, 0], '#a37855', { taper: .52, role: 'metal' }),
+        C([.38, .052, .38], [0, .207, 0], PAL.brass, { role: 'metal' }),
+        S([.085, .08, .085], [0, .16, 0], PAL.iron, { role: 'metal' }),
+        ...[-1, 1].map(side => S([.062, .062, .022], [0, .365, side * .127], PAL.butter, { role: 'metal' })),
+      ],
+    },
+  ];
+}
 
 /** Werewolf's milestone keepsakes, for 5, 10 and 50 counted wins on either side. Each label
  *  quotes its milestone, so changing one in shared/werewolf.ts changes what players read. */

@@ -13,10 +13,11 @@ import { net } from './net';
 import type { World } from './render/world';
 import { state } from './state';
 import { toast } from './ui/dom';
-import { openTableGames } from './games/registry';
+import { GAME_LAUNCHERS, openTableGames } from './games/registry';
 import { inspectPixelArt } from './ui/pixelPaint';
 import { openWorkStand } from './ui/workStand';
 import { openPinboard } from './ui/pinboard';
+import { openPost } from './ui/post';
 import { PINBOARD } from '../../shared/post';
 import { openShop } from './ui/panels';
 import { SHOP_BY_ROOM, SHOP_COUNTER } from '../../shared/shops';
@@ -138,16 +139,16 @@ export class Controller {
     this.lastHover = { x, y };
     if (!state.room || !state.shape) return;
     if (state.mode === 'walk') {
-      const p = this.world.pick(x, y, { items: true, avatars: true, thresholds: true });
+      const p = this.world.pick(x, y, { items: true, avatars: true, thresholds: true, doormat: true, werewolfNotice: true });
       const seat = p.item && FURNITURE[p.item.def]?.seat;
       const table = p.item && FURNITURE[p.item.def]?.table ? FURNITURE[p.item.def] : null;
       const entrance = p.item && buildingEntrance(p.item.uid);
       const counter = p.item?.uid === SHOP_COUNTER && SHOP_BY_ROOM.has(state.room.id);
       this.canvas.title = p.shopkeeper ? `Shop with ${p.shopkeeper}` :
-        entrance ? `Enter ${entrance.label}` : table?.name ?? (counter ? 'Shop' : p.threshold ? 'Leave the street' : '');
-      this.canvas.style.cursor = p.avatar || p.shopkeeper || seat || p.pet || table || p.threshold || entrance || counter ? 'pointer' : '';
+        entrance ? `Enter ${entrance.label}` : table?.name ?? (p.werewolfNotice ? 'Werewolf noticeboard' : p.doormat ? 'Your post' : counter ? 'Shop' : p.threshold ? 'Leave the street' : '');
+      this.canvas.style.cursor = p.avatar || p.shopkeeper || seat || p.pet || table || p.threshold || p.doormat || p.werewolfNotice || entrance || counter ? 'pointer' : '';
       const blocked = p.tile && blockedTiles(state.shape, state.room.layout).has(`${p.tile[0]},${p.tile[1]}`);
-      const marker: [number, number] | null = p.avatar || p.shopkeeper || p.threshold ? null
+      const marker: [number, number] | null = p.avatar || p.shopkeeper || p.threshold || p.doormat || p.werewolfNotice ? null
         : entrance?.door ? [entrance.door.x, entrance.door.z]
         : seat && p.itemPoint ? [Math.floor(p.itemPoint.x), Math.floor(p.itemPoint.z)] : blocked ? null : p.tile;
       this.world.showMarker(marker, seat || entrance ? '#ffe39a' : '#ffffff');
@@ -217,9 +218,11 @@ export class Controller {
   private async click(x: number, y: number) {
     if (!state.room || !state.shape) return;
     if (state.mode === 'walk') {
-      const p = this.world.pick(x, y, { items: true, avatars: true, walls: true });
+      const p = this.world.pick(x, y, { items: true, avatars: true, walls: true, doormat: true, werewolfNotice: true });
       if (p.avatar) return this.onAvatarClick(p.avatar);
       if (p.shopkeeper) return openShop();
+      if (p.doormat) return openPost();
+      if (p.werewolfNotice && state.werewolfHere) return GAME_LAUNCHERS.werewolf(state.werewolfHere);
       if (p.workStand) return openWorkStand();
       if (p.item?.uid === SHOP_COUNTER && SHOP_BY_ROOM.has(state.room.id)) return openShop();
       const display = p.wallItem ?? p.item;

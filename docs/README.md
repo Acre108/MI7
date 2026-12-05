@@ -16,7 +16,7 @@ Earlier on 4 December: milestone 2 of the place-maps plan is done. Willow Lane's
 | [Kudos and the work stand](plan-kudos.md) | Implemented | Playtest the weekly allowance, gift limit and first earned reward. |
 | [Pixel Paint](plan-pixel-art.md) | Implemented | Playtest the time to display a framed picture or a repeating rug tile on mouse and touch. |
 | [Games at the Common Room table](plan-table-games.md) | Reversi and Go built (Go with dead-stone marking, agreement and resuming): set out on any tagged table, saved across restarts, with a two-minute reconnect grace and a keepsake for the first win | Chess, then Dots and Boxes, then Halma. Go went in before Chess, out of the original order. |
-| [Werewolf](plan-werewolf.md) | Steps 1–5 built: evening and slow games, staging in the room, and the post, which now also carries letters between players, postcards and the Pinboard | Step 6 (more roles, push or email, very slow days), the noticeboard piece, a clickable doormat stack, and running games on the "where to?" panel. |
+| [Werewolf](plan-werewolf.md) | Classic and four Phalla setups at both speeds, plus a slow beginner setup. Public rules, vote history, dusk recaps, postgame replay and [15 role interaction keepsakes](plan-werewolf.md#one-off-keepsakes-for-role-interactions) are implemented. | Human playtests and a configured mail delivery check. |
 | [The Lamplight & Plum palette](plan-palette.md) | Built. It's the only palette; the pastel switch is gone | Nothing |
 | [Content expansion](plan-content-expansion.md) | Done and reviewed. A real pre-expansion save is now a test fixture | Nothing |
 | [Weather and outdoor areas](plan-weather.md) | Built in full, with the Roof Terrace and balconies | Nothing. The open questions on seasons and gameplay are listed below. |
@@ -67,11 +67,9 @@ Earlier on 4 December: milestone 2 of the place-maps plan is done. Willow Lane's
 - ~~The starter studio~~ Retired: everyone starts in a city flat in Pebble Court's block. Flats are on every floor.
 - ~~Shared streets outside houses~~ Tried and dropped (30 November): three doors out of one house led to three different-looking streets. A house's front door opens the "where to?" panel, as before; its balcony and garden now show the same building from the front and back.
 
-**Werewolf** (defaults as built; say if any should change)
-- **Name and theme:** "Werewolf" everywhere for now. Places could re-skin it later with the same rules.
-- **Revealing roles when a player leaves:** on by default; the host can turn it off.
-- **The dead reading the wolves' chat:** off, so the dead can't tip off the living in a week-long game.
-- **Push or email when a letter arrives:** not built. It needs a consent screen, a way to stop and a privacy note.
+**Werewolf**
+- ~~**Name and theme, revealing roles on leaving, the dead reading the wolves' chat**~~ Confirmed as built (5 December).
+- **Email when a Werewolf letter arrives:** players can verify an address and opt in under **Your post → Email alerts** when a sender is configured.
 
 ## Ideas that span plans
 

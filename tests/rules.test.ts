@@ -65,6 +65,18 @@ test('catalogue is complete and consistent', () => {
   }
 });
 
+test('Werewolf interaction rewards have their own catalogue shelf', () => {
+  const designs = furnitureInSection('werewolf');
+  assert.equal(designs.length, 15);
+  assert.equal(FURNITURE['bus-crash'].name, 'Bus Crash');
+  for (const item of designs) {
+    assert.equal(item.price, null, item.id);
+    assert.deepEqual([item.source?.type, item.source?.id], ['interaction', 'werewolf']);
+    assert.ok(item.source?.label, `${item.id}: has a planned unlock condition`);
+    assert.ok(!furnitureInSection('keepsakes').includes(item), `${item.id}: only on its own shelf`);
+  }
+});
+
 test('catalogue shelves and set membership are independent', () => {
   for (const t of THEMES) {
     const shelf = furnitureInSection(t.id);

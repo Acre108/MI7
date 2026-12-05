@@ -1,6 +1,7 @@
 import type { FurnitureDef, FurnitureSectionId, MaterialDef, ThemeDef, ThemeId } from './types';
 import type { Season } from './weather';
 import { keepsakeFurniture } from './furniture/keepsakes';
+import { werewolfInteractionFurniture } from './furniture/werewolfKeepsakes';
 import { windowFurniture } from './furniture/windows';
 import { cabinFurniture, cabinMaterials } from './furniture/cabin';
 import { seasideFurniture, seasideMaterials } from './furniture/seaside';
@@ -14,7 +15,11 @@ import { treeFurniture } from './furniture/trees';
 import { essentialsFurniture } from './furniture/essentials';
 
 export { PAL } from './furniture/parts';
-export const FURNITURE_LIST: FurnitureDef[] = [...cabinFurniture, ...seasideFurniture, ...gardenFurniture, ...studioFurniture, ...essentialsFurniture, ...courtFurniture, ...villageFurniture, ...rooftopFurniture, ...treeFurniture, ...weatherFurniture, ...keepsakeFurniture, ...windowFurniture];
+export const FURNITURE_LIST: FurnitureDef[] = [
+  ...cabinFurniture, ...seasideFurniture, ...gardenFurniture, ...studioFurniture, ...essentialsFurniture,
+  ...courtFurniture, ...villageFurniture, ...rooftopFurniture, ...treeFurniture, ...weatherFurniture,
+  ...keepsakeFurniture, ...werewolfInteractionFurniture, ...windowFurniture,
+];
 export const FURNITURE: Record<string, FurnitureDef> = Object.fromEntries(FURNITURE_LIST.map((d) => [d.id, d]));
 
 // ---------------------------------------------------------------- materials
@@ -51,6 +56,7 @@ export const FURNITURE_SECTIONS: { id: FurnitureSectionId; name: string; colour:
   { id: 'essentials', name: 'Home Essentials', colour: '#8bac9c' },
   { id: 'weather', name: 'Weather', colour: '#8fb3cf' },
   { id: 'keepsakes', name: 'Keepsakes', colour: '#a68cc9' },
+  { id: 'werewolf', name: 'Werewolf keepsakes', colour: '#a68cc9' },
 ];
 
 export function furnitureInSection(id: FurnitureSectionId) {

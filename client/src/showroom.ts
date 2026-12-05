@@ -101,6 +101,7 @@ function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
   people.push({ id: 'sitter', avatar: randomLook(0.93), x: 5, z: 1, facing: 0, sitY: 0.42 });
   const court = view && (overlooksCourt(address) || key === ROOFTOP_ID) ? { items: courtLayout().items, people } : undefined;
   world.setRoom(shape, layout, 'a', view && { ...view, neighbours, court }, outlook(shape, address), labels);
+  if (params.has('werewolf')) world.setWerewolfNotice(true);
   // The windows of the home behind, as a new resident of that place has them.
   // Pebble Court isn't a settlement: its homes are flats, on the side of the block the address says.
   const house = shape.id !== BALCONY_SHAPE_ID ? null : from === STARTER_PLACE ? HOUSES.flat : SETTLEMENT[from] && HOUSES[SETTLEMENT[from].house];
@@ -401,6 +402,8 @@ export function startShowroom(root: HTMLElement) {
     h('b', null, 'Showroom'), h('div', { class: 'muted-text' }, `${layout.items.length + layout.wallItems.length} items · Q/E rotate · scroll to zoom`)));
   const world = new World(stage);
   world.setRoom(shape, layout);
+  const turns = (Number.parseInt(params.get('turn') ?? '', 10) || 0) % 4;
+  for (let i = 0; i < turns; i++) world.rotateView(1, true);
   if (size === 14) world.zoomBy(0.8);
   const zoom = Number(params.get('zoom'));
   if (zoom > 0) world.zoomBy(zoom);

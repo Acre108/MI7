@@ -13,6 +13,7 @@ import { state } from '../state';
 import { btn, confirmBox, h, icon, modal, timeAgo, toast } from './dom';
 import { myPinboards, postcardPicture } from './pinboard';
 import { openReport } from './report';
+import type { WerewolfEmailStatus } from '../../../shared/protocol';
 
 let open: { close(): void; write(to?: string, subject?: string): void } | null = null;
 
@@ -40,17 +41,43 @@ export async function writeLetter(to = '', subject = '') {
 export async function openPost() {
   if (open) return;
   let letters: Letter[];
-  try { letters = await net.request('post.list', {}); } catch (e) { toast((e as Error).message, 'warn'); return; }
+  let email: WerewolfEmailStatus | null;
+  try {
+    [letters, email] = await Promise.all([net.request('post.list', {}), net.request('post.email.status', {}).catch(() => null)]);
+  } catch (e) { toast((e as Error).message, 'warn'); return; }
+  if (open) return;
   const body = h('div', { class: 'post' });
   const m = modal('Your post', body, { wide: true, onClose: () => { open = null; } });
 
+  const emailSettings = () => {
+    if (!email) return;
+    const address = h('input', { type: 'email', autocomplete: 'email', 'aria-label': 'Email address', placeholder: 'Email address' });
+    const code = h('input', { type: 'text', autocomplete: 'one-time-code', 'aria-label': 'Confirmation code', placeholder: 'Confirmation code' });
+    const save = async (action: () => Promise<NonNullable<typeof email>>) => {
+      try { email = await action(); if (open) emailSettings(); }
+      catch (error) { toast((error as Error).message, 'warn'); }
+    };
+    body.replaceChildren(h('div', { class: 'stack' },
+      h('h3', null, 'Werewolf email alerts'),
+      h('p', null, 'Get an email when Werewolf post arrives. Pebble Court stores your address and uses Resend to send alerts. The email names the game and leaves the letter itself in your post.'),
+      email.enabled ? h('p', null, 'Alerts are on.') : null,
+      email.available ? h('div', { class: 'row wrap' }, address,
+        btn('Send a confirmation code', () => save(() => net.request('post.email.begin', { address: address.value })), 'small')) : null,
+      email.available && email.pending ? h('div', { class: 'row wrap' }, code,
+        btn('Confirm and turn on alerts', () => save(() => net.request('post.email.confirm', { code: code.value })), 'small primary')) : null,
+      h('div', { class: 'row wrap' },
+        email.enabled || email.pending ? btn('Turn off email alerts', () => save(() => net.request('post.email.disable', {})), 'ghost') : null,
+        btn('Back to your post', list, 'ghost'))));
+  };
+
   const list = () => {
     const write = btn([icon('envelope', 18), 'Write a letter'], () => compose(), 'primary');
+    const alerts = email && (email.available || email.enabled || email.pending) ? btn('Email alerts', emailSettings, 'ghost') : null;
     if (!letters.length) {
-      body.replaceChildren(h('p', { class: 'muted' }, 'Nothing on the mat. Write to a neighbour, and their reply will land here.'), h('div', { class: 'row' }, write));
+      body.replaceChildren(h('p', { class: 'muted' }, 'Nothing on the mat. Write to a neighbour, and their reply will land here.'), h('div', { class: 'row' }, write, alerts));
       return;
     }
-    body.replaceChildren(h('div', { class: 'row' }, write), h('ul', { class: 'post-list' }, letters.map(letter => h('li', null,
+    body.replaceChildren(h('div', { class: 'row' }, write, alerts), h('ul', { class: 'post-list' }, letters.map(letter => h('li', null,
       h('button', { class: `post-row ${letter.readAt ? '' : 'unread'}`, type: 'button', onclick: () => read(letter) },
         h('span', { class: 'post-subject' }, letter.subject),
         h('span', { class: 'post-meta' }, `${letter.from} · ${timeAgo(letter.sentAt)}`))))));

@@ -37,13 +37,22 @@ test('every listed game has a prize, server handlers, and a Play card written fr
       assert.ok(m.wins > Number(g.rules[g.winRule]), `${m.prize}: a milestone comes after the first prize`);
       assert.ok(minigameCard(g).howTo.includes(String(m.wins)), `${g.id}: the card mentions the ${m.wins}-win keepsake`);
     }
+    for (const m of g.guessMilestones ?? []) {
+      const keepsake = FURNITURE[m.prize];
+      assert.equal(keepsake.price, null, `${m.prize}: can't be bought`);
+      assert.deepEqual([keepsake.source?.type, keepsake.source?.id], ['minigame', g.id]);
+      assert.ok(keepsake.source!.label.includes(`Make ${m.guesses} correct graveyard guesses`));
+      assert.ok(minigameCard(g).howTo.includes(String(m.guesses)));
+    }
     if (g.id !== 'reversi' && g.id !== 'go' && g.id !== 'werewolf') {
       for (const action of ['start', 'end']) assert.ok(GAME_OPS.includes(`${g.id}.${action}` as never), `${g.id}: no ${action} handler`);
     }
   }
   for (const op of GAME_OPS) assert.ok(MINIGAMES.some((g) => op.startsWith(`${g.id}.`)), `${op}: handler for a game that isn't listed`);
   for (const d of FURNITURE_LIST) {
-    if (d.source?.type === 'minigame') assert.ok(MINIGAMES.some((g) => g.id === d.source!.id && (g.prize === d.id || g.milestones?.some(m => m.prize === d.id))), `${d.id}: not any game's prize`);
+    if (d.source?.type === 'minigame') assert.ok(MINIGAMES.some(g => g.id === d.source!.id &&
+      (g.prize === d.id || g.milestones?.some(m => m.prize === d.id) || g.guessMilestones?.some(m => m.prize === d.id))),
+    `${d.id}: not any game's prize`);
   }
 });
 
