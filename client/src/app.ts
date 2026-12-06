@@ -30,6 +30,7 @@ export const app = {
       state.court = snap.court ?? null;
       state.editingLocation = editLocation;
       state.setRoom(snap.room, snap.occupants);
+      state.setChatLog(snap.chat ?? []);
       state.setBoardGames(snap.boardGames ?? []);
       state.setWerewolfHere(snap.werewolf ?? null);
       state.setSnowman(snap.snowman ?? null);

@@ -232,10 +232,10 @@ export class Store {
     return r ? JSON.parse(r.data) : null;
   }
   /** The addresses homes hold in a place (shared/backdrops.ts), with each home's id. */
-  addressesIn(place: string): { id: string; address: Address }[] {
-    const rows = this.db.prepare(`SELECT id, json_extract(data, '$.address') AS address FROM rooms
-      WHERE kind = 'apartment' AND json_extract(data, '$.address.place') = ?`).all(place) as { id: string; address: string }[];
-    return rows.map((r) => ({ id: r.id, address: JSON.parse(r.address) }));
+  addressesIn(place: string): { id: string; address: Address; ownerId: string | null }[] {
+    const rows = this.db.prepare(`SELECT id, json_extract(data, '$.address') AS address, json_extract(data, '$.ownerId') AS owner FROM rooms
+      WHERE kind = 'apartment' AND json_extract(data, '$.address.place') = ?`).all(place) as { id: string; address: string; owner: string | null }[];
+    return rows.map((r) => ({ id: r.id, address: JSON.parse(r.address), ownerId: r.owner }));
   }
   allRooms(): RoomRecord[] {
     return (this.db.prepare('SELECT data FROM rooms').all() as { data: string }[]).map((r) => JSON.parse(r.data));

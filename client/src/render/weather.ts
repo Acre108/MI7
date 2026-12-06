@@ -683,10 +683,11 @@ export class WeatherView {
     const hemiCol = new THREE.Color(balance.sky);
     const groundCol = new THREE.Color(balance.ground);
     if (this.outdoor) {
-      // After dark a violet fill and a dim moon keep everyone visible.
+      // After dark a violet fill and a dim moon keep everyone visible. Cloud softens the sun and
+      // its shadows but never takes them away, so an overcast day still has its shading.
       hemi = 1.9 * (1 - 0.12 * fx.cloud) * lerp(0.5, 1, day) + this.flash * 0.38;
-      sun = 2.1 * (1 - 0.8 * fx.cloud) * (1 - 0.5 * fx.fog) * lerp(0.3, 1, day);
-      shadow = (1 - 0.8 * Math.max(fx.cloud, fx.fog)) * lerp(0.55, 1, day);
+      sun = 2.1 * (1 - 0.55 * fx.cloud) * (1 - 0.5 * fx.fog) * lerp(0.3, 1, day);
+      shadow = (1 - 0.5 * fx.cloud) * (1 - 0.7 * fx.fog) * lerp(0.55, 1, day);
       hemiCol.lerp(new THREE.Color('#dfe6f0'), fx.cloud * 0.8);
       hemiCol.lerp(NIGHT_DUSK.hemi, night * 0.85).lerp(GOLD.light, gold * 0.45 * (1 - fx.cloud * 0.6));
       groundCol.lerp(new THREE.Color('#eef2f6'), this.ground.snow * 0.7);

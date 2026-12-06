@@ -11,7 +11,8 @@
     "build": "tsc --noEmit -p tsconfig.json && vite build",
     "start": "tsx server/index.ts --production",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "test": "tsx --test tests/*.test.ts"
+    "test": "tsx --test tests/*.test.ts",
+    "visual": "node scripts/visual.mjs"
   },
   "dependencies": {
     "@fontsource/fraunces": "5.1.0",

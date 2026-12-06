@@ -1,7 +1,7 @@
 import { adjacentBoardTables } from '../../../shared/placement';
 import { FURNITURE } from '../../../shared/catalogue';
 import { minigameCard, type MinigameDef } from '../../../shared/minigames';
-import { discForSeat, TABLE_RECONNECT_SECONDS, type BoardLocation, type Disc, type TableAction, type TableMatch } from '../../../shared/boardGame';
+import { discForSeat, TABLE_RECONNECT_SECONDS, type BoardLocation, type Disc, type TableAction, type TableMatch, type TableResult } from '../../../shared/boardGame';
 import { app } from '../app';
 import { net } from '../net';
 import { state } from '../state';
@@ -10,6 +10,10 @@ import { btn, h, modal, toast } from '../ui/dom';
 let showing = false;
 export const coordinate = (square: number, size: number) => `${String.fromCharCode(97 + square % size)}${Math.floor(square / size) + 1}`;
 export const colourName = (disc: Disc) => disc === 'black' ? 'Black' : 'White';
+const DRAW_REASONS: Record<NonNullable<TableResult['draw']>, string> = {
+  stalemate: 'by stalemate', material: 'with too little left to mate', repetition: 'by repetition',
+  fifty: 'by the fifty-move rule', agreement: 'by agreement',
+};
 
 function occupantTables(id: string, arrived: boolean) {
   const occupant = state.occupants.get(id);
@@ -19,7 +23,14 @@ function occupantTables(id: string, arrived: boolean) {
 }
 
 export const seatedBoardTables = () => occupantTables(state.you, true);
-interface CellView { label: string; disc: Disc | null; classes?: string; action?: () => void }
+interface CellView {
+  label: string;
+  disc: Disc | null;
+  /** A chess piece's glyph, drawn in its side's colour, instead of a disc. */
+  piece?: { glyph: string; colour: Disc };
+  classes?: string;
+  action?: () => void;
+}
 interface TableDisplay<A> {
   seat: number;
   paused: boolean;
@@ -28,12 +39,18 @@ interface TableDisplay<A> {
   render(): void;
   controls: HTMLElement;
 }
-interface BoardTableOptions<M extends TableMatch, A> {
+interface BoardTableOptions<M extends TableMatch<unknown>, A> {
   game: MinigameDef;
   size: number;
-  event: 'reversi.changed' | 'go.changed';
+  event: 'reversi.changed' | 'go.changed' | 'chess.changed';
   gridClass?: string;
   axes?: boolean;
+  /** A square's name, for labels and the default status. Defaults to "a1" at the top left. */
+  name?(square: number): string;
+  /** Show the board turned round, for the player sitting at the far side. */
+  flipped?(match: M, seat: number): boolean;
+  /** Axis labels, left to right and top to bottom, as the board is shown. */
+  axisLabels?(flipped: boolean): { files: string[]; ranks: string[] };
   fetch(location: BoardLocation): Promise<M | null>;
   action(location: BoardLocation, action: TableAction | A): Promise<M | null>;
   position(match: M, ui: TableDisplay<A>): {
@@ -43,8 +60,13 @@ interface BoardTableOptions<M extends TableMatch, A> {
   };
 }
 
-export async function openBoardTable<M extends TableMatch, A>(options: BoardTableOptions<M, A>, requestedTable?: string) {
+export async function openBoardTable<M extends TableMatch<unknown>, A>(options: BoardTableOptions<M, A>, requestedTable?: string) {
   const { game, size } = options;
+  const name = options.name ?? ((square: number) => coordinate(square, size));
+  const labels = options.axisLabels ?? (() => ({
+    files: Array.from({ length: size }, (_, i) => String.fromCharCode(65 + i)),
+    ranks: Array.from({ length: size }, (_, i) => String(i + 1)),
+  }));
   if (showing) return;
   const room = state.room;
   const tables = seatedBoardTables().filter(table => !requestedTable || table.uid === requestedTable);
@@ -69,13 +91,20 @@ export async function openBoardTable<M extends TableMatch, A>(options: BoardTabl
     style: { gridTemplateColumns: `repeat(${size}, 1fr)` },
   });
   const controls = h('div', { class: 'row reversi-actions' });
-  const boardArea = options.axes ? h('div', { class: 'board-axes' },
-    h('div', { class: 'board-files', 'aria-hidden': 'true' },
-      Array.from({ length: size }, (_, i) => h('span', null, String.fromCharCode(65 + i)))),
-    h('div', { class: 'board-ranks', 'aria-hidden': 'true' },
-      Array.from({ length: size }, (_, i) => h('span', null, i + 1))),
-    grid,
-  ) : grid;
+  const files = h('div', { class: 'board-files', 'aria-hidden': 'true' });
+  const ranks = h('div', { class: 'board-ranks', 'aria-hidden': 'true' });
+  const boardArea = options.axes ? h('div', { class: 'board-axes' }, files, ranks, grid) : grid;
+  let flipped: boolean | null = null;
+  /** The square shown at display position `d`. */
+  const squareAt = (d: number) => flipped ? size ** 2 - 1 - d : d;
+  function orient(next: boolean) {
+    if (next === flipped) return;
+    flipped = next;
+    const { files: f, ranks: r } = labels(next);
+    files.replaceChildren(...f.map(text => h('span', null, text)));
+    ranks.replaceChildren(...r.map(text => h('span', null, text)));
+  }
+  orient(false);
   const body = h('div', { class: 'reversi' }, scores, status, boardArea, warning, controls,
     h('details', null, h('summary', null, 'How to play'),
       h('p', null, minigameCard(game).howTo),
@@ -100,7 +129,7 @@ export async function openBoardTable<M extends TableMatch, A>(options: BoardTabl
         ArrowUp: y > 0 ? index - size : index, ArrowDown: y < size - 1 ? index + size : index }[e.key];
       if (next !== undefined) { e.preventDefault(); e.stopPropagation(); squares[next].focus(); }
     },
-    onclick: () => { if (!busy) cellActions[index]?.(); },
+    onclick: () => { if (!busy) cellActions[squareAt(index)]?.(); },
   }, h('span', { 'aria-hidden': 'true' })));
   grid.append(...squares);
   boardArea.hidden = true;
@@ -194,28 +223,33 @@ export async function openBoardTable<M extends TableMatch, A>(options: BoardTabl
     if (result) {
       const winner = result.winner ? seats[result.winner === 'black' ? 0 : 1].name : null;
       status.textContent = result.reason === 'abandoned' ? 'The match ended when a player left.'
-        : winner ? `${winner} wins${result.reason === 'resignation' ? ' by resignation' : ''}.` : 'Draw.';
+        : winner ? `${winner} wins${result.reason === 'resignation' ? ' by resignation' : result.reason === 'checkmate' ? ' by checkmate' : ''}.`
+        : result.draw ? `Draw ${DRAW_REASONS[result.draw]}.` : 'Draw.';
       if (seated && seats.every(seat => atTable(seat.id))) {
         controls.append(btn(seats[index].ready ? 'Rematch requested' : 'Rematch', () => send('rematch'), 'primary', { disabled: seats[index].ready }));
       }
       controls.append(btn('Open a new table', () => void act({ kind: 'open', id, revision }), 'ghost'));
     } else {
       status.textContent = away.length ? `Paused. Waiting for ${away.map(seat => seat.name).join(' and ')} to reconnect.`
-        : position.status ?? `${lastMove === null ? '' : `Last move ${coordinate(lastMove, size)}. `}${myTurn ? 'Your turn.' : `${turnName} to move.`}`;
+        : position.status ?? `${lastMove === null ? '' : `Last move ${name(lastMove)}. `}${myTurn ? 'Your turn.' : `${turnName} to move.`}`;
       if (seated) {
         controls.append(btn('Resign…', () => {
           controls.replaceChildren(h('span', null, 'Resign this match?'), btn('Resign', () => send('leave'), 'warn'), btn('Cancel', render, 'ghost'));
         }, 'ghost'));
       }
     }
-    board.forEach((_, square) => {
+    orient(options.flipped?.(match, index) ?? false);
+    board.forEach((_, d) => {
+      const square = squareAt(d);
       const view = position.cell(square);
       cellActions[square] = view.action;
-      const tile = squares[square];
+      const tile = squares[d];
       tile.className = `reversi-square ${view.classes ?? ''}`;
       tile.setAttribute('aria-disabled', String(!view.action));
-      tile.setAttribute('aria-label', `${coordinate(square, size)}, ${view.label}`);
-      (tile.firstElementChild as HTMLElement).className = view.disc ? `reversi-disc ${view.disc}` : '';
+      tile.setAttribute('aria-label', `${name(square)}, ${view.label}`);
+      const mark = tile.firstElementChild as HTMLElement;
+      mark.className = view.piece ? `chess-piece ${view.piece.colour}` : view.disc ? `reversi-disc ${view.disc}` : '';
+      mark.textContent = view.piece?.glyph ?? '';
     });
   }
   await refresh();

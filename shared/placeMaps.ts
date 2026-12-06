@@ -25,7 +25,7 @@
 import { addressIndex, BACKDROP_GROUND_HALF, buildingSeed, buildingTint, floorOf, placeBackdrop, STOREY_HEIGHT, type Address } from './backdrops';
 import type { GroundKind } from './ground';
 import { SETTLEMENT } from './settlements';
-import { VILLAGE_STREETS, WILLOW_LANE_PAVEMENT, WILLOW_LANE_ROAD } from './village';
+import { VILLAGE_STREETS, WILLOW_GREEN_PATH, WILLOW_LANE_PAVEMENT, WILLOW_LANE_ROAD } from './village';
 
 export type HouseSize = 'cottage' | 'terrace' | 'townhouse';
 
@@ -228,7 +228,8 @@ interface TownPlan {
   faces: Face[];
   streets: PlanStreet[];
   cuts: { x0: number; z0: number; z1: number }[];
-  greens: (MapRect & { green: GreenKind })[];
+  greens: (MapRect & { green: GreenKind; entrance?: { x: number; width: number } })[];
+  landmarkTrees?: MapTree[];
 }
 
 /** How a mapped place's country is laid out: how far it reaches past the town (to about where
@@ -292,11 +293,16 @@ function dunbar(HIGH_STREET: HighStreet): TownPlan {
     ...rows.edge.cuts.flatMap((x0) => [{ x0, z0: n4 - DEEPEST - GARDEN, z1: n4 + TERRACE_DEPTH }, { x0, z0: s4 - TERRACE_DEPTH, z1: s4 + DEEPEST + GARDEN }]),
   ];
   // Behind Willow Lane's shops, the allotments; across the main street from it, the green.
-  const greens: (MapRect & { green: GreenKind })[] = [
+  const greens: TownPlan['greens'] = [
     { kind: 'g', use: 'green', green: 'allotments', x0: 0, x1: W, z0: mainNorth - SHOP_DEPTH - SHOP_YARD, z1: 0 },
-    { kind: 'g', use: 'green', green: 'village-green', x0: 0, x1: W, z0: HIGH_STREET.depth, z1: mainSouth + SHOP_DEPTH + SHOP_YARD },
+    { kind: 'g', use: 'green', green: 'village-green', entrance: WILLOW_GREEN_PATH, x0: 0, x1: W, z0: HIGH_STREET.depth, z1: mainSouth + SHOP_DEPTH + SHOP_YARD },
   ];
-  return { faces, streets, cuts, greens };
+  const landmarkTrees: MapTree[] = [
+    { kind: 'oak', x: rows.main.cuts[1] + 1, z: n1 - TERRACE_DEPTH + 3, size: 1 },
+    { kind: 'willow', x: rows.second.cuts[0] + SIDE_STREET - 1, z: n2 + TERRACE_DEPTH - 3, size: 1 },
+    { kind: 'pine', x: rows.second.cuts[2] + 1, z: s2 - TERRACE_DEPTH + 3, size: 1 },
+  ];
+  return { faces, streets, cuts, greens, landmarkTrees };
 }
 
 /** Every place with a map (docs/plan-place-maps.md §10). Map another place by writing its plan
@@ -330,7 +336,7 @@ const GARDEN_TREE_SHARE = 0.34;
 /** Lays out a green space by its kind's rules (GREENS), by seed. Nothing tall stands in
  *  `noTrees`, a band of z (a pocket park's stretch beside the houses, where a crown would hang
  *  over their walls). */
-function dressGreen(place: string, seed: number, g: { x0: number; x1: number; z0: number; z1: number }, kind: GreenKind, noTrees?: [number, number]): MapGreen {
+function dressGreen(place: string, seed: number, g: { x0: number; x1: number; z0: number; z1: number; entrance?: { x: number; width: number } }, kind: GreenKind, noTrees?: [number, number]): MapGreen {
   const def = GREENS[kind];
   const r = (salt: number) => pick(place, seed, salt);
   const w = g.x1 - g.x0, d = g.z1 - g.z0, cx = (g.x0 + g.x1) / 2, cz = (g.z0 + g.z1) / 2;
@@ -354,8 +360,10 @@ function dressGreen(place: string, seed: number, g: { x0: number; x1: number; z0
     // Two paths crossing in the middle, a bandstand or a memorial where they meet, benches
     // facing the long path, four flower beds round the middle, and trees round the edge.
     const P = 1.6;
+    const entrance = g.entrance ? g.entrance.x + 0.5 : cx;
+    const halfWidth = (g.entrance?.width ?? P) / 2;
     path(g.x0, cz - P / 2, g.x1, cz + P / 2);
-    path(cx - P / 2, g.z0, cx + P / 2, g.z1);
+    path(entrance - halfWidth, g.z0, entrance + halfWidth, g.z1);
     if (r(1) < 0.55) thing('bandstand', cx - 2.5, cz - 2.5, cx + 2.5, cz + 2.5);
     else thing('memorial', cx - 1.2, cz - 1.2, cx + 1.2, cz + 1.2);
     for (const bx of [g.x0 + w * 0.25, g.x0 + w * 0.75]) {
@@ -373,7 +381,11 @@ function dressGreen(place: string, seed: number, g: { x0: number; x1: number; z0
     for (let z = g.z0 + m + def.treeStep; z <= g.z1 - m; z += def.treeStep) ring.push([g.x1 - m, z]);
     for (let x = g.x1 - m - def.treeStep; x >= g.x0 + m; x -= def.treeStep) ring.push([x, g.z1 - m]);
     for (let z = g.z1 - m - def.treeStep; z > g.z0 + m; z -= def.treeStep) ring.push([g.x0 + m, z]);
-    for (const [x, z] of ring) plant(x, z);
+    for (const [x, z] of ring) {
+      // Keep the view through the street entrance open when looking across the green.
+      if (g.entrance && z === g.z0 + m && Math.abs(x - entrance) < def.treeStep + halfWidth) continue;
+      plant(x, z);
+    }
   } else if (def.paths === 'across') {
     // A path through from the street to the lane, a bench beside it, a flower bed and a bin,
     // and small trees on alternate sides.
@@ -927,7 +939,7 @@ export function placeMap(place: string): PlaceMap | null {
   }
   // The ground: the streets with their pavements, the side streets, each block's back lane, and
   // the yards behind the high street and the green across from it.
-  const bands: MapRect[] = plan.greens.map(({ green: _, ...rect }) => rect);
+  const bands: MapRect[] = plan.greens.map(({ green: _, entrance: _entrance, ...rect }) => rect);
   const greens = plan.greens.map((g, i) => dressGreen(place, 5000 + i * 97, g, g.green));
   // Pocket parks: from the pavement to the lane, with no tree beside the houses' walls.
   for (const gap of gaps) {
@@ -952,11 +964,14 @@ export function placeMap(place: string): PlaceMap | null {
   // Street trees down the side streets' pavements, staggered across the road, planes and limes
   // in turn, clear of the junctions at either end. (The main street's pavements are too narrow,
   // and no balcony looks straight down a side street.)
-  const trees: MapTree[] = [];
+  const trees: MapTree[] = [...(plan.landmarkTrees ?? [])];
   for (const c of plan.cuts) {
     const spots: [number, number][] = [];
     for (let z = c.z0 + 3, k = 0; z < c.z1 - 2.5; z += TREE_STEP / 2, k++) spots.push([k % 2 ? c.x0 + SIDE_STREET - PAVEMENT / 2 : c.x0 + PAVEMENT / 2, z]);
-    for (const [x, z] of spots) if (!onHigh([x, z])) trees.push({ kind: trees.length % 2 ? 'lime' : 'plane', x, z, size: pick(place, trees.length, 41) });
+    for (const [x, z] of spots) {
+      if (onHigh([x, z]) || plan.landmarkTrees?.some(t => Math.hypot(t.x - x, t.z - z) < 6)) continue;
+      trees.push({ kind: trees.length % 2 ? 'lime' : 'plane', x, z, size: pick(place, trees.length, 41) });
+    }
   }
   for (const c of plan.cuts) {
     bands.push({ kind: 'p', use: 'pavement', x0: c.x0, x1: c.x0 + PAVEMENT, z0: c.z0, z1: c.z1 });

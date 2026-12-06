@@ -6,6 +6,7 @@ import type { BackdropId } from './backdrops';
 const width = 48, depth = 18;
 export const WILLOW_LANE_PAVEMENT = 5;
 export const WILLOW_LANE_ROAD = 7;
+export const WILLOW_GREEN_PATH = { x: 24, width: 3 };
 // Letters from shared/ground.ts. The lane is cobbled, with flagstone pavement in front of
 // the shops and gravel round the market. A dirt footpath runs west to a wildflower meadow,
 // and the duck pond has a little sandy beach.
@@ -20,6 +21,9 @@ const ground = Array.from({ length: depth }, (_, z) => Array.from({ length: widt
   if (z >= 15 && x <= 15) return 'f';
   return 'g';
 }).join(''));
+const greenPathStart = WILLOW_GREEN_PATH.x - Math.floor(WILLOW_GREEN_PATH.width / 2);
+const willowGround = ground.map((row, z) => z < 15 ? row
+  : row.slice(0, greenPathStart) + 's'.repeat(WILLOW_GREEN_PATH.width) + row.slice(greenPathStart + WILLOW_GREEN_PATH.width));
 
 const frontages = HIGH_STREET_SLOTS;
 
@@ -45,12 +49,21 @@ const streetShape = (id: string, name: string, frontDoors: Doorway[], rows: stri
   walls: [],
   wallRows: 5,
   door: { wall: 'gate', u: 1, x: 0, z: 8, to: 'out', threshold: { side: 'w', width: 3 } },
-  doors: [{ wall: 'lane-east', u: 1, x: rows[0].length - 1, z: 8, to: 'out', threshold: { side: 'e', width: 3 } }, ...frontDoors],
+  doors: [
+    { wall: 'lane-east', u: 1, x: rows[0].length - 1, z: 8, to: 'out', threshold: { side: 'e', width: 3 } },
+    ...(id === 'willow-lane' ? [willowGreenExit(rows.length)] : []),
+    ...frontDoors,
+  ],
   capacity: 30,
   followPlayer: true,
   backdrop,
   ...(quay ? { edge: 'railing' } : {}),
 });
+
+function willowGreenExit(depth: number): Doorway {
+  const { x, width } = WILLOW_GREEN_PATH;
+  return { wall: 'green-path', u: x, x, z: depth - 1, to: 'out', threshold: { side: 's', width } };
+}
 
 interface StreetDesign {
   id: string;
@@ -104,7 +117,7 @@ export const VILLAGE_STREETS = streetDesigns.map(street => {
   const rows = quay ? Array.from({ length: 14 }, (_, z) => {
     const letter = z >= WILLOW_LANE_ROAD && z < WILLOW_LANE_ROAD + 3 ? 'c' : z >= 11 && quay.promenade ? 'd' : 'p';
     return letter.repeat(quay.width);
-  }) : ground;
+  }) : street.id === 'willow-lane' ? willowGround : ground;
   return { ...street, frontages: buildings, shape: streetShape(street.id, street.name, buildings.map(building => building.door), rows, quay?.backdrop ?? 'willow-lane', !!quay) };
 });
 export const villageShape = VILLAGE_STREETS[0].shape;
@@ -139,13 +152,13 @@ export function villageLayout(street = VILLAGE_STREETS[0]): RoomLayout {
   place('bramble-bush', 13, 17);
   for (const x of [3, 9, 29, 43]) place('planter-box', x, 5);
   if (street.market) {
-    place('lane-stall', 18, 12);
-    place('lane-stall', 25, 12, 2);
+    place('lane-bread-stall', 18, 12);
+    place('lane-produce-stall', 25, 12, 2);
   } else {
     place('park-bench', 18, 12);
     place('park-bench', 25, 12, 2);
   }
-  place('bird-bath', 23, 15);
+  place('bird-bath', street.id === 'willow-lane' ? 21 : 23, 15);
   // Each street's square is its own, so no two lanes look like copies of each other.
   const square = street.square ?? 'cafe';
   if (square === 'cafe') {

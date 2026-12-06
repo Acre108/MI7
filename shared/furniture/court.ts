@@ -108,7 +108,7 @@ export const courtFurniture: FurnitureDef[] = [
     desc: 'Somebody is home.',
     parts: [
       B([1.5, 1.34, 0.1], [0, 0.08, 0], PAL.white, { r: 0.04 }),
-      B([1.26, 1.1, 0.04], [0, 0.2, 0.04], '#ffe3b0', { t: 'glow' }),
+      B([1.26, 1.1, 0.04], [0, 0.2, 0.04], '#ffe3b0', { t: 'glow', afterDark: true }),
       B([0.06, 1.1, 0.06], [0, 0.2, 0.07], PAL.white, { r: 0.02 }),
       B([1.26, 0.06, 0.06], [0, 0.72, 0.07], PAL.white, { r: 0.02 }),
       B([1.66, 0.22, 0.3], [0, 0.0, 0.1], PAL.terracotta, { r: 0.04 }),

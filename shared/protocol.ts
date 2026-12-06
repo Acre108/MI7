@@ -14,6 +14,7 @@ import type { SeenWindow } from './balcony';
 import type { Link } from './links';
 import type { CourtFigure, CourtView, NeighbourBalcony } from './backdrops';
 import type { ReversiAction, ReversiMatch } from './reversi';
+import type { ChessAction, ChessView } from './chess';
 import type { GoAction, GoView } from './go';
 import type { BoardLocation, RoomBoards } from './boardGame';
 import type { ArtKind, ArtRevision, CardId, KudosAllowance, PixelArt, Provider, WorkStand } from './creative';
@@ -46,6 +47,9 @@ export interface RoomSnapshot {
   court?: CourtView;
   /** The Werewolf game in this room, if one is on. */
   werewolf?: string | null;
+  /** The room's chat log: what's been said here lately, oldest first, less anyone blocked
+   *  either way (server/chatLog.ts). */
+  chat?: ChatMessage[];
 }
 
 export type QuizResult = {
@@ -84,6 +88,9 @@ export interface Requests {
   'go.resume': [{}, BoardLocation | null];
   'go.table': [BoardLocation, GoView | null];
   'go.action': [BoardLocation & { action: GoAction }, GoView | null];
+  'chess.resume': [{}, BoardLocation | null];
+  'chess.table': [BoardLocation, ChessView | null];
+  'chess.action': [BoardLocation & { action: ChessAction }, ChessView | null];
   /** Werewolf (shared/werewolf.ts): your games, the one in your room, and the actions. */
   'werewolf.list': [{}, { here: WerewolfView | null; mine: WerewolfView[]; wins: number; correctGuesses: number }];
   'werewolf.destinations': [{}, Pick<WerewolfView, 'id' | 'roomId' | 'roomName' | 'speed' | 'phase'>[]];
@@ -201,7 +208,7 @@ export type ServerMessage =
 
 export type ServerEvent =
   | { t: 'work.changed'; roomId: string }
-  | { t: 'reversi.changed' | 'go.changed'; roomId: string }
+  | { t: 'reversi.changed' | 'go.changed' | 'chess.changed'; roomId: string }
   | { t: 'boardGames'; roomId: string; boards: RoomBoards }
   /** A Werewolf game you're in, or the one in your room, changed: fetch your view. */
   | { t: 'werewolf.changed'; id: string; roomId: string; revision: number }
@@ -241,6 +248,10 @@ export type ServerEvent =
 
 export const WALK_SPEED = 3.2; // tiles per second
 export const CHAT_MAX = 120;
+/** A location's chat log keeps its last this-many messages… */
+export const CHAT_LOG_KEEP = 50;
+/** …said within this many hours. Arriving, you see them (RoomSnapshot.chat). */
+export const CHAT_LOG_HOURS = 6;
 export const GUESTBOOK_MAX = 160;
 /** How long someone asked to leave a home stays out of it, in minutes. */
 export const KICK_BAN_MINUTES = 10;

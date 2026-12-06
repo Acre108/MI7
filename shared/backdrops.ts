@@ -104,9 +104,19 @@ export interface BackdropDef {
   enclosed?: boolean;
 }
 
-/** A neighbour's balcony on one of the Court's wings: a back flat in Pebble Court's block
- *  (building, bay, floor), with the pieces its owner has put out (Game.courtNeighbours). */
-export interface NeighbourBalcony { building: number; bay: number; floor: number; items: PlacedItem[] }
+/** A lived-in neighbour's room of the same kind as yours (a balcony from a balcony, a garden from a
+ *  garden), at its address (building, side, bay, floor), with the pieces its owner has put out,
+ *  none if they haven't yet (Game.neighbourBalconies). One nobody lives in isn't sent, and gets
+ *  seeded dressing instead: a player's space is made up until someone moves in. */
+export interface NeighbourBalcony { building: number; side: 'street' | 'back'; bay: number; floor: number; items: PlacedItem[] }
+
+/** How far from a room the neighbours' balconies and gardens show what's on them: as their owners
+ *  set them out where someone lives there, seeded dressing where nobody does. */
+export const BALCONY_DRESSING_REACH = 26;
+
+/** The tallest a piece on a next-door terrace or garden along a row may stand: it's beside the
+ *  room and never drops, so anything taller would stand in front of it from the side. */
+export const NEIGHBOUR_DRESSING_TOP = 1.1;
 
 /** Pebble Court's block has four wings round the Court, its first four buildings (north 0,
  *  east 1, south 2, west 3). Later buildings stand along the street beyond it. */

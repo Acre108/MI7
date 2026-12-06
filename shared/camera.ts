@@ -8,6 +8,11 @@ export const VIEW_HEIGHT = 12.5;
 export const PORTRAIT_STRETCH = 1.15;
 /** How far the camera looks down, in radians (33°). */
 export const ELEVATION = (33 * Math.PI) / 180;
+/** Which way the camera is from what it looks at, at bearing `az` (π/4 is the first view; each
+ *  turn adds π/2): a unit vector, up and back at ELEVATION. */
+export function cameraDirection(az: number): [number, number, number] {
+  return [Math.sin(az) * Math.cos(ELEVATION), Math.sin(ELEVATION), Math.cos(az) * Math.cos(ELEVATION)];
+}
 export const MAX_ZOOM = 2.6;
 /** Most rooms can't zoom out past this. */
 export const MIN_ZOOM = 0.7;

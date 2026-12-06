@@ -4,10 +4,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { addressAt, COURT_WINGS, floorsIn, overlooksCourt, STARTER_PLACE, STOREY_HEIGHT, type Address } from '../shared/backdrops';
-import { balconyAt, block, BLOCK_BAYS, BLOCK_STREETS, BLOCK_STOREYS, blocksBetween, courtBox, courtSpot, onMap, roomBox, rooftopSpot, sharedSpot, STEP, upperBox, wingOf, YARD, type BlockBox } from '../shared/blockMap';
+import { balconyAt, block, BLOCK_BAYS, mapBuilding, onBlockMap, PORT_BLOCKS, PORT_PLACE, portIndex, BLOCK_STREETS, BLOCK_STOREYS, blocksBetween, courtBox, courtSpot, onMap, roomBox, rooftopSpot, sharedSpot, STEP, upperBox, wingOf, YARD, type BlockBox } from '../shared/blockMap';
 import { balconyShape } from '../shared/balcony';
 import { COURT_ID, PUBLIC_ADDRESS, SHAPES } from '../shared/rooms';
 import { rooftopShape } from '../shared/rooftop';
+import { SETTLEMENT } from '../shared/settlements';
 
 const BLOCKS = 6;
 const overlaps = (a: BlockBox, b: BlockBox) => a.x0 < b.x1 - 1e-9 && b.x0 < a.x1 - 1e-9 && a.z0 < b.z1 - 1e-9 && b.z0 < a.z1 - 1e-9;
@@ -25,9 +26,9 @@ const addresses = () => {
 
 test('the block map is laid out the same way every time, in two rows either side of the tram street', () => {
   assert.deepEqual(block(3), block(3));
-  const all = Array.from({ length: BLOCKS + 4 }, (_, i) => block(i - 4));
+  const all = Array.from({ length: BLOCKS + 12 }, (_, i) => block(i - 12));
   for (const b of all) {
-    assert.equal(b.homes, b.index >= 0, 'the blocks west of the Court are the rest of the city');
+    assert.equal(b.homes, b.index >= 0 || portIndex(b.index) < PORT_BLOCKS, 'west of the Court, Port Schelling’s blocks, then the rest of the city');
     assert.equal(b.row, b.index % 2 === 0 ? 'quay' : 'inland', 'blocks take turns between the rows');
     for (const w of b.wings) {
       assert.equal(wingOf(w.building).building, w.building);
@@ -89,6 +90,31 @@ test('every flat in the block has a balcony on its own wing, and no two balconie
     list.push(box);
     byFloor.set(spot.y, list);
   }
+});
+
+test('Port Schelling’s flats fill the blocks west of the Court, nearest first, and meet nobody’s balcony', () => {
+  const port = Array.from({ length: SETTLEMENT[PORT_PLACE].max }, (_, i) => addressAt(PORT_PLACE, i));
+  const byFloor = new Map<number, { box: BlockBox; who: string }[]>();
+  for (const a of [...addresses(), ...port]) {
+    const box = balconyBox(a), list = byFloor.get(balconyAt(a)!.y) ?? [];
+    for (const o of list) assert.ok(!overlaps(box, o.box), `${JSON.stringify(a)}'s balcony meets ${o.who}'s`);
+    list.push({ box, who: JSON.stringify(a) });
+    byFloor.set(balconyAt(a)!.y, list);
+  }
+  const blocks = new Set<number>();
+  for (const a of port) {
+    assert.ok(onBlockMap(a), `${JSON.stringify(a)} is on the city's map`);
+    const m = mapBuilding(a)!, b = block(Math.floor(m / 4));
+    assert.ok(inside(balconyBox(a), wingOf(m)), 'on its own wing');
+    assert.ok(b.column < 0 && b.homes, 'in a block west of the Court, one with homes');
+    blocks.add(b.index);
+  }
+  // Its first homes are in the pair of blocks right next to the Court's column, and the city
+  // beyond its last block is scenery.
+  assert.equal(block(Math.floor(mapBuilding(port[0])! / 4)).column, -1);
+  const columns = [...blocks].map((k) => block(k).column);
+  assert.ok(!block(2 * (Math.min(...columns) - 1)).homes && !block(2 * (Math.min(...columns) - 1) + 1).homes, 'west of its blocks, nobody lives');
+  assert.equal(mapBuilding({ place: 'fernhollow', building: 0, bay: 0 }), null, 'a place with houses isn’t on the city map');
 });
 
 test('a street flat and the back flat across the corridor share a bay, straight across the wing', () => {

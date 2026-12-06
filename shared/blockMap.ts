@@ -31,12 +31,16 @@
 //      ─────────────────────────── the quay ──────────────────────
 //                              the harbour
 //
-// The blocks west of the Court's column are the rest of the city, with no homes in them.
+// Pebble Court is in Port Schelling, and the blocks west of the Court's column are the rest of the
+// city: Port Schelling's flats fill the first of them, nearest the Court first (portBlock), and
+// beyond those the city goes on with no homes in it. It's one map, so a flat on either side of a
+// street sees its real neighbours, whichever place they live in.
 //
 // Coordinates: x runs east, z south, as in the rooms. Block 0's yard (the Court) is the square
 // from (0, 0) to (YARD, YARD); each wing's yard face lies on its edge.
 
 import { BAY_START, BAY_WIDTH, floorOf, STARTER_PLACE, STOREY_HEIGHT, type Address } from './backdrops';
+import { SETTLEMENT } from './settlements';
 import { COURT_ID, SHAPES } from './rooms';
 import { rooftopShape } from './rooftop';
 
@@ -83,6 +87,32 @@ export const BLOCK_STREETS = {
 export type Wing = 'n' | 'e' | 's' | 'w';
 export const WINGS: readonly Wing[] = ['n', 'e', 's', 'w'];
 
+/** Port Schelling, whose flats fill the blocks west of Pebble Court's. */
+export const PORT_PLACE = 'marrowgate';
+/** The places on the block map: one city, Pebble Court's block and the blocks east of it, and Port
+ *  Schelling's west of it. */
+export const CITY_PLACES: readonly string[] = [STARTER_PLACE, PORT_PLACE];
+export const onCityMap = (place: string) => CITY_PLACES.includes(place);
+/** Flats in a block: every bay of every wing, on both faces, on every floor above the ground. */
+export const FLATS_PER_BLOCK = WINGS.length * BLOCK_BAYS * (BLOCK_STOREYS - 1) * 2;
+/** How many blocks Port Schelling's flats fill, up to its cap. */
+export const PORT_BLOCKS = Math.ceil(SETTLEMENT[PORT_PLACE].max / FLATS_PER_BLOCK);
+
+/** The block Port Schelling's `j`th block is (0 nearest the Court): the pair of blocks a column west
+ *  of the Court first, the quay one then the inland one, then the pair west of those. */
+export const portBlock = (j: number) => -2 * (Math.floor(j / 2) + 1) + (j % 2);
+/** The inverse of portBlock: which of Port Schelling's blocks block `k` is, or -1 for one east of
+ *  the Court's column. */
+export const portIndex = (k: number) => (k >= 0 ? -1 : 2 * (-Math.floor(k / 2) - 1) + (((k % 2) + 2) % 2));
+
+/** The building on the map an address's home is in: Pebble Court's building numbers are the map's;
+ *  Port Schelling's building `n` is wing n % 4 of its block n / 4. Null for any other place. */
+export function mapBuilding(a: Address): number | null {
+  if (a.place === STARTER_PLACE) return a.building;
+  if (a.place !== PORT_PLACE || a.building < 0 || a.building >= PORT_BLOCKS * 4) return null;
+  return 4 * portBlock(Math.floor(a.building / 4)) + (a.building % 4);
+}
+
 /** A quarter turn, as the rooms' frames are turned onto the map. A room's +z (out from its wall)
  *  points along +z, -x, -z, +x for turns 0 to 3, and its +x along +x, +z, -x, -z. */
 export type Turn = 0 | 1 | 2 | 3;
@@ -120,7 +150,8 @@ export interface BlockBox { x0: number; x1: number; z0: number; z1: number }
 export interface BlockWing extends BlockBox { building: number; wing: Wing; yardTurn: Turn }
 
 /** A block: its number, its row and column, its four wings, its yard, and whether it holds homes
- *  (the blocks west of the Court's column are scenery, the rest of the city). */
+ *  (Pebble Court's, from the Court's on, and Port Schelling's, west of it; the rest of the city
+ *  beyond is scenery). */
 export interface Block { index: number; row: BlockRow; column: number; homes: boolean; yard: BlockBox; wings: BlockWing[] }
 
 /** Block `k`: even blocks on the quay, odd ones across the tram street, each pair a column east of
@@ -139,10 +170,11 @@ export function block(k: number): Block {
     { building: b + 2, wing: 's', yardTurn: 2, x0: X - D, x1: X + YARD + D, z0: Z + YARD, z1: Z + YARD + D },
     { building: b + 3, wing: 'w', yardTurn: 3, x0: X - D, x1: X, z0: Z, z1: Z + YARD },
   ];
-  return { index: k, row, column, homes: k >= 0, yard, wings };
+  const port = portIndex(k);
+  return { index: k, row, column, homes: k >= 0 || port < PORT_BLOCKS, yard, wings };
 }
 
-/** The wing that is building `n` of Pebble Court's block. */
+/** The wing that is building `n` on the map (mapBuilding). */
 export function wingOf(building: number): BlockWing {
   return block(Math.floor(building / 4)).wings[((building % 4) + 4) % 4];
 }
@@ -200,15 +232,22 @@ export function balconyOn(w: BlockWing, side: 'street' | 'back', bay: number, fl
   return { x, z, turn, y: floor * STOREY_HEIGHT };
 }
 
-/** Is this address in Pebble Court's block (the only block map so far)? */
-export const onBlockMap = (a: Address) => a.place === STARTER_PLACE && a.building >= 0 && a.bay >= 0 && a.bay < BLOCK_BAYS;
+/** Is this address on the city's block map: a flat in Pebble Court's block or in Port Schelling? */
+export const onBlockMap = (a: Address) => a.building >= 0 && a.bay >= 0 && a.bay < BLOCK_BAYS && mapBuilding(a) !== null;
+
+/** The point of a room on the map that `BALCONY_DRESSING_REACH` (shared/backdrops.ts) is measured from: the middle of its
+ *  wall's outside face. */
+export const dressingCentre = (spot: BlockSpot, width: number): [number, number] => onMap(spot, width / 2, 0);
+
+/** The middle of a balcony on the map, for measuring it against `BALCONY_DRESSING_REACH`. */
+export const balconyCentre = (spot: BlockSpot, width: number, depth: number): [number, number] => onMap(spot, width / 2, depth / 2);
 
 /** Where a flat's balcony is on the block map, or null for an address that isn't on it. */
 export function balconyAt(a: Address): BlockSpot | null {
   if (!onBlockMap(a)) return null;
   const floor = floorOf(a);
   if (floor < 1 || floor >= BLOCK_STOREYS) return null;
-  return balconyOn(wingOf(a.building), a.side ?? 'street', a.bay, floor);
+  return balconyOn(wingOf(mapBuilding(a)!), a.side ?? 'street', a.bay, floor);
 }
 
 /** The Court: the north-west corner of block 0's yard, its walls on the north and west wings. */

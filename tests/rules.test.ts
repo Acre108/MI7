@@ -16,6 +16,7 @@ import type { Rot } from '../shared/types';
 import { answerQuiz, markPlaySeen, playerQuizResults, quizList, seedPlaySeen, startQuiz, stripKeepsakes, submitPersona } from '../server/activities';
 import { personaStatus, playAlerts, sortPersonaIds } from '../shared/play';
 import { QUIZZES, QUIZ_BY_ID } from '../server/data/quizzes';
+import { combinationOutcome, QUIZ_COMBINATIONS } from '../shared/quizCombinations';
 import { buy, checkSets, diminishing } from '../server/economy';
 import type { Season } from '../shared/weather';
 import { Store } from '../server/store';
@@ -466,6 +467,36 @@ test('combination labels unlock from three current results and compare only elig
     store.saveUserData(viewer.id, { ...viewer.data, traits: other });
     assert.deepEqual(labels(), [['Shape Rotator', 1, 2], ['Bouba', 1, 2]]);
   } finally { store.db.close(); }
+});
+
+test('every combination whose vote can split names a tie-break that casts a whole vote', () => {
+  for (const combo of QUIZ_COMBINATIONS) {
+    const outcomes = (quiz: string) => Object.keys(PERSONA_BY_ID[quiz].outcomes);
+    if (!combo.sources.some(s => outcomes(s.quiz).some(o => s.vote(o) % 1 !== 0))) continue;
+    assert.ok(combo.tieBreak, `${combo.id} can split, so it needs a tie-break`);
+    const tieBreak = combo.sources.find(s => s.quiz === combo.tieBreak)!;
+    assert.ok(outcomes(tieBreak.quiz).every(o => [0, 1].includes(tieBreak.vote(o))), combo.id);
+  }
+});
+
+test('Four Letters splits its Wordcel vote between S/N and T/F, and Work Compass settles a tie', () => {
+  const combo = QUIZ_COMBINATIONS.find(c => c.id === 'wordcel-shape-rotator')!;
+  const [wordcel, rotator] = combo.outcomes;
+  const pick = (quiz: string, vote: number) => Object.keys(PERSONA_BY_ID[quiz].outcomes)
+    .find(o => combo.sources.find(s => s.quiz === quiz)!.vote(o) === vote)!;
+  const outcome = (letters: string, compass: number, styles: number) => combinationOutcome(combo,
+    { 'four-letters': letters, 'work-compass': pick('work-compass', compass), 'four-styles': pick('four-styles', styles) });
+  // A split Four Letters ties the other two when they disagree; Work Compass decides.
+  for (const split of ['ENTP', 'ISFJ']) {
+    assert.equal(outcome(split, 1, 0), wordcel, split);
+    assert.equal(outcome(split, 0, 1), rotator, split);
+  }
+  // Four Letters counts as one quiz: it never outvotes the other two together.
+  assert.equal(outcome('INFP', 0, 0), rotator);
+  assert.equal(outcome('ESTJ', 1, 1), wordcel);
+  // A whole NF or ST settles it when the other two disagree.
+  assert.equal(outcome('INFP', 0, 1), wordcel);
+  assert.equal(outcome('ESTJ', 1, 0), rotator);
 });
 
 test('combination furniture follows the current majority even when the old item is placed', () => {

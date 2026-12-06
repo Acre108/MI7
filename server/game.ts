@@ -28,11 +28,13 @@ import { arrivalDoor, LINK_LABEL, PANEL, type Link } from '../shared/links';
 import { CORRIDOR_SHAPE_ID, corridorAddress, corridorIdFor, corridorLayout } from '../shared/corridor';
 import { BOARD_GAMES, COMMON_ROOM_SHAPE_ID, commonRoomIdFor, commonRoomLayout, commonRoomPlace, commonRoomShape, gameTableFurniture, LOCAL_SLOTS } from '../shared/commonRoom';
 import { ANNEX_KINDS, annexIdFor, annexOf, balconyHome, balconyIdFor, balconyLayout, balconyShape, windowsSeenFrom, type AnnexKind, type SeenWindow } from '../shared/balcony';
-import { BACKDROPS, floorOf, floorsIn, freeAddress, hasFlats, overlooksCourt, sameAddress, STARTER_PLACE, type Address, type BackdropId, type CourtFigure, type CourtView, type NeighbourBalcony } from '../shared/backdrops';
+import { BACKDROPS, BALCONY_DRESSING_REACH, BAY_WIDTH, floorOf, floorsIn, freeAddress, hasFlats, overlooksCourt, placeBackdrop, sameAddress, STARTER_PLACE, type Address, type BackdropId, type CourtFigure, type CourtView, type NeighbourBalcony } from '../shared/backdrops';
 import type { Access, ChatMessage, DirectoryEntry, Occupant, PlacedItem, RoomLayout, RoomRecord, RoomShape, Rot } from '../shared/types';
 import { answerQuiz, markPlaySeen, playerQuizResults, previewPersona, quizList, releaseQuiz, seedPlaySeen, settleRewards, startQuiz, stripKeepsakes, submitPersona, sweepQuizzes, type LostKeepsakes } from './activities';
-import { BoardGameError, GAME_HANDLERS, GAME_OPS, goTables, goView, releasePlayer, reversiTables, sweepSessions, type GameOp, type Player } from './minigames';
-import type { BoardGameId, BoardLocation, RoomBoards } from '../shared/boardGame';
+import { ChatLogs } from './chatLog';
+import { BoardGameError, chessTables, chessView, GAME_HANDLERS, GAME_OPS, goTables, goView, releasePlayer, reversiTables, sweepSessions, type BoardTables, type GameOp, type Player } from './minigames';
+import type { BoardGameId, BoardLocation, RoomBoards, TableAction, TableMatch } from '../shared/boardGame';
+import { MINIGAME_BY_ID } from '../shared/minigames';
 import { buy, takeItem, addItem, toProfile, giveBack, buyBack } from './economy';
 import { limits } from './ratelimit';
 import type { Store, UserRow } from './store';
@@ -44,6 +46,7 @@ import { PIN_LIMIT, PINBOARD, pinNote } from '../shared/post';
 import { channelsFor, isPhalla, isWerewolfSetup, minWerewolfPlayers, SLOW_DAY_LENGTHS, viewFor, WEREWOLF_CHANNELS, WerewolfError, type WerewolfGame } from '../shared/werewolf';
 import { COURT_ID } from '../shared/rooms';
 import { ROOFTOP_ID } from '../shared/rooftop';
+import { balconyAt, balconyCentre, CITY_PLACES, dressingCentre, mapBuilding, onBlockMap, sharedSpot } from '../shared/blockMap';
 
 class GameError extends Error {}
 const err = (msg: string): never => { throw new GameError(msg); };
@@ -86,11 +89,14 @@ export class Game {
   /** `${roomId}:${userId}` → time a kick expires. */
   private bans = new Map<string, number>();
   private msgSeq = 0;
+  /** Each location's recent chat, sent with the room on arrival (server/chatLog.ts). */
+  readonly chatLogs = new ChatLogs();
   /** Hooks run once a second with the live (occupied) rooms. Weather uses it; pets can too. */
   readonly onTick: ((now: number, rooms: Map<string, LiveRoom>) => void)[] = [];
   private ticker: ReturnType<typeof setInterval>;
   private reversi: ReturnType<typeof reversiTables>;
   private go: ReturnType<typeof goTables>;
+  private chess: ReturnType<typeof chessTables>;
   /** Werewolf games and the post (server/werewolf.ts). */
   readonly werewolf: WerewolfHall;
   private readonly werewolfMail: WerewolfMail;
@@ -111,12 +117,13 @@ export class Game {
 
   constructor(private store: Store, private weather: WeatherOptions = { seed: 'pebble-court' },
     private locationFolder = defaultLocationFolder) {
-    const changed = (game: 'Reversi' | 'Go', event: 'reversi.changed' | 'go.changed') => (roomId: string, winner?: UserRow) => {
+    const changed = (game: BoardGameId) => (roomId: string, winner?: UserRow) => {
+      const event = `${game}.changed` as const;
       if (winner) {
         const player = this.clients.get(winner.id);
         if (player) {
           this.send(player, { t: 'profile', profile: toProfile(winner) });
-          this.send(player, { t: 'notice', text: `You earned a ${game} Board for your first win!`, tone: 'good' });
+          this.send(player, { t: 'notice', text: `You earned the ${FURNITURE[MINIGAME_BY_ID[game].prize]?.name ?? MINIGAME_BY_ID[game].title} for your first win!`, tone: 'good' });
         }
       }
       const room = this.rooms.get(roomId);
@@ -125,9 +132,10 @@ export class Game {
         this.pushBoards(room);
       }
     };
-    this.reversi = reversiTables(store, changed('Reversi', 'reversi.changed'));
-    this.go = goTables(store, changed('Go', 'go.changed'));
-    this.onTick.push(now => { this.reversi.sweep(now); this.go.sweep(now); });
+    this.reversi = reversiTables(store, changed('reversi'));
+    this.go = goTables(store, changed('go'));
+    this.chess = chessTables(store, changed('chess'));
+    this.onTick.push(now => { for (const game of BOARD_GAMES) this[game].sweep(now); });
     this.werewolfMail = werewolfMailFromEnv(store);
     this.werewolf = new WerewolfHall(store, {
       changed: game => this.werewolfChanged(game),
@@ -208,6 +216,8 @@ export class Game {
       }
     }, 1000);
     this.ticker.unref?.();
+    let chatSwept = 0;
+    this.onTick.push((now) => { if (now - chatSwept >= 60_000) { chatSwept = now; this.chatLogs.sweep(now); } });
   }
 
   stop() { clearInterval(this.ticker); }
@@ -877,8 +887,30 @@ export class Game {
     return o.path.at(-1) ?? o.from;
   }
 
+  /** Any game's tables, typed for what they share. */
+  private tables(game: BoardGameId) {
+    return this[game] as unknown as BoardTables<TableMatch<unknown>, { kind: string; id: string; revision: number }>;
+  }
+
   private boardMatches(roomId: string) {
-    return BOARD_GAMES.flatMap(game => this[game].inRoom(roomId).map(match => ({ game, match })));
+    return BOARD_GAMES.flatMap(game => this.tables(game).inRoom(roomId).map(match => ({ game, match })));
+  }
+
+  /** A table action for `game`, refused while the table holds another game, or the player has a seat at one. */
+  private boardAction(game: BoardGameId, c: Client, location: BoardLocation, action: unknown) {
+    const { room, table } = this.boardLocation(c, location);
+    if (!action || typeof action !== 'object') err(`Choose a ${MINIGAME_BY_ID[game].title} action`);
+    const { chair, tile } = this.requireBoardChair(room, table, c.user.id);
+    const others = BOARD_GAMES.filter(other => other !== game);
+    for (const other of others) {
+      const match = this.tables(other).get(location);
+      if (match && match.phase !== 'finished') err(`This table is playing ${MINIGAME_BY_ID[other].title}`);
+    }
+    const match = this.tables(game).act(location, c.user, action as TableAction, chair, tile,
+      (id, at) => this.boardOpponentPresent(room, table, id, at),
+      id => this.clients.get(id)?.user ?? this.store.userById(id), id => others.some(other => this.tables(other).hasSeat(id)));
+    if (match && match.phase !== 'finished') for (const other of others) this.tables(other).clearFinished(location);
+    return match;
   }
 
   private roomBoards(room: LiveRoom): RoomBoards {
@@ -887,7 +919,10 @@ export class Game {
       if (!room.record.layout.items.some(item => item.uid === match.tableId)) continue;
       if (match.phase === 'finished' && (boards.has(match.tableId) || !match.seats.some(seat =>
         this.boardChair(room.occupants.get(seat.id), false)?.toString() === seat.chair.toString()))) continue;
-      boards.set(match.tableId, { game, tableId: match.tableId, board: match.board, tile: match.tile, phase: match.phase });
+      boards.set(match.tableId, {
+        game, tableId: match.tableId, board: match.board as RoomBoards[number]['board'], tile: match.tile, phase: match.phase,
+        chairs: match.seats.map(seat => seat.chair),
+      });
     }
     return [...boards.values()];
   }
@@ -903,7 +938,7 @@ export class Game {
 
   private departBoardGames(room: LiveRoom, userId: string, disconnected: boolean) {
     const matches = this.boardMatches(room.record.id).filter(({ match }) => match.seats.some(seat => seat.id === userId));
-    for (const { game, match } of matches) this[game].depart(match, userId, disconnected);
+    for (const { game, match } of matches) this.tables(game).depart(match, userId, disconnected);
     if (matches.length) this.pushBoards(room);
   }
 
@@ -1021,16 +1056,16 @@ export class Game {
       if (match.phase === 'playing') {
         const tile = match.seats.find(seat => seat.id === c.user.id)?.chair;
         if (!tile) continue;
-        this[game].sweep(Date.now());
-        if (this[game].get(match)?.phase !== 'playing') continue;
+        this.tables(game).sweep(Date.now());
+        if (this.tables(game).get(match)?.phase !== 'playing') continue;
         const seat = seatAt(r.record.layout, ...tile);
         const table = r.record.layout.items.find(item => item.uid === match.tableId);
         if (!seat || !table || !boardTableTile(r.shape, r.record.layout, table, tile)) {
-          this[game].depart(match, c.user.id, false);
+          this.tables(game).depart(match, c.user.id, false);
           continue;
         }
         Object.assign(occ, { from: tile, path: [], state: 'sit', facing: seat.facing, sit: { y: seat.y, facing: seat.facing } });
-        this[game].arrive(match, c.user.id);
+        this.tables(game).arrive(match, c.user.id);
       }
     }
     this.broadcast(r, { t: 'presence.join', occupant: this.occupantView(r, occ) }, (o) => o !== c);
@@ -1043,7 +1078,8 @@ export class Game {
     }
     return { room: r.record, pets: [...r.pets.motions.values()], occupants: visible, you: c.user.id, serverTime: Date.now(), weather: weatherAt(Date.now(), this.weather), snowman: this.snowmen.get(r.record.id) ?? null, windows: this.balconyWindows(r.record.id), links, werewolf: this.werewolf.inRoom(r.record.id)?.id ?? null,
       boardGames: this.roomBoards(r),
-      ...(overCourt || (r.shape.backdrop && BACKDROPS[r.shape.backdrop as BackdropId]?.enclosed) ? { neighbours: this.courtNeighbours(r.record) } : {}),
+      chat: this.chatFor(c, r.record.id),
+      ...this.neighbourBalconies(c, r, overCourt),
       ...(court ? { court } : {}) };
   }
 
@@ -1053,21 +1089,46 @@ export class Game {
     return record.id === ROOFTOP_ID || (annexOf(record.id)?.kind === 'balcony' && overlooksCourt(record.address));
   }
 
-  /** The balconies that look down into a block's yard: its back flats in the buildings that
-   *  make up its four wings, each as its owner has set it out. Empty balconies are left out,
-   *  and so is the one you're on, which is the room itself. */
-  private courtNeighbours(from: RoomRecord): NeighbourBalcony[] {
-    const place = from.address?.place;
-    if (!place) return [];
+  /** The lived-in neighbours a room sees, each as its owner has set it out (none yet if they
+   *  haven't). A balcony nobody lives on isn't sent, so it gets seeded dressing; nor is your own,
+   *  which is the room itself, nor anyone's you've blocked or who's blocked you.
+   *  - On the city's block map (Pebble Court and Port Schelling): the balconies near enough to
+   *    show their pieces (`BALCONY_DRESSING_REACH`), in either place, by their building on the map;
+   *    and from the Court or over it, every one round the Court.
+   *  - In a place drawn from a row: a balcony's or garden's neighbours along its row, on the same
+   *    side and floor, near enough. Mapped places aren't done yet. */
+  private neighbourBalconies(c: Client, r: LiveRoom, overCourt: boolean): { neighbours?: NeighbourBalcony[] } {
+    const from = r.record, annex = annexOf(from.id), here = from.address;
+    if (!here) return {};
+    let blockedBy: Set<string> | undefined;
     const out: NeighbourBalcony[] = [];
-    for (const { id, address } of this.store.addressesIn(place)) {
-      if (!overlooksCourt(address) || sameAddress(address, from.address)) continue;
-      const balconyId = balconyIdFor(id);
-      const balcony = this.rooms.get(balconyId)?.record ?? this.store.room(balconyId);
-      if (!balcony?.layout.items.length) continue;
-      out.push({ building: address.building, bay: address.bay, floor: floorOf(address), items: balcony.layout.items.slice(0, 40) });
+    const lived = (test: (address: Address) => boolean, kind: 'balcony' | 'garden', places = [here.place], building = (a: Address) => a.building) => {
+      for (const place of places) for (const { id, address, ownerId } of this.store.addressesIn(place)) {
+        if (sameAddress(address, here) || id === annex?.home || !test(address)) continue;
+        if (ownerId && ownerId !== c.user.id && (c.blocked.has(ownerId) || (blockedBy ??= new Set(this.store.blockedBy(c.user.id))).has(ownerId))) continue;
+        const roomId = annexIdFor(id, kind);
+        const room = this.rooms.get(roomId)?.record ?? this.store.room(roomId);
+        out.push({ building: building(address), side: address.side ?? 'street', bay: address.bay, floor: floorOf(address), items: room?.layout.items.slice(0, 40) ?? [] });
+      }
+      return { neighbours: out };
+    };
+    const spot = annex?.kind === 'balcony' ? balconyAt(here) : sharedSpot(from.id);
+    if (spot) {
+      const court = overCourt || !!(r.shape.backdrop && BACKDROPS[r.shape.backdrop as BackdropId]?.enclosed);
+      const [cx, cz] = dressingCentre(spot, r.shape.width);
+      return lived((address) => {
+        const at = balconyAt(address);
+        if (!at) return false;
+        const [bx, bz] = balconyCentre(at, balconyShape.width, balconyShape.depth);
+        return (court && overlooksCourt(address)) || Math.hypot(bx - cx, bz - cz) <= BALCONY_DRESSING_REACH + 2;
+      }, 'balcony', [...CITY_PLACES], (a) => mapBuilding(a)!); // one city: either place, by its building on the map
     }
-    return out;
+    if ((annex?.kind !== 'balcony' && annex?.kind !== 'garden') || onBlockMap(here) || placeMap(here.place)) return {};
+    // Along the row, a bay at a time: side streets only add to the gap, so this never leaves out
+    // one the renderer would draw near enough.
+    const bays = placeBackdrop(here.place).baysPerBuilding, along = (a: Address) => a.building * bays + a.bay;
+    return lived((address) => (address.side ?? 'street') === (here.side ?? 'street') && floorOf(address) === floorOf(here)
+      && Math.abs(along(address) - along(here)) * BAY_WIDTH <= BALCONY_DRESSING_REACH + BAY_WIDTH, annex.kind);
   }
 
   /** The Court as a balcony above it sees it: its pieces, and who's in it. */
@@ -1160,7 +1221,7 @@ export class Game {
       const table = room.record.layout.items.find(item => item.uid === match.tableId);
       if (table && cells(FURNITURE[table.def], table.x, table.z, table.rot).some(tile => tile.toString() === match.tile.toString())
         && match.seats.every(({ chair }) => seatAt(room.record.layout, ...chair) && boardTableTile(room.shape, room.record.layout, table, chair))) continue;
-      for (const seat of match.seats) this[game].depart(match, seat.id, false);
+      for (const seat of match.seats) this.tables(game).depart(match, seat.id, false);
     }
     this.pushBoards(room);
   }
@@ -1224,8 +1285,15 @@ export class Game {
     this.send(c, { t: 'notice', text, tone });
   }
 
+  /** The room's chat log as this player may see it: nothing from anyone blocked either way. */
+  private chatFor(c: Client, roomId: string): ChatMessage[] {
+    let blockedBy: Set<string> | undefined;
+    return this.chatLogs.recent(roomId, Date.now(), (id) => c.blocked.has(id) || (blockedBy ??= new Set(this.store.blockedBy(c.user.id))).has(id));
+  }
+
   private systemChat(room: LiveRoom, text: string) {
     const message: ChatMessage = { id: `s${++this.msgSeq}`, userId: '', name: '', text, ts: Date.now(), system: true };
+    this.chatLogs.add(room.record.id, message);
     this.broadcast(room, { t: 'chat', message });
   }
 
@@ -1501,6 +1569,7 @@ export class Game {
       if (hush) err(hush);
       const { text: clean } = filterText(raw);
       const message: ChatMessage = { id: `m${++this.msgSeq}`, userId: c.user.id, name: c.user.username, text: clean, ts: Date.now() };
+      this.chatLogs.add(room.record.id, message);
       this.broadcast(room, { t: 'chat', message }, (o) => !o.blocked.has(c.user.id) && !c.blocked.has(o.user.id));
       return { ok: true as const };
     },
@@ -1910,36 +1979,24 @@ export class Game {
       this.boardLocation(c, location);
       return this.reversi.get(location);
     },
-    'reversi.action': (c, { roomId, tableId, action }) => {
-      const location = { roomId, tableId };
-      const { room, table } = this.boardLocation(c, location);
-      if (!action || typeof action !== 'object') err('Choose a Reversi action');
-      const { chair, tile } = this.requireBoardChair(room, table, c.user.id);
-      const other = this.go.get(location);
-      if (other && other.phase !== 'finished') err('This table is playing Go');
-      const match = this.reversi.act(location, c.user, action, chair, tile, (id, at) => this.boardOpponentPresent(room, table, id, at),
-        id => this.clients.get(id)?.user ?? this.store.userById(id), id => this.go.hasSeat(id));
-      if (match && match.phase !== 'finished') this.go.clearFinished(location);
-      return match;
-    },
+    'reversi.action': (c, { roomId, tableId, action }) =>
+      this.boardAction('reversi', c, { roomId, tableId }, action) as ReturnType<typeof this.reversi.get>,
     'go.resume': c => this.go.resumeRoom(c.user.id),
     'go.table': (c, { roomId, tableId }) => {
       const location = { roomId, tableId };
       this.boardLocation(c, location);
       return goView(this.go.get(location));
     },
-    'go.action': (c, { roomId, tableId, action }) => {
+    'go.action': (c, { roomId, tableId, action }) =>
+      goView(this.boardAction('go', c, { roomId, tableId }, action) as ReturnType<typeof this.go.get>),
+    'chess.resume': c => this.chess.resumeRoom(c.user.id),
+    'chess.table': (c, { roomId, tableId }) => {
       const location = { roomId, tableId };
-      const { room, table } = this.boardLocation(c, location);
-      if (!action || typeof action !== 'object') err('Choose a Go action');
-      const { chair, tile } = this.requireBoardChair(room, table, c.user.id);
-      const other = this.reversi.get(location);
-      if (other && other.phase !== 'finished') err('This table is playing Reversi');
-      const match = this.go.act(location, c.user, action, chair, tile, (id, at) => this.boardOpponentPresent(room, table, id, at),
-        id => this.clients.get(id)?.user ?? this.store.userById(id), id => this.reversi.hasSeat(id));
-      if (match && match.phase !== 'finished') this.reversi.clearFinished(location);
-      return goView(match);
+      this.boardLocation(c, location);
+      return chessView(this.chess.get(location));
     },
+    'chess.action': (c, { roomId, tableId, action }) =>
+      chessView(this.boardAction('chess', c, { roomId, tableId }, action) as ReturnType<typeof this.chess.get>),
 
     // ---------------------------------------------------------- guestbook
     'guestbook.list': (c, { roomId }) => {
@@ -2172,6 +2229,7 @@ export class Game {
         this.send(o, { t: 'room.closed', roomId: id, text: o === c ? `Welcome to your new ${house.word}!` : `${c.user.username} has moved house.` });
       }
       this.rooms.delete(id);
+      this.chatLogs.clear(id);
     }
     this.send(c, { t: 'profile', profile: toProfile(c.user) });
   }

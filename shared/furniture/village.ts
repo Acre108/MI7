@@ -40,6 +40,38 @@ function fixture(id: string, name: string, size: FurnitureDef['size'], height: n
   return { id, name, desc: name, size, height, parts, theme: 'fixtures', kind: 'floor', price: null, batchParts: true };
 }
 
+function marketStall(id: string, name: string, stock: Part[]): FurnitureDef {
+  return fixture(id, name, [3, 2], 2.13, [
+    box([2.72, 0.74, 1.45], [0, 0, 0], '#a27350'),
+    ...[-1.22, 1.22].flatMap(x => [-0.65, 0.65].map(z => box([0.09, 1.98, 0.09], [x, 0, z], '#825d42'))),
+    ...Array.from({ length: 7 }, (_, i) => box([0.42, 0.16, 1.94], [(i - 3) * 0.42, 1.97, 0], i % 2 ? cream : '#bd7356')),
+    ...stock,
+  ]);
+}
+
+const breadStock = [
+  ...[-0.88, -0.35, 0.18].flatMap(x => [
+    S([0.47, 0.27, 0.57], [x, 0.74, 0.27], '#c58139'),
+    S([0.28, 0.07, 0.07], [x, 0.97, 0.27], '#f1c987', { rot: [0, 28, 0] }),
+  ]),
+  ...[-0.78, -0.2, 0.38, 0.92].map(x =>
+    S([0.65, 0.19, 0.19], [x, 0.74, -0.29], '#dfa65c', { rot: [0, 30, 0] })),
+  S([0.52, 0.31, 0.59], [0.83, 0.74, 0.25], '#a96635'),
+  S([0.29, 0.06, 0.07], [0.83, 1.02, 0.25], '#edbd77', { rot: [0, 28, 0] }),
+];
+
+const produceStock = ['#bc4b40', '#729243', '#e4923c'].flatMap((colour, i) => {
+  const x = (i - 1) * 0.88;
+  const wood = '#bf9769';
+  return [
+    box([0.78, 0.06, 1.06], [x, 0.74, 0], PAL.walnut),
+    ...[-0.37, 0.37].map(dx => box([0.05, 0.15, 1.06], [x + dx, 0.8, 0], wood)),
+    ...[-0.5, 0.5].map(z => box([0.74, 0.15, 0.05], [x, 0.8, z], wood)),
+    ...[-0.22, 0, 0.22].flatMap(dx => [-0.33, -0.11, 0.11, 0.33].map(z =>
+      S([0.22, 0.23, 0.22], [x + dx, 0.8, z], colour, { role: 'natural' }))),
+  ];
+});
+
 // The same bay supplies the outside model and the indoor glass, including its sill
 // height and glazing bars. Positions along a wall use the street model's axes.
 const BAY = {
@@ -373,10 +405,9 @@ export const villageFurniture: FurnitureDef[] = [
     S([0.56, 0.24, 0.56], [0, 0.99, 0], '#c55445'), box([0.26, 0.055, 0.035], [0, 0.86, 0.24], slate),
     box([0.17, 0.20, 0.03], [0, 0.48, 0.24], cream),
   ]),
-  fixture('lane-stall', 'Orchard Stall', [3, 2], 2.1, [
-    box([2.72, 0.74, 1.45], [0, 0, 0], '#a27350'),
-    ...[-1.22, 1.22].flatMap(x => [-0.65, 0.65].map(z => box([0.09, 1.98, 0.09], [x, 0, z], '#825d42'))),
+  marketStall('lane-stall', 'Orchard Stall', [
     ...[-1, 0, 1].map((x, i) => box([0.89, 0.19, 1.15], [x * 0.86, 0.74, 0], ['#dc9150', '#a5ab60', '#c56350'][i])),
-    ...Array.from({ length: 7 }, (_, i) => box([0.42, 0.16, 1.94], [(i - 3) * 0.42, 1.97, 0], i % 2 ? cream : '#bd7356')),
   ]),
+  marketStall('lane-bread-stall', 'Bread Stall', breadStock),
+  marketStall('lane-produce-stall', 'Produce Stall', produceStock),
 ];

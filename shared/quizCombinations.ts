@@ -1,40 +1,52 @@
 import { PERSONA_BY_ID } from './personality';
 
-interface Combination {
+export interface Combination {
   id: string;
   title: string;
   outcomes: [string, string];
-  sources: { quiz: string; first: (outcome: string) => boolean }[];
+  /** Each quiz casts one vote: `vote` gives the share of it, 0 to 1, that goes to the first outcome. */
+  sources: { quiz: string; vote: (outcome: string) => number }[];
+  /** The quiz whose vote settles a tie. Needed whenever a vote can split. */
+  tieBreak?: string;
+  /** How the votes are counted, for the results card. */
+  rule: string;
 }
 
-// Each saved result casts one vote. Three votes always give a majority.
+const either = (first: string[]) => (outcome: string) => first.includes(outcome) ? 1 : 0;
+
 export const QUIZ_COMBINATIONS: Combination[] = [
   {
     id: 'wordcel-shape-rotator', title: 'Wordcel vs Shape Rotator', outcomes: ['Wordcel', 'Shape Rotator'],
     sources: [
-      { quiz: 'four-letters', first: type => type[1] === 'N' },
-      { quiz: 'work-compass', first: type => ['A', 'S', 'E'].includes(type) },
-      { quiz: 'four-styles', first: type => ['I', 'S'].includes(type) },
+      // Half for N over S, half for F over T: an NF is all Wordcel, an ST all Shape Rotator, and an NT or SF splits.
+      { quiz: 'four-letters', vote: type => (type[1] === 'N' ? .5 : 0) + (type[2] === 'F' ? .5 : 0) },
+      { quiz: 'work-compass', vote: either(['A', 'S', 'E']) },
+      { quiz: 'four-styles', vote: either(['I', 'S']) },
     ],
+    tieBreak: 'work-compass',
+    rule: 'Each quiz casts one vote, and the majority decides. Four Letters splits its vote between S/N and T/F. A tie goes Work Compass’s way.',
   },
   {
     id: 'kiki-bouba', title: 'Kiki & Bouba', outcomes: ['Kiki', 'Bouba'],
     sources: [
-      { quiz: 'element', first: type => ['air', 'fire'].includes(type) },
-      { quiz: 'season', first: type => ['spring', 'winter'].includes(type) },
-      { quiz: 'houseplant', first: type => ['cactus', 'monstera'].includes(type) },
+      { quiz: 'element', vote: either(['air', 'fire']) },
+      { quiz: 'season', vote: either(['spring', 'winter']) },
+      { quiz: 'houseplant', vote: either(['cactus', 'monstera']) },
     ],
+    rule: 'Each result casts one vote. The majority decides.',
   },
 ];
 
 export function combinationOutcome(combo: Combination, traits: Record<string, string>) {
   let votes = 0;
-  for (const { quiz, first } of combo.sources) {
+  for (const { quiz, vote } of combo.sources) {
     const result = traits[quiz];
     if (!Object.hasOwn(PERSONA_BY_ID[quiz].outcomes, result)) return null;
-    if (first(result)) votes++;
+    votes += vote(result);
   }
-  return combo.outcomes[votes > combo.sources.length / 2 ? 0 : 1];
+  const half = combo.sources.length / 2;
+  if (votes === half && combo.tieBreak) votes += combo.sources.find(s => s.quiz === combo.tieBreak)!.vote(traits[combo.tieBreak]) - .5;
+  return combo.outcomes[votes > half ? 0 : 1];
 }
 
 export type AvatarShape = 'kiki' | 'bouba';

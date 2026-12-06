@@ -11,12 +11,31 @@ import { SETTLEMENT, SETTLEMENTS } from '../shared/settlements';
 import { balconyShape } from '../shared/balcony';
 import { VILLAGE_STREETS } from '../shared/village';
 import { PLOT_GARDENS } from '../shared/houses';
+import { doorFrame, doorways } from '../shared/rooms';
 
 const DUNBAR = 'fernhollow';
 /** Every mapped place: the rules hold for each of them, and what's only true of one town is
  *  tested on that town. */
 const MAPS = MAPPED_PLACES.map((id) => ({ place: id, name: SETTLEMENT[id].name }));
 const COUNTRY_MAPS = MAPS.filter((m) => placeMap(m.place)!.country);
+
+test('Willow Lane’s south exit lines up with the path across the green', () => {
+  const map = placeMap(DUNBAR)!;
+  const { shape } = VILLAGE_STREETS.find(street => street.id === map.street!.id)!;
+  const exit = doorways(shape).find(door => door.threshold?.side === 's');
+  assert.ok(exit?.threshold);
+  const { x, z } = doorFrame(shape, exit);
+  const streetX = map.street!.x + x;
+  const streetZ = map.street!.z + z;
+  const halfWidth = exit.threshold.width / 2;
+  const green = map.greens.find(g => g.kind === 'village-green')!;
+  const path = green.paths.find(path => path.z0 === streetZ);
+  assert.ok(path);
+  assert.equal(path.x0, streetX - halfWidth);
+  assert.equal(path.x1, streetX + halfWidth);
+  assert.equal(shape.ground![exit.z].slice(x - halfWidth, x + halfWidth), path.kind.repeat(exit.threshold.width));
+});
+
 type Rect = { x0: number; x1: number; z0: number; z1: number };
 /** A plot's ground: its front step out to the pavement, back to the end of its garden or yard. */
 const box = (p: MapPlot): Rect => {

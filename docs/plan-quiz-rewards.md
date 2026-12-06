@@ -285,5 +285,5 @@ Every result is checked for the planned number of rewards and idempotent settlem
 
 1. **Retake rule (decided):** pebbles on the first take only. The keepsake follows your latest result, and the old one is taken back. Retakes are weekly. See section 1.
 2. **Finish scope (decided):** per placed item, so two sofas can differ. Built as `finish` on each placed item.
-3. **Clothing colours:** give featured bundles a signature palette. Allow tinting on large fabric areas where the outfit's identifying colours and shapes still read at normal play zoom.
-4. **Trading or gifting** keepsakes between players. Out of scope here, but if it's wanted later, rule 4 (owning one proves the result) stops being true.
+3. **Clothing colours (decided, 5 December 2026):** reward garments keep their fixed signature colours. They don't follow the player's chosen colours.
+4. **Trading or gifting (decided, 5 December 2026):** not planned. Keepsakes stay with the player who earned them, so rule 4 (owning one proves the result) holds.

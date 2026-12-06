@@ -2,9 +2,9 @@
 // room, with no server or account needed. Handy when authoring new furniture.
 
 import * as THREE from 'three';
-import { Backdrop } from './render/backdrop';
+import { Backdrop, backdropDebug } from './render/backdrop';
 import { HOUSE_SIZES, placeMap } from '../../shared/placeMaps';
-import { block, BLOCK_BAYS, BLOCK_STOREYS } from '../../shared/blockMap';
+import { block, BLOCK_BAYS, BLOCK_STOREYS, onCityMap, PORT_BLOCKS, PORT_PLACE, portBlock, portIndex } from '../../shared/blockMap';
 import { ELEVATION, VIEW_HEIGHT } from '../../shared/camera';
 import { FURNITURE_LIST } from '../../shared/catalogue';
 import { blockedTiles, checkFloor, checkWall, dims } from '../../shared/placement';
@@ -23,7 +23,7 @@ import { VILLAGE_STREETS } from '../../shared/village';
 import { RAMP_MS, seasonAt } from '../../shared/weather';
 import { BALCONY_SHAPE_ID, balconyLayout, windowsSeenFrom } from '../../shared/balcony';
 import { ROOFTOP_ID } from '../../shared/rooftop';
-import { backdropFor, outlook, overlooksCourt, placeBackdrop, STARTER_PLACE, STOREY_HEIGHT, type CourtFigure } from '../../shared/backdrops';
+import { backdropFor, floorOf, outlook, overlooksCourt, placeBackdrop, STARTER_PLACE, STOREY_HEIGHT, type CourtFigure } from '../../shared/backdrops';
 import { CORRIDOR_SHAPE_ID, corridorLayout } from '../../shared/corridor';
 import { COMMON_ROOM_SHAPE_ID, commonRoomLayout } from '../../shared/commonRoom';
 
@@ -32,11 +32,15 @@ function sampleBalcony(): RoomLayout {
   return { ...balconyLayout(), items: [it('p', 'balcony-parasol', 1, 2), it('c', 'wicker-chair', 3, 2), it('f', 'monstera', 5, 0), it('s', 'potting-bench', 4, 3), it('l', 'lemon-tree', 0, 0)] };
 }
 import { installDebugMenu } from './ui/debugMenu';
+import { unpackLayout } from '../../shared/layoutLink';
 
 /** /?showroom&house=marrowgate (a settlement id, or a house id such as cottage): that home as a
  *  new resident finds it. &turn=1 to 3 starts the view turned, for checking each side. A
  *  balcony looks out from &place=<settlement id>&building=<n>&bay=<n> (shared/backdrops.ts). */
 function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
+  // &backdrop=sharp (or off) to review the scenery's geometry, as the debug menu's Backdrop does.
+  const mode = params.get('backdrop');
+  if (mode === 'sharp' || mode === 'off') backdropDebug.mode = mode;
   // 'starter' is the flat a new player starts in, in Pebble Court's block.
   const starter = key === 'starter';
   // A balcony previews with a few garden pieces, as an owner might set it out.
@@ -56,7 +60,9 @@ function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
     })),
     // A garden filling its plot on a place's map (&house=garden-plot-townhouse&place=fernhollow).
     ...Object.fromEntries(Object.values(PLOT_GARDENS).map((s) => [s.id, sampleBalcony])) };
-  const publicLayout = Object.hasOwn(previews, key) ? previews[key] : undefined;
+  // A link copied from the debug menu (ui/viewLink.ts) brings the room's own layout.
+  const shared = params.get('layout') && SHAPES[key] ? unpackLayout(params.get('layout')!) : null;
+  const publicLayout = shared ? () => shared : Object.hasOwn(previews, key) ? previews[key] : undefined;
   const place = starter || publicLayout ? null : SETTLEMENT[key] ?? SETTLEMENTS.find((s) => s.house === key) ?? SETTLEMENTS[0];
   const shape = place ? HOUSES[place.house].shape : publicLayout ? SHAPES[key] : HOUSES.flat.shape;
   const layout: RoomLayout = publicLayout ? publicLayout()
@@ -93,7 +99,12 @@ function showHouse(root: HTMLElement, key: string, params: URLSearchParams) {
   const labels = shape.id === CORRIDOR_SHAPE_ID ? Object.fromEntries((shape.doors ?? []).map((d, i) => [`${d.wall}:${d.u}`, `${['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Flo', 'Gus', 'Hal'][i % 8]}'s flat`])) : {};
   // The Court's wings show a few made-up neighbours' balconies, as residents might set them out.
   const view = backdropFor(shape, { address });
-  const neighbours = view?.def.enclosed || key === ROOFTOP_ID ? [[0, 1, 2], [0, 3, 3], [3, 0, 1], [1, 2, 2], [2, 1, 4], [2, 2, 2], [2, 0, 1]].map(([building, bay, floor]) => ({ building, bay, floor, items: sampleBalcony().items })) : [];
+  const courtRing = view?.def.enclosed || key === ROOFTOP_ID ? [[0, 1, 2], [0, 3, 3], [3, 0, 1], [1, 2, 2], [2, 1, 4], [2, 2, 2], [2, 0, 1]].map(([building, bay, floor]) => ({ building, side: 'back' as const, bay, floor, items: sampleBalcony().items })) : [];
+  // &neighbours: next door either side lives there, one bay with the sample pieces and one bare,
+  // as the server sends a balcony or garden in a place drawn from a row.
+  const along = address.building * bays + address.bay;
+  const nextDoor = (n: number, items: RoomLayout['items']) => ({ building: Math.floor(n / bays), side: address.side ?? 'street' as const, bay: ((n % bays) + bays) % bays, floor: floorOf(address), items });
+  const neighbours = params.has('neighbours') && !courtRing.length && !onCityMap(address.place) ? [nextDoor(along + 1, sampleBalcony().items), nextDoor(along - 1, [])] : courtRing;
   // A back balcony over the Court (&side=back, in the starter block) looks down on it as it's
   // laid out, with a few people about: walking, standing, and one on a bench.
   const people: CourtFigure[] = [[6, 5, 0.4], [10, 3, 2.2], [12, 10, -1], [5, 9, 1.4], [9, 12, 3]]
@@ -205,7 +216,7 @@ function showStarSign(root: HTMLElement, sign: string) {
  *  uncut, to review it. Drag or WASD/arrows to move, the wheel to zoom, Q/E to turn. Each house
  *  has its number over it; open its balcony or garden from the card. */
 function showMap(root: HTMLElement, place: string) {
-  if (place === STARTER_PLACE) return showBlock(root);
+  if (onCityMap(place)) return showBlock(root, place);
   const map = placeMap(place);
   root.replaceChildren();
   if (!map) {
@@ -239,30 +250,34 @@ function showMap(root: HTMLElement, place: string) {
  *  rows of blocks either side of the tram street, the Court as it's set out, the quay and the
  *  harbour. Each wing has its building number over it; open any flat's balcony, the Court or the
  *  Roof Terrace from the card. */
-function showBlock(root: HTMLElement) {
+function showBlock(root: HTMLElement, place = STARTER_PLACE) {
   root.replaceChildren();
+  const port = place === PORT_PLACE;
   const def = placeBackdrop(STARTER_PLACE);
   const backdrop = new Backdrop();
   const scene = backdrop.buildWholeBlock(def, { place: STARTER_PLACE, building: 0, bay: 0 }, { items: courtLayout().items, people: [] });
   const tags = [];
-  for (let k = -2; k < 12; k++) for (const w of block(k).wings) {
-    tags.push({ text: k < 0 ? '·' : String(w.building), at: new THREE.Vector3((w.x0 + w.x1) / 2, BLOCK_STOREYS * STOREY_HEIGHT + 2.6, (w.z0 + w.z1) / 2) });
+  // Pebble Court's buildings by their numbers; Port Schelling's, west of the Court, by theirs
+  // (P0, P1…); the rest of the city with a dot.
+  for (let k = -2 * Math.ceil(PORT_BLOCKS / 2) - 2; k < 12; k++) for (const w of block(k).wings) {
+    const j = portIndex(k), text = k >= 0 ? String(w.building) : j < PORT_BLOCKS ? `P${4 * j + (((w.building % 4) + 4) % 4)}` : '·';
+    tags.push({ text, at: new THREE.Vector3((w.x0 + w.x1) / 2, BLOCK_STOREYS * STOREY_HEIGHT + 2.6, (w.z0 + w.z1) / 2) });
   }
   const field = (value: string, max: number) => h('input', { type: 'number', min: '0', max: String(max), value, style: { width: '64px' } }) as HTMLInputElement;
   const building = field('0', 999), bay = field('1', BLOCK_BAYS - 1), floor = field('2', BLOCK_STOREYS - 1);
   const side = h('select', null, h('option', { value: 'street' }, 'street'), h('option', { value: 'back' }, 'back')) as HTMLSelectElement;
   const go = (query: string) => { location.search = `?showroom&${query}`; };
   const card = h('div', { class: 'card', style: { position: 'fixed', top: '14px', left: '14px', padding: '10px 14px', maxWidth: '360px' } },
-    h('b', null, 'Pebble Court · block map'),
-    h('div', { class: 'muted-text' }, 'Two rows of blocks either side of the tram street; the Court is block 0’s yard'),
+    h('b', null, port ? 'Port Schelling · block map' : 'Pebble Court · block map'),
+    h('div', { class: 'muted-text' }, port ? 'The city west of Pebble Court: buildings P0 onwards' : 'Two rows of blocks either side of the tram street; the Court is block 0’s yard'),
     h('div', { class: 'muted-text' }, 'Drag or WASD to move · wheel to zoom · Q/E to turn'),
     h('div', { style: { display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap', marginTop: '8px' } },
       'Building', building, 'bay', bay, 'floor', floor, side,
-      h('button', { class: 'debug-chip', type: 'button', onclick: () => go(`house=${BALCONY_SHAPE_ID}&place=${STARTER_PLACE}&building=${building.value}&bay=${bay.value}&floor=${floor.value}${side.value === 'back' ? '&side=back' : ''}`) }, 'Balcony')),
+      h('button', { class: 'debug-chip', type: 'button', onclick: () => go(`house=${BALCONY_SHAPE_ID}&place=${place}&building=${building.value}&bay=${bay.value}&floor=${floor.value}${side.value === 'back' ? '&side=back' : ''}`) }, 'Balcony')),
     h('div', { style: { display: 'flex', gap: '6px', marginTop: '6px' } },
       h('button', { class: 'debug-chip', type: 'button', onclick: () => go('house=court') }, 'The Court'),
       h('button', { class: 'debug-chip', type: 'button', onclick: () => go(`house=${ROOFTOP_ID}&building=2`) }, 'The Roof Terrace')));
-  const yard = block(0).yard;
+  const yard = block(port ? portBlock(0) : 0).yard;
   explore(root, backdrop, scene, { x: (yard.x0 + yard.x1) / 2, z: (yard.z0 + yard.z1) / 2 }, tags, card, [building, bay, floor]);
 }
 

@@ -580,12 +580,14 @@ export function openPlay(tab?: PlayTab) {
             ? 'Your low-poly view has sharper edges and pointed details.'
             : 'Your classic view has softer corners and rounded rims.'));
         }
-        card.append(h('small', { class: 'muted-text' }, 'Each result casts one vote. The majority decides.'),
+        card.append(h('small', { class: 'muted-text' }, combo.rule),
           ...combo.sources.map(source => {
             const saved = traits.get(source.quiz);
             const title = PERSONA_BY_ID[source.quiz].title;
+            const vote = saved ? source.vote(saved) : 0;
+            const goes = vote === 1 ? combo.outcomes[0] : vote === 0 ? combo.outcomes[1] : `half ${combo.outcomes[0]}, half ${combo.outcomes[1]}`;
             return h('small', null, saved
-              ? `${title} · ${outcomeLabel(source.quiz, saved)} → ${combo.outcomes[source.first(saved) ? 0 : 1]}`
+              ? `${title} · ${outcomeLabel(source.quiz, saved)} → ${goes}`
               : btn(`Take ${title}`, () => { m.close(); openPersona(PERSONA_BY_ID[source.quiz]); }, 'small ghost'));
           }));
         return card;

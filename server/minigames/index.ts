@@ -12,3 +12,5 @@ export { releasePlayer, sweepSessions, type Player } from './sessions';
 export { BoardGameError } from './boardTables';
 export { reversiTables } from './reversi';
 export { goTables, goView } from './go';
+export { chessTables, chessView } from './chess';
+export type { BoardTables } from './boardTables';

@@ -16,6 +16,7 @@ import { setTimeOverride, timeOverride } from '../render/daylight';
 import { live, weatherDebug } from '../render/weatherDebug';
 import { backdropDebug } from '../render/backdrop';
 import { SEASON_LABEL, SEASONS } from '../../../shared/seasons';
+import { viewLink } from './viewLink';
 import { FREEZE, seasonAt, WEATHER_KINDS, WEATHER_LABEL, type GroundState, type Season } from '../../../shared/weather';
 
 const KEY = 'pc.debug';
@@ -86,6 +87,7 @@ function menuBody(editor: HTMLElement | null) {
   const mapped = SETTLEMENTS.filter((s) => placeMap(s.id));
   return h('div', { class: 'stack debug-menu' },
     editor,
+    thisView(),
     mapped.length ? h('div', { class: 'row tight wrap' },
       ...mapped.map((s) => link(mapped.length > 1 ? `Show map · ${s.name}` : 'Show map', `/?showroom&map=${s.id}`, 'btn small'))) : null,
     h('p', { class: 'muted-text' }, 'Previews open in a new tab and don’t need the server. Q/E turns them; add &turn=1 to 3 to the address to start turned.'),
@@ -102,6 +104,19 @@ function menuBody(editor: HTMLElement | null) {
       link('Starter flat', '/?showroom&house=starter'),
       link('Furniture showroom', '/?showroom'),
       link('Low-poly region map', '/?settle&style=lowpoly')));
+}
+
+/** Copy a link that opens what's on screen in the showroom: this room as it's set out, from
+ *  this side, at this hour, season and weather. Paste it with a bug report. */
+function thisView() {
+  const copy = h('button', { class: 'btn small', type: 'button', onclick: async () => {
+    const url = viewLink();
+    if (!url) { toast('There’s no room on screen to link to.'); return; }
+    try { await navigator.clipboard.writeText(url); toast('Link copied. It opens this view in the showroom.'); }
+    catch { window.prompt('Copy this link:', url); }
+  } }, 'Copy a link to this view');
+  return h('section', { class: 'stack' }, h('h3', null, 'This view'),
+    h('p', { class: 'muted-text' }, 'For a bug report: the link opens this room, set out as it is, from this side, at this time and in this weather.'), copy);
 }
 
 /** Pin the block's clock to any hour to check a room by day, at dusk and at night.

@@ -1,5 +1,7 @@
 // Boot: sign in, connect, then wire network events → state → renderer and UI.
 
+// First, so a held-still preview's clock and dice are in place before anything uses them.
+import './still';
 import '@fontsource/nunito/600.css';
 import '@fontsource/nunito/700.css';
 import '@fontsource/nunito/800.css';
@@ -204,13 +206,12 @@ async function connect(token: string) {
     await new Promise<void>((resolve) => showSettle(root, { current: null, onDone: () => resolve() }));
   }
   if (!started) { started = true; startGame(); }
-  const [reversiRoom, goRoom] = await Promise.all([
-    net.request('reversi.resume', {}).catch(() => null),
-    net.request('go.resume', {}).catch(() => null),
-  ]);
-  const resume = reversiRoom ?? goRoom;
-  await app.goToOrHome(resume?.roomId ?? state.room?.id ?? state.profile!.apartmentId);
-  if (resume && state.room?.id === resume.roomId) GAME_LAUNCHERS[reversiRoom ? 'reversi' : 'go'](resume.tableId);
+  // Back to a board game left mid-match, if any.
+  const seats = await Promise.all((['reversi', 'go', 'chess'] as const).map(async game =>
+    ({ game, at: await net.request(`${game}.resume`, {}).catch(() => null) })));
+  const resume = seats.find(seat => seat.at);
+  await app.goToOrHome(resume?.at?.roomId ?? state.room?.id ?? state.profile!.apartmentId);
+  if (resume?.at && state.room?.id === resume.at.roomId) GAME_LAUNCHERS[resume.game](resume.at.tableId);
   if (state.profile?.isNew) {
     let prompted = false;
     openAvatarEditor(true, () => {

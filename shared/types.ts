@@ -268,6 +268,8 @@ export interface Part {
   /** Second colour for two-tone textures (stripe, band, plaid, paper, squiggle). */
   c2?: string;
   t?: PartTexture;
+  /** With `t: 'glow'`: lit only after dark, dark glass by day, as a lived-in window seen from outside. */
+  afterDark?: boolean;
   /** Bevel radius for boxes, rim rounding for cylinders. */
   r?: number;
   /** Rotation in degrees around the part's own centre: [tilt x, yaw y, roll z],

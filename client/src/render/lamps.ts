@@ -12,7 +12,7 @@ const POOL = 6;
 const RECHECK = 0.3; // seconds between re-picking the nearest sources
 
 /** Set by buildFurniture on a light item's halo sprite. */
-export interface LampTag { color: string; wall: boolean }
+export interface LampTag { color: string; wall: boolean; afterDark?: boolean }
 
 interface Source { obj: THREE.Object3D; halo: THREE.Object3D; tag: LampTag; daylight: boolean; seed: number }
 
@@ -60,7 +60,9 @@ export class LampLights {
     for (const s of this.sources) {
       const mat = (s.halo as THREE.Sprite).material as THREE.SpriteMaterial;
       const base = (s.halo.userData.baseOpacity ??= mat.opacity) as number;
-      mat.opacity = s.daylight ? base * (0.15 + 0.85 * day) : Math.min(1, base * (1 + (this.outdoor ? 0.6 : 0.35) * night));
+      // A lived-in window seen from outside (`afterDark`) shows nothing by day.
+      const dark = s.tag.afterDark ? THREE.MathUtils.smoothstep(night, 0.35, 0.8) : 1;
+      mat.opacity = dark * (s.daylight ? base * (0.15 + 0.85 * day) : Math.min(1, base * (1 + (this.outdoor ? 0.6 : 0.35) * night)));
     }
     this.recheck -= dt;
     if (this.recheck <= 0) {
@@ -89,7 +91,8 @@ export class LampLights {
         light.distance = 6.5;
         const flicker = 1 + Math.sin(t * 7.3 + s.seed) * 0.025 + Math.sin(t * 13.1 + s.seed * 2) * 0.015;
         // Street lamps barely show at noon and light the path after dark; indoor lamps get a lift too.
-        light.intensity = (this.outdoor ? 1.5 + 3.5 * night : 5 * (1 + 0.4 * night)) * flicker;
+        light.intensity = (this.outdoor ? 1.5 + 3.5 * night : 5 * (1 + 0.4 * night)) * flicker
+          * (s.tag.afterDark ? THREE.MathUtils.smoothstep(night, 0.35, 0.8) : 1);
       }
     });
   }

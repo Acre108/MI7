@@ -5,7 +5,7 @@ import { PET_LIMIT, PETS } from '../../../shared/pets';
 import { FINISH_LIST, fitsFurniture } from '../../../shared/finishes';
 import { finishPicker, furnitureFinishRoles } from './finishPicker';
 import { FURNITURE, FURNITURE_LIST, MATERIALS_LIST } from '../../../shared/catalogue';
-import { CHAT_MAX, KICK_BAN_MINUTES } from '../../../shared/protocol';
+import { CHAT_LOG_KEEP, CHAT_MAX, KICK_BAN_MINUTES } from '../../../shared/protocol';
 import type { Access, ChatMessage, DoorTo } from '../../../shared/types';
 import { openReport } from './report';
 import { app } from '../app';
@@ -280,7 +280,8 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
 
   // ---------------------------------------------------------------- chat
   const log = h('div', { class: 'chat-log', role: 'log', 'aria-label': 'Chat' });
-  const logWrap = h('div', { class: 'card chat-panel' }, log);
+  const logHead = h('div', { class: 'chat-head' });
+  const logWrap = h('div', { class: 'card chat-panel' }, logHead, log);
   const input = h('input', { ...NO_AUTOFILL, name: 'chat-message', class: 'chat-input', maxLength: CHAT_MAX, placeholder: 'You can just say things…', 'aria-label': 'Chat message', enterKeyHint: 'send' }) as HTMLInputElement;
   const send = async () => {
     const text = input.value.trim();
@@ -304,9 +305,12 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
     btn(icon('seat', 20), () => sitNearest(), 'icon-btn ghost', { 'aria-label': 'Sit', title: 'Sit on the nearest seat' }),
   );
 
+  const emptyLine = () => h('div', { class: 'chat-empty' }, 'Nobody’s said anything here lately.');
   const addLine = (m: ChatMessage) => {
     if (!m.system && state.hidden(m.userId)) return;
-    const line = h('div', { class: `chat-line ${m.system ? 'system' : ''}` },
+    log.querySelector('.chat-empty')?.remove();
+    const said = new Date(m.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const line = h('div', { class: `chat-line ${m.system ? 'system' : ''}`, title: said },
       m.system ? null : h('button', { class: 'chat-name', onclick: () => openPlayerCard(m.userId, m.name) }, m.name),
       h('span', { class: 'chat-text' }, m.text),
       m.system || m.userId === state.you ? null : h('button', {
@@ -315,9 +319,19 @@ export function buildHud(root: HTMLElement, onLogout: () => void) {
       }, icon('flag', 14)));
     const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 30;
     log.append(line);
-    while (log.children.length > 150) log.firstChild!.remove();
+    while (log.children.length > CHAT_LOG_KEEP) log.firstChild!.remove();
     if (atBottom) log.scrollTop = log.scrollHeight;
   };
+  // Each location has its own log: arriving, you see what's been said there lately.
+  const showLog = (messages: ChatMessage[]) => {
+    logHead.textContent = state.room ? `Chat in ${state.room.name}` : 'Chat';
+    log.replaceChildren(emptyLine());
+    for (const m of messages) addLine(m);
+    log.scrollTop = log.scrollHeight;
+  };
+  state.on('chatLog', showLog);
+  state.on('meta', (room) => { logHead.textContent = `Chat in ${room.name}`; });
+  showLog(state.chat);
   state.on('chat', (m) => {
     addLine(m);
     if (!m.system && !state.hidden(m.userId)) { showBubble(m); if (m.userId !== state.you) sfx.blip(); }

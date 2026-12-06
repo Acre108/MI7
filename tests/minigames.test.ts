@@ -7,6 +7,7 @@ import { FURNITURE, FURNITURE_LIST } from '../shared/catalogue';
 import { prizeGarments, prizeSource } from '../shared/clothing';
 import { CHIMES_GAME, MINIGAMES, minigameCard, chimesRoundSeconds } from '../shared/minigames';
 import { Game } from '../server/game';
+import { BOARD_GAMES } from '../shared/commonRoom';
 import { GAME_OPS, releasePlayer, sweepSessions } from '../server/minigames';
 import { chimesSessionCount, endChimes, playChimes, startChimes } from '../server/minigames/chimes';
 import { endMemory, flipMemory, MEMORY, memorySessionCount, startMemory } from '../server/minigames/memory';
@@ -44,7 +45,7 @@ test('every listed game has a prize, server handlers, and a Play card written fr
       assert.ok(keepsake.source!.label.includes(`Make ${m.guesses} correct graveyard guesses`));
       assert.ok(minigameCard(g).howTo.includes(String(m.guesses)));
     }
-    if (g.id !== 'reversi' && g.id !== 'go' && g.id !== 'werewolf') {
+    if (!(BOARD_GAMES as readonly string[]).includes(g.id) && g.id !== 'werewolf') {
       for (const action of ['start', 'end']) assert.ok(GAME_OPS.includes(`${g.id}.${action}` as never), `${g.id}: no ${action} handler`);
     }
   }

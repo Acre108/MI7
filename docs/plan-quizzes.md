@@ -64,7 +64,7 @@ Trivia prizes are awarded only for a perfect run, so the rewards rating depends 
 
 ## 3. Quiz combinations
 
-A combination takes one vote from each of three quizzes and needs all three results on the card. Rewriting any of these quizzes changes who lands where, so **check this table whenever you change what an outcome means**, not only its questions. Outcome IDs never change (old saves depend on them).
+A combination takes one vote from each of three quizzes and needs all three results on the card. A quiz can split its vote (half to each side); a combination that allows that names a tie-break quiz. Rewriting any of these quizzes changes who lands where, so **check this table whenever you change what an outcome means**, not only its questions. Outcome IDs never change (old saves depend on them).
 
 ### Kiki & Bouba
 
@@ -82,13 +82,15 @@ A combination takes one vote from each of three quizzes and needs all three resu
 
 | Quiz | Votes Wordcel | Votes Shape Rotator |
 | --- | --- | --- |
-| Four Letters | second letter N | second letter S |
+| Four Letters | N and F (half a vote each) | S and T (half a vote each) |
 | Work Compass | Artistic, Social, Enterprising | Realistic, Investigative, Conventional |
 | Four Styles | Inspiring, Steady | Direct, Careful |
 
+An NF casts a whole vote for Wordcel and an ST a whole vote for Shape Rotator. An NT or SF splits, and if the other two disagree, Work Compass decides (`tieBreak`).
+
 **Reward:** the Neverending Draft (Wordcel) or the Orbiting Solid (Shape Rotator). **Rewards 🟢.**
 
-**Open question:** Wordcel vs Shape Rotator is roughly words against spatial and numerical thinking. Four Letters votes on S/N, but T/F may fit that split better. The Four Letters rewrite kept the S/N vote, and still measures S/N as concrete detail versus underlying meaning, so this is still open.
+**Decided (5 December 2026): S/N and T/F both count.** Wordcel vs Shape Rotator is roughly words against spatial and numerical thinking. S/N alone measured concrete detail against underlying meaning, which only half fits, so Four Letters now splits its vote between S/N and T/F. Work Compass breaks ties, as the most direct measure of people and words against things and systems.
 
 ---
 

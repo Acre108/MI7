@@ -38,7 +38,7 @@ The reference shows a warm isometric apartment on a plum backdrop. An angular re
 
 - **Head: soft** (25 November 2026). Ten-sided outline with smooth shading, so the face turns gently into shadow like the upholstery. Flat-shaded cheek planes were trialled and dropped.
 - **Sample palette:** reference room only.
-- **Still open: pattern strength.** The game uses 1. Settle it in `/?reference` with `[` and `]` once the new materials (step 2) are in, since they share it.
+- **Pattern strength: decided (5 December 2026), it stays at 1.** `/?reference` can still step it with `[` and `]` if anyone wants to revisit it.
 
 ## Lighting
 

@@ -1,5 +1,7 @@
 # Games at the Common Room table
 
+**Closed (6 December 2026).** Reversi, Go and Chess are built, and no more games are planned. Dots and Boxes and Halma are dropped for now; their designs stay below in case they come back. Still worth doing: a two-person playtest of Chess, and a look at a live game on the Common Room table from all four sides.
+
 Two neighbours can sit down to Chess or Go. A third resident can watch the current match, or open a Dots and Boxes table and invite both neighbours to the next round. Start with public tables in each settlement's Common Room. The Play panel and the table in the room should open the same list of local matches.
 
 ## Sitting down
@@ -16,7 +18,9 @@ Use a low table with a board visible from every side. Clicking it opens a flat, 
 
 Offer one untimed game. Select a piece to see legal destinations, then select the square to move. Moving the king two squares castles when legal. Reaching the last rank opens a choice of queen, rook, bishop or knight before the move is sent. The result should explain the ending, for example “Draw by stalemate. Black has no legal move and is outside check.”
 
-Use a pinned release of chess.js behind a small server adapter. Send the starting square, destination and optional promotion. Let the engine check pins, castling rights, en passant, checks and mate, and generate the move notation. Keep the initial position and accepted moves so reconnects retain repetition history. For the first release, publish casual draw rules on the card. Automatically draw on stalemate, engine-recognised insufficient material, threefold repetition or fifty moves by each side without a pawn move or capture. Also allow resignation and a draw agreed by both players. Expire an unanswered draw offer when its recipient moves. Automatic threefold and fifty-move draws are deliberate house rules. FIDE provides a claim procedure for these cases. [chess.js](https://github.com/jhlywa/chess.js/) · [FIDE Laws of Chess, articles 5 and 9](https://handbook.fide.com/chapter/E012023)
+Use a pinned release of chess.js behind a small server adapter. Send the starting square, destination and optional promotion. Let the engine check pins, castling rights, en passant, checks and mate, and generate the move notation. Keep the initial position and accepted moves so reconnects retain repetition history. For the first release, publish casual draw rules on the card. Automatically draw on stalemate, engine-recognised insufficient material, threefold repetition or fifty moves by each side without a pawn move or capture. Also allow resignation and a draw agreed by both players. Expire an unanswered draw offer when its recipient moves. Automatic threefold and fifty-move draws are deliberate house rules. FIDE provides a claim procedure for these cases.
+
+**As built (5 December 2026):** the rules are our own, in `shared/chess.ts`, rather than chess.js. That keeps the project free of a new dependency and lets the board screen preview legal moves with the same code the server plays by. Squares run from a8 to h1 as a FEN board reads. Move generation is checked against the standard perft counts (the starting position, Kiwipete and three more) in `tests/chess.test.ts`. The server (`server/minigames/chess.ts`) keeps every position for repetition, the moves in algebraic notation, and the last move in words ("knight to f3") for the turn summary. Black is seat 0 at every table, so White, seat 1, moves first. Each player sees their own pieces at the bottom, and spectators see White's side. In the room the board turns so White's side faces White's chair. The keepsake is the Chess Set (`shared/furniture/chessSet.ts`), built from the same parts as the board drawn on a table. [chess.js](https://github.com/jhlywa/chess.js/) · [FIDE Laws of Chess, articles 5 and 9](https://handbook.fide.com/chapter/E012023)
 
 ### Go for two
 
@@ -44,11 +48,8 @@ Two consecutive passes open scoring. Either player can mark or unmark a whole de
 
 ## Build order and acceptance
 
-**Built:** ✅ **Reversi**, which proved the shared table: two separate clients sit, play, refresh after a move and see the same result as a spectator. ✅ **Go**, with dead-stone marking, agreement and resuming, so two clients can disagree about dead stones, play on and settle the revised score. Go went in before Chess, out of the original order.
+**Built:** ✅ **Reversi**, which proved the shared table: two separate clients sit, play, refresh after a move and see the same result as a spectator. ✅ **Go**, with dead-stone marking, agreement and resuming, so two clients can disagree about dead stones, play on and settle the revised score. Go went in before Chess, out of the original order. ✅ **Chess**, with tap-to-select legal moves, a promotion choice, castling and en passant, draw offers that lapse when the other player moves, automatic draws, a move list, and the Chess Set for the first win by checkmate. It still needs a two-person playtest and a look at a live game on the Common Room table from all four sides.
 
-**Still to build, in this order:**
-1. **Chess**, for its familiar draw and promotion interactions.
-2. **Dots and Boxes**, to exercise three and four seats and consecutive turns.
-3. **Halma**, reusing the four-seat table and path selection.
+**Not planned (dropped 6 December 2026):** Dots and Boxes and Halma. If either comes back, Dots and Boxes would come first, to exercise three and four seats and consecutive turns, then Halma, reusing the four-seat table and path selection.
 
 Use the existing fake-socket sign-in fixtures to test competing joins, an out-of-turn spectator action, duplicate submissions, reconnect during settlement and restart before a reward is delivered. Game fixtures should cover castling through check, en passant exposing the king, underpromotion, a ko recapture, capture before suicide checking, neutral Go regions, a forced Reversi pass, a double-box edge, and an illegal middle jump in Halma. Verify each new regression test fails against the broken behaviour. Run the full test suite and inspect the Common Room table from the door and centre at all four rotations.

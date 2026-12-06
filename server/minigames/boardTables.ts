@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from 'node:crypto';
-import { discForSeat, otherDisc, TABLE_RECONNECT_SECONDS, type BoardLocation, type TableAction, type TableMatch, type TablePosition, type TableResult } from '../../shared/boardGame';
+import { countsAsWin, discForSeat, otherDisc, TABLE_RECONNECT_SECONDS, type BoardGameId, type BoardLocation, type TableAction, type TableMatch, type TablePosition, type TableResult } from '../../shared/boardGame';
 import { GAME_TABLES, gameChairTile, gameTableUid } from '../../shared/commonRoom';
 import { grant } from '../economy';
 import type { Store, UserRow } from '../store';
@@ -8,7 +8,7 @@ const grace = TABLE_RECONNECT_SECONDS * 1000;
 export class BoardGameError extends Error {}
 export function reject(message: string): never { throw new BoardGameError(message); }
 
-interface TableRules<M extends TableMatch, A> {
+interface TableRules<M extends TableMatch<unknown>, A> {
   name: string;
   prize: string;
   initial(): TablePosition<M>;
@@ -16,10 +16,10 @@ interface TableRules<M extends TableMatch, A> {
   mayApplyStale?(action: TableAction | A): boolean;
 }
 
-export class BoardTables<M extends TableMatch, A extends { kind: string; id: string; revision: number }> {
+export class BoardTables<M extends TableMatch<unknown>, A extends { kind: string; id: string; revision: number }> {
   private readonly table: string;
 
-  constructor(private store: Store, game: 'reversi' | 'go', private rules: TableRules<M, A>,
+  constructor(private store: Store, game: BoardGameId, private rules: TableRules<M, A>,
     private changed: (roomId: string, rewarded?: UserRow) => void, now = Date.now()) {
     this.table = `${game}_tables`;
     store.db.exec(`
@@ -30,7 +30,7 @@ export class BoardTables<M extends TableMatch, A extends { kind: string; id: str
     const rows = this.store.db.prepare(`SELECT room_id, data FROM ${this.table}`).all() as { room_id: string; data: string }[];
     for (const row of rows) {
       const match = JSON.parse(row.data) as M;
-      if (!match.tableId) {
+      if (!match.tableId && game !== 'chess') {
         match.tableId = gameTableUid(game);
         match.tile = [GAME_TABLES[game].x, GAME_TABLES[game].z];
         match.seats.forEach((seat, index) => {
@@ -228,7 +228,7 @@ export class BoardTables<M extends TableMatch, A extends { kind: string; id: str
         }
       }
     }
-    const winner = match.result?.reason === 'score' && match.result.winner
+    const winner = countsAsWin(match.result) && match.result?.winner
       ? lookup(match.seats[match.result.winner === 'black' ? 0 : 1].id) ?? undefined : undefined;
     this.commit(match, winner);
     return match;

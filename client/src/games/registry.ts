@@ -11,6 +11,7 @@ export const GAME_LAUNCHERS: Record<string, (id?: string) => void> = {
   chimes: () => void import('./chimes').then(game => game.openChimes()).catch(gameLoadFailed),
   reversi: id => void import('./reversi').then(game => game.openReversi(id)).catch(gameLoadFailed),
   go: id => void import('./go').then(game => game.openGo(id)).catch(gameLoadFailed),
+  chess: id => void import('./chess').then(game => game.openChess(id)).catch(gameLoadFailed),
   werewolf: id => void import('./werewolf').then(game => game.openWerewolf(id)).catch(gameLoadFailed),
 };
 
@@ -35,5 +36,6 @@ export function openTableGames(tableId?: string) {
   }
   const menu = modal(FURNITURE[table.def].name, h('div', { class: 'row tight' },
     btn('Reversi', () => { menu.close(); GAME_LAUNCHERS.reversi(table.uid); }, 'primary'),
-    btn('Go', () => { menu.close(); GAME_LAUNCHERS.go(table.uid); }, 'primary')));
+    btn('Go', () => { menu.close(); GAME_LAUNCHERS.go(table.uid); }, 'primary'),
+    btn('Chess', () => { menu.close(); GAME_LAUNCHERS.chess(table.uid); }, 'primary')));
 }

@@ -110,14 +110,32 @@ function geometryFor(p: Part): { geo: THREE.BufferGeometry; scale: THREE.Vector3
   }
 }
 
-export function materialFor(p: Pick<Part, 'c' | 'c2' | 't' | 'role'>): THREE.Material {
+/** Glow parts lit only after dark (`afterDark`), and how dark it is now (0 by day, 1 at night). */
+const afterDarkGlass: { m: THREE.MeshStandardMaterial; lit: THREE.Color }[] = [];
+let buildingNight = 0;
+const DAY_GLASS = new THREE.Color('#2a343c');
+function setAfterDark(m: THREE.MeshStandardMaterial, lit: THREE.Color, night: number) {
+  m.color.copy(DAY_GLASS).lerp(lit, night);
+  m.emissiveIntensity = 1.05 * night;
+}
+
+export function materialFor(p: Pick<Part, 'c' | 'c2' | 't' | 'role' | 'afterDark'>): THREE.Material {
   // Glass that isn't lit is clear, so a snow globe's scene shows through.
   const clear = p.role === 'glass' && p.t !== 'glow';
-  const key = `${p.c}|${p.c2 ?? ''}|${p.t ?? 'plain'}|${styleKey()}${clear ? '|clear' : ''}`;
+  const afterDark = p.t === 'glow' && !!p.afterDark;
+  const key = `${p.c}|${p.c2 ?? ''}|${p.t ?? 'plain'}|${styleKey()}${clear ? '|clear' : ''}${afterDark ? '|dark' : ''}`;
   let m = matCache.get(key);
   if (m) return m;
   const c = tone(p.c, p.t), c2 = p.c2 && tone(p.c2);
-  if (p.t === 'glow') {
+  if (afterDark) {
+    // Lit after dark only (setBuildingGlow): dark glass by day, warm at night.
+    const lit = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 0, roughness: 0.3 });
+    // Weather leaves it alone (no outdoor copy), so the glow set each frame reaches it.
+    lit.userData.outdoor = true;
+    afterDarkGlass.push({ m: lit, lit: new THREE.Color(c) });
+    m = lit;
+    setAfterDark(lit, afterDarkGlass[afterDarkGlass.length - 1].lit, buildingNight);
+  } else if (p.t === 'glow') {
     // Low-poly shades burn a little brighter so the faceted lamp still reads as lit.
     m = new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.05, roughness: 0.6 });
   } else {
@@ -189,7 +207,12 @@ const litGlass = new THREE.MeshStandardMaterial({ vertexColors: true, roughness:
 litGlass.userData.outdoor = true;
 const darkGlass = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3 });
 /** How lit buildings' windows are: 0 by day, 1 at night. The world sets it each frame. */
-export function setBuildingGlow(night: number) { litGlass.emissiveIntensity = 0.9 * night; }
+export function setBuildingGlow(night: number) {
+  litGlass.emissiveIntensity = 0.9 * night;
+  if (night === buildingNight) return;
+  buildingNight = night;
+  for (const g of afterDarkGlass) setAfterDark(g.m, g.lit, night);
+}
 // Shopfronts and front parlours (unturned glass on the ground floor) always stay lit.
 const paneLit = ({ at: [x, y, z], rot }: Part) => (!rot && y < 1.2)
   || Math.abs(Math.sin(x * 12.9898 + y * 78.233 + z * 37.719) * 43758.5453) % 1 < 0.72;
@@ -316,7 +339,7 @@ export function buildFurniture(saved: FurnitureDef, opts: BuildOptions = {}): TH
       halo.scale.set(s, s, s);
       halo.userData.noPick = true;
       // Read by LampLights, which gives the nearest few real light.
-      halo.userData.lamp = { color: glowPart.c, wall: def.kind === 'wall' };
+      halo.userData.lamp = { color: glowPart.c, wall: def.kind === 'wall', afterDark: !!glowPart.afterDark };
       g.add(halo);
     }
   }

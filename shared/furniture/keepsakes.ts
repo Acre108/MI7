@@ -4,6 +4,7 @@ import { GO_PRIZE, GO_SIZE, GO_WINS } from '../go';
 import { WEREWOLF_GUESS_MILESTONES, WEREWOLF_MILESTONES, WEREWOLF_PRIZE, WEREWOLF_WINS } from '../werewolf';
 import { B, C, K, S, T, PAL, game, quiz } from './parts';
 import { fourLettersFurniture } from './fourLetters';
+import { chessSetFurniture } from './chessSet';
 import { starSignFurniture } from './starSign';
 import { ninePointsLamps } from './ninePoints';
 import { personaKeepsakes } from './personaKeepsakes';
@@ -107,6 +108,7 @@ export const keepsakeFurniture: FurnitureDef[] = [
       })),
     ],
   },
+  ...chessSetFurniture,
   ...fourLettersFurniture,
   ...starSignFurniture,
   ...ninePointsLamps,

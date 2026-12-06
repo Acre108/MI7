@@ -302,4 +302,4 @@ Flats still hear the weather, muffled, which makes them cosier. The **indoor fil
   - **Not saved.** A snowman is kept only by the running server, one per outdoor room.
   - **In the HUD.** The room card's snowman button reads "Build a snowman", then "Roll snow (n/6)", then "Dress the snowman", which opens a wardrobe of the player's own unlocked clothes.
   - **Tests.** `tests/snowman.test.ts` covers building only outdoors in settled snow, rolling together, credit, blocking, arrivals, dressing with ownership and colours, and melting away.
-  - **Still to decide.** Whether weather should go further than this, for example skating on frozen ponds.
+  - **Next (5 December 2026):** write a full weather and seasons plan that decides how far weather and the seasons go in gameplay, for example skating on frozen ponds. It's not written yet.

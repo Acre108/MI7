@@ -232,7 +232,9 @@ textarea { resize: none; }
 .dock-btn { flex-direction: column; gap: 0; min-height: 60px; min-width: 76px; padding: 6px 10px; font-size: 0.78rem; border-radius: 18px; }
 
 .chat-panel { width: 100%; max-height: 0; overflow: hidden; opacity: 0; border-width: 0; transition: max-height .25s, opacity .2s; }
-.chat-panel.open { max-height: 230px; opacity: 1; border-width: 2px; }
+.chat-panel.open { max-height: 260px; opacity: 1; border-width: 2px; }
+.chat-head { padding: 8px 14px 0; font-size: 0.8rem; font-weight: 800; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-empty { color: var(--muted); font-size: 0.88rem; }
 .chat-log { max-height: 220px; overflow-y: auto; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px; user-select: text; }
 .chat-line { display: flex; align-items: baseline; gap: 6px; line-height: 1.35; }
 .chat-line.system { color: var(--muted); font-style: italic; font-size: 0.88rem; }
@@ -740,6 +742,24 @@ select { font: inherit; border: 2px solid var(--line); border-radius: 14px; back
 .go-score-value { margin-left: auto; text-align: right; }
 .go-score-value small { display: block; }
 .go-neutral { font-size: .85rem; }
+/* Chess: the same frame as Reversi, with pale and dark squares and pieces as glyphs. */
+.chess-grid { gap: 0; border-color: #7a5236; background: #7a5236; }
+.board-axes .chess-grid { grid-area: board; width: 100%; }
+.chess-grid .reversi-square { border-radius: 0; background: #ecd8b4; }
+.chess-grid .reversi-square.chess-dark { background: #a8774f; }
+.chess-grid .reversi-square[aria-disabled="false"] { cursor: pointer; }
+.chess-grid .reversi-square.chess-last { box-shadow: inset 0 0 0 100vmax #e8a83e55; }
+.chess-grid .reversi-square.chess-selected { box-shadow: inset 0 0 0 3px #5d3a66, inset 0 0 0 100vmax #e8a83e66; }
+.chess-grid .reversi-square.chess-check { box-shadow: inset 0 0 0 100vmax #b4472b88; }
+.chess-grid .chess-target::after { content: ''; position: absolute; width: 28%; aspect-ratio: 1; border-radius: 50%; background: #5d3a6699; pointer-events: none; }
+.chess-grid .chess-capture::after { content: ''; position: absolute; inset: 6%; border: 3px solid #5d3a66aa; border-radius: 50%; pointer-events: none; }
+.chess-piece { position: relative; z-index: 1; font-size: min(2.3rem, 5.6vh, 8vw); line-height: 1; pointer-events: none; font-family: 'Segoe UI Symbol', 'Noto Sans Symbols 2', 'DejaVu Sans', serif; }
+.chess-piece.white { color: #fbf3e4; text-shadow: 0 0 1px #2a1e2c, 0 0 1px #2a1e2c, 0 1px 1px #2a1e2c; }
+.chess-piece.black { color: #2a1e2c; text-shadow: 0 0 1px #fbf3e4, 0 1px 1px #fbf3e480; }
+.chess-history { flex-basis: 100%; }
+.chess-history summary { cursor: pointer; }
+.chess-moves { columns: 8rem; column-gap: 1rem; max-height: 6.5rem; overflow-y: auto; margin: .4rem 0 0; padding: 0; list-style-position: inside; font-family: var(--font-mono); font-size: .8rem; }
+.chess-moves li { break-inside: avoid; }
 
 /* ---------------------------------------------------------------- Werewolf and the post */
 .werewolf { display: flex; flex-direction: column; gap: 12px; }

@@ -5,6 +5,7 @@
 import { FURNITURE } from './catalogue';
 import { REVERSI_PRIZE, REVERSI_RECONNECT_SECONDS, REVERSI_SIZE, REVERSI_WINS } from './reversi';
 import { GO_KOMI, GO_PRIZE, GO_SIZE, GO_WINS } from './go';
+import { CHESS_FIFTY_MOVES, CHESS_PRIZE, CHESS_REPETITIONS, CHESS_SIZE, CHESS_WINS } from './chess';
 import { TABLE_RECONNECT_SECONDS } from './boardGame';
 import { WEREWOLF_GUESS_MILESTONES, WEREWOLF_MAX_PLAYERS, WEREWOLF_MILESTONES, WEREWOLF_MIN_PLAYERS, WEREWOLF_PRIZE, WEREWOLF_TIMINGS, WEREWOLF_WINS } from './werewolf';
 
@@ -113,6 +114,22 @@ export const GO_GAME = {
   }),
 } satisfies MinigameDef;
 
+export const CHESS_GAME = {
+  id: 'chess',
+  title: 'Chess',
+  colour: '#5f7f9a',
+  prize: CHESS_PRIZE,
+  rules: {
+    seats: 2, size: CHESS_SIZE, wins: CHESS_WINS, reconnectSeconds: TABLE_RECONNECT_SECONDS,
+    repetitions: CHESS_REPETITIONS, fiftyMoves: CHESS_FIFTY_MOVES / 2,
+  },
+  winRule: 'wins',
+  card: (r, prize) => ({
+    kind: `Board game · ${r.seats} players`,
+    howTo: `White moves first. Checkmate the other king to win. It’s a draw on stalemate, when neither side has enough left to mate, when a position comes up ${r.repetitions} times, or after ${r.fiftyMoves} moves each with no pawn move or capture. You can offer a draw at any time; it lapses once the other player moves. ${winGames(r.wins)} for the ${prize}.`,
+  }),
+} satisfies MinigameDef;
+
 export const WEREWOLF_GAME = {
   id: 'werewolf',
   title: 'Werewolf',
@@ -131,7 +148,7 @@ export const WEREWOLF_GAME = {
   }),
 } satisfies MinigameDef;
 
-export const MINIGAMES: MinigameDef[] = [MEMORY_GAME, CHIMES_GAME, REVERSI_GAME, GO_GAME, WEREWOLF_GAME];
+export const MINIGAMES: MinigameDef[] = [MEMORY_GAME, CHIMES_GAME, REVERSI_GAME, GO_GAME, CHESS_GAME, WEREWOLF_GAME];
 export const MINIGAME_BY_ID: Record<string, MinigameDef> = Object.fromEntries(MINIGAMES.map((g) => [g.id, g]));
 
 /** The Play card text for a game, from its current rules. */

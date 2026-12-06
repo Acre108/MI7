@@ -2,6 +2,7 @@
 // both subscribe, and neither owns the state.
 
 import { SHAPES } from '../../shared/rooms';
+import { CHAT_LOG_KEEP } from '../../shared/protocol';
 import type { WeatherState } from '../../shared/weather';
 import type { SnowmanState } from '../../shared/snowman';
 import type { SeenWindow } from '../../shared/balcony';
@@ -34,6 +35,8 @@ type Events = {
   emote: { userId: string; kind: 'wave' | 'dance' | 'stand' };
   look: { userId: string; avatar: AvatarLook };
   chat: ChatMessage;
+  /** You've arrived somewhere: its chat log so far. */
+  chatLog: ChatMessage[];
   mode: 'walk' | 'edit';
   blocked: Set<string>;
   muted: Set<string>;
@@ -68,6 +71,7 @@ export class GameState extends Emitter<Events> {
   shape: RoomShape | null = null;
   you = '';
   occupants = new Map<string, Occupant>();
+  /** This location's chat log, oldest first. */
   chat: ChatMessage[] = [];
   mode: 'walk' | 'edit' = 'walk';
   blocked = new Set<string>();
@@ -127,9 +131,14 @@ export class GameState extends Emitter<Events> {
     this.emit('mode', m);
   }
 
+  setChatLog(log: ChatMessage[]) {
+    this.chat = log.slice(-CHAT_LOG_KEEP);
+    this.emit('chatLog', this.chat);
+  }
+
   addChat(m: ChatMessage) {
     this.chat.push(m);
-    if (this.chat.length > 200) this.chat.shift();
+    if (this.chat.length > CHAT_LOG_KEEP) this.chat.shift();
     this.emit('chat', m);
   }
 

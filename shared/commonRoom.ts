@@ -45,25 +45,29 @@ export const commonRoomIdFor = (place: string) => `${PREFIX}${place}`;
 /** The place of a Common Room, or null if `id` isn't one. */
 export const commonRoomPlace = (id: string) => (id.startsWith(PREFIX) ? id.slice(PREFIX.length) || null : null);
 
+/** The Common Room's two games tables. Any table game can be set out on either; each is named
+ *  after the game it first held, and anchors matches saved before tables could host any game. */
 export const GAME_TABLES = {
   reversi: { x: 6, z: 3 },
   go: { x: 6, z: 6 },
-} satisfies Record<BoardGameId, { x: number; z: number }>;
-export const BOARD_GAMES = ['reversi', 'go'] as const;
+} satisfies Partial<Record<BoardGameId, { x: number; z: number }>>;
+export type GameTableId = keyof typeof GAME_TABLES;
+/** Every game that can be set out on a table. */
+export const BOARD_GAMES = ['reversi', 'go', 'chess'] as const satisfies readonly BoardGameId[];
 
-export const gameTableUid = (game: BoardGameId) => {
+export const gameTableUid = (game: GameTableId) => {
   const { x, z } = GAME_TABLES[game];
   return `cr-games-table-${x}-${z}`;
 };
 
-export const gameChairTile = (game: BoardGameId, chair: number): [number, number] => {
+export const gameChairTile = (game: GameTableId, chair: number): [number, number] => {
   const { x, z } = GAME_TABLES[game];
   return [x + (chair === 0 ? -1 : 1), z];
 };
 
 /** These tables remain in existing rooms and anchor matches saved before tables could host either game. */
 export function gameTableFurniture(): PlacedItem[] {
-  return BOARD_GAMES.flatMap(game => {
+  return (Object.keys(GAME_TABLES) as GameTableId[]).flatMap(game => {
     const { x, z } = GAME_TABLES[game];
     const table: PlacedItem = { uid: gameTableUid(game), def: 'games-table', x, z, rot: 0 };
     return [table, ...([0, 1] as const).map(chair => {
