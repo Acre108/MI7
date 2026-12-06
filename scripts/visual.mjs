@@ -1,9 +1,9 @@
 // Visual checks: render a fixed set of views (tests/visual/views.mjs), held still (`&still`,
 // client/src/still.ts), and compare each with its approved copy in tests/visual/baseline/.
 //
-//   npm run visual                    render every view and compare
+//   npm run visual -- --all           render every view and compare
 //   npm run visual -- court-0 rooftop only these views (names or prefixes)
-//   npm run visual -- --update        approve what was rendered: copy it over the baselines
+//   npm run visual -- --update --all  approve all reviewed pictures from the last run
 //   npm run visual -- --update court  approve only these
 //
 // It starts its own Vite dev server and a headless Edge or Chrome (set VISUAL_BROWSER to a
@@ -34,6 +34,10 @@ const VIEW_TIMEOUT_MS = 180_000;
 const args = process.argv.slice(2);
 const update = args.includes('--update');
 const wanted = args.filter((a) => !a.startsWith('--'));
+if (!wanted.length && !args.includes('--all')) {
+  console.log('Choose a view, for example npm run visual -- court-0. Use npm run visual -- --all for the full sweep.');
+  process.exit(0);
+}
 const { VIEWS } = await import(pathToFileURL(join(DIR, 'views.mjs')).href);
 const views = wanted.length ? VIEWS.filter((v) => wanted.some((w) => v.name === w || v.name.startsWith(w))) : VIEWS;
 if (!views.length) { console.error(`No views match ${wanted.join(', ')}. The views are in tests/visual/views.mjs.`); process.exit(2); }
