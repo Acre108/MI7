@@ -88,6 +88,8 @@ interface AvatarView {
   start: number;
   facing: number;
   targetFacing: number;
+  /** Walking state supplied by a local simulation which owns this avatar's position. */
+  localWalking?: boolean;
   sitAfter: { y: number; facing: number } | null;
   /** How rain-soaked they look (0–1), and when their dancing feet next splash. */
   soak: number;
@@ -220,7 +222,7 @@ export class World {
     return this.shape && this.layout ? { shape: this.shape, layout: this.layout, address: this.view?.address ?? null, turn: this.viewStep, zoom: this.zoomTarget } : null;
   }
 
-  constructor(private container: HTMLElement, private overhead = false) {
+  constructor(private container: HTMLElement) {
     World.current = this;
     // A stencil, so what shows through an open door draws only within its doorway (buildBeyond).
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true, powerPreference: 'high-performance' });
@@ -282,9 +284,7 @@ export class World {
     const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
     const aspect = w / h;
     // On narrow (portrait) screens fit the room's width rather than height.
-    const site = this.overhead && this.shape;
-    const vh = site ? Math.max(site.depth + 2, (site.width + 2) / aspect)
-      : (aspect < 1 ? VIEW_HEIGHT * PORTRAIT_STRETCH / aspect : VIEW_HEIGHT) / this.zoom;
+    const vh = (aspect < 1 ? VIEW_HEIGHT * PORTRAIT_STRETCH / aspect : VIEW_HEIGHT) / this.zoom;
     this.camera.left = (-vh * aspect) / 2;
     this.camera.right = (vh * aspect) / 2;
     this.camera.top = vh / 2;
@@ -299,11 +299,7 @@ export class World {
       t.x = THREE.MathUtils.clamp(t.x, 0, this.shape.width);
       t.z = THREE.MathUtils.clamp(t.z, 0, this.shape.depth);
     }
-    if (site) {
-      t.set(site.width / 2, 0, site.depth / 2);
-      this.camera.up.set(0, 0, -1);
-    }
-    const [cx, cy, cz] = site ? [0, 1, 0] : cameraDirection(this.az);
+    const [cx, cy, cz] = cameraDirection(this.az);
     this.camera.position.set(t.x + cx * dist, t.y + cy * dist, t.z + cz * dist);
     this.camera.lookAt(t);
     this.focus.copy(t);
@@ -1612,6 +1608,15 @@ export class World {
   private puffTmp = new THREE.Vector3();
 
   setLook(id: string, look: AvatarLook) { this.avatars.get(id)?.model.setLook(look); }
+  setLocalAvatarPosition(id: string, x: number, z: number) {
+    const av = this.avatars.get(id);
+    if (!av) return;
+    const dx = x - av.x, dz = z - av.z;
+    av.localWalking = Math.hypot(dx, dz) > 0.0001;
+    if (av.localWalking) av.targetFacing = Math.atan2(dx, dz);
+    av.x = x;
+    av.z = z;
+  }
   setAvatarShape(id: string, shape: AvatarShape | null) { this.avatars.get(id)?.model.setShape(shape); }
 
   // ------------------------------------------------------------ snowman
@@ -2001,7 +2006,7 @@ export class World {
           av.path = [];
           if (av.sitAfter) { av.model.setSit(av.sitAfter.y); av.targetFacing = av.sitAfter.facing; }
         }
-      } else av.model.walking = false;
+      } else av.model.walking = av.localWalking ?? false;
       let d = av.targetFacing - av.facing;
       d = Math.atan2(Math.sin(d), Math.cos(d));
       av.facing += d * Math.min(1, dt * 12);

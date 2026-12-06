@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import test from 'node:test';
-import { advance, canEscort, deploy, dispatch, escort, handover, newShift, type Shift } from '../shared/duty/shift';
+import { advance, canEscort, deploy, dispatch, escort, handover, leadResident, nearbyResident, newShift, walkPlayerTo, type Shift } from '../shared/duty/shift';
 import { flatAt } from '../shared/duty/site';
 
 function run(s: Shift, seconds: number) {
@@ -37,4 +37,40 @@ test('relief closes an unfinished shift on request or high water, and the report
     const saved = structuredClone(s);
     run(s, 2); dispatch(s, 0, 0); assert.deepEqual(s, saved);
   }
+});
+
+test('direct movement stops at furniture and partitions while a radio order moves an independent officer', () => {
+  const s = newShift(); deploy(s);
+  const start = structuredClone(s.player);
+  dispatch(s, 0, 1);
+  run(s, .5);
+  assert.deepEqual(s.player, start);
+  for (let i = 0; i < 50; i++) advance(s, .05, [0, -1]);
+  assert.equal(Math.round(s.player.z), 1); // Desk occupies the tile to the north.
+  for (let i = 0; i < 50; i++) advance(s, .05, [0, 1]);
+  assert.equal(flatAt(s.player.x, s.player.z), -1); // Solid landing wall.
+  assert.equal(walkPlayerTo(s, [1, 0]), false);
+  assert.ok(walkPlayerTo(s, [6, 7]));
+  run(s, .1); advance(s, .05, [1, 0]);
+  assert.equal(s.player.path.length, 0); // A held key takes over from tap-to-walk.
+  assert.equal(s.crew[0].target, 1);
+});
+
+test('the player can steady one flat and escort its resident while a colleague clears the other', () => {
+  const s = newShift(); deploy(s);
+  assert.equal(nearbyResident(s), -1);
+  dispatch(s, 1, 1);
+  assert.ok(walkPlayerTo(s, [6, 7]));
+  run(s, 8);
+  const wet = s.water[0]; run(s, 1);
+  assert.ok(s.water[0] < wet);
+  assert.equal(nearbyResident(s), 0);
+  leadResident(s); escort(s, 1);
+  assert.ok(walkPlayerTo(s, [2, 1]));
+  run(s, 1);
+  const saved: Shift = structuredClone(s);
+  run(saved, 50); run(s, 50);
+  assert.deepEqual(s, saved);
+  assert.equal(s.phase, 'contained');
+  assert.ok(s.log.some(line => line.includes('You brought June')));
 });

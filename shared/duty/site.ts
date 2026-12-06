@@ -14,7 +14,7 @@ const width = bay * flats.length;
 const depth = landing + flat.shape.depth;
 const city = SETTLEMENT.marrowgate;
 export const site: RoomShape = {
-  id: 'braken-court', name: 'Braken Court', width, depth, capacity: 8, wallRows: 6,
+  id: 'braken-court', name: 'Braken Court', width, depth, capacity: 8, wallRows: 6, followPlayer: true,
   walls: [{ id: 'n', axis: 'x', x: 0, z: 0, length: width }, { id: 'w', axis: 'z', x: 0, z: 0, length: depth }],
   door: { wall: 'w', x: 0, z: 1, u: 1, to: 'out' }, outside: ['s'],
   partitions: [

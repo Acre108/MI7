@@ -4,52 +4,55 @@ import { DAY_MS, MINUTES_PER_DAY, minuteOfDay, msUntil } from '../../../shared/d
 import { RAMP_MS, seasonAt } from '../../../shared/weather';
 import { courtLayout, SHAPES } from '../../../shared/rooms';
 import { groundMask } from '../../../shared/ground';
-import { flatAt, flats, layout, officers, site } from '../../../shared/duty/site';
+import { flats, layout, officers, people, site, type Tile } from '../../../shared/duty/site';
 import type { Shift } from '../../../shared/duty/shift';
 import { ambience } from '../ambience';
 import { World } from '../render/world';
-import { AvatarModel } from '../render/avatar';
 import { puddleTexture } from '../render/textures';
+
+const actors = ['You', ...officers, ...people];
+const colours = ['#e1aa4c', '#4b7167', '#466582', '#bb867e', '#899854'];
 
 export class SiteView {
   private world: World;
-  private field: boolean | undefined;
-  private figures: AvatarModel[];
+  private field?: boolean;
   private pools: THREE.Mesh[];
-  private label = document.createElement('span');
-  private route: THREE.Line;
-  private phaseTime = 0;
+  private labels: HTMLElement[];
   private startTime: number;
-  constructor(private stage: HTMLElement, private tags: HTMLElement[], onOrder: (target: number) => void) {
-    this.world = new World(stage, true);
+
+  constructor(private stage: HTMLElement, onWalk: (tile: Tile) => boolean) {
+    this.world = new World(stage);
     const actual = Date.now();
     this.world.serverOffset = msUntil(18 * 60 + 12, minuteOfDay(actual));
     const now = this.startTime = actual + this.world.serverOffset;
-    stage.addEventListener('click', e => {
+    const walkTo = (tile: Tile) => {
+      if (onWalk(tile)) this.world.showMarker(tile, '#f4c785');
+    };
+    stage.addEventListener('click', event => {
       if (!this.field) return;
-      const { tile } = this.world.pick(e.clientX, e.clientY);
-      if (tile) onOrder(flatAt(...tile));
+      const hit = this.world.pick(event.clientX, event.clientY, { avatars: true });
+      const tile = hit.avatar ? this.world.avatarTile(hit.avatar) : hit.tile;
+      if (tile) walkTo(tile);
     });
-    this.label.className = 'officer-label';
-    stage.append(this.label);
-    const geometry = new THREE.BufferGeometry();
-    geometry.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array((site.width * site.depth + 2) * 3), 3));
-    this.route = new THREE.Line(geometry, new THREE.LineBasicMaterial({color: '#c2f0dd', depthTest: false, transparent: true, opacity: .86}));
-    this.route.frustumCulled = false;
-    this.route.renderOrder = 5;
-    this.world.scene.add(this.route);
+    stage.addEventListener('wheel', event => {
+      event.preventDefault();
+      this.zoom(event.deltaY < 0 ? 1.12 : 1 / 1.12);
+    }, { passive: false });
     this.world.weather.setWeather({ kind: 'rain', prev: 'rain', next: 'rain', since: now - RAMP_MS, until: now + 86400000,
       rainbowUntil: 0, at: now, hemisphere: 'north', season: seasonAt(now), ground: { wet: 1, snow: 0, frost: 0, ice: 0 } });
-    this.figures = ['#4b7167', '#466582', '#e9a65b', '#bb867e'].map((topColor, i) => {
-      const figure = new AvatarModel({ ...randomLook((i + 1) * 0.18), topColor });
-      this.world.scene.add(figure.root);
-      const ring = new THREE.Mesh(new THREE.RingGeometry(.37, .45, 32),
-        new THREE.MeshBasicMaterial({ color: i < 2 ? '#0b725b' : '#ae571a', side: THREE.DoubleSide }));
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = .035;
-      figure.root.add(ring);
-      return figure;
+    this.labels = [...actors, ...flats, 'Duty desk'].map((name, i) => {
+      const isDesk = i === actors.length + flats.length;
+      const label = document.createElement(isDesk ? 'button' : 'span');
+      if (isDesk) {
+        label.setAttribute('aria-label', 'Walk to duty desk');
+        label.addEventListener('click', e => { e.stopPropagation(); walkTo([2, 1]); });
+      }
+      label.className = 'world-label ' + (i === 0 ? 'self' : i >= actors.length ? 'place' : 'person');
+      label.textContent = i < actors.length ? name.split(' ')[0] : name;
+      stage.append(label);
+      return label;
     });
+    this.world.onFrame.push(() => this.positionLabels());
     this.pools = flats.map((_, i) => {
       const pool = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
         new THREE.MeshBasicMaterial({ alphaMap: puddleTexture(), transparent: true, opacity: .8, color: '#659bab', depthWrite: false }));
@@ -59,14 +62,29 @@ export class SiteView {
       return pool;
     });
   }
-  update(s: Shift, dt: number, selected: number) {
+  rotate(dir: 1 | -1) { this.world.rotateView(dir); }
+  zoom(factor: number) { this.world.zoomBy(factor); }
+
+  // The camera's right vector follows the eased quarter-turn, including mid-turn.
+  groundDirection(right: number, down: number): Tile {
+    const basis = this.world.camera.matrixWorld.elements;
+    return [right * basis[0] - down * basis[2], right * basis[2] + down * basis[0]];
+  }
+
+  update(s: Shift, dt: number) {
     const field = s.phase !== 'briefing';
+    const walkers = [s.player, ...s.crew, ...s.residents];
     this.world.serverOffset = this.startTime + s.elapsed / 3 * DAY_MS / MINUTES_PER_DAY - Date.now();
     if (this.field !== field) {
       this.field = field;
-      if (field) this.world.setRoom(site, layout);
-      else {
-        // The original pond garden occupies the north-west corner of the settlement courtyard.
+      this.world.clearAvatars();
+      if (field) {
+        this.world.setRoom(site, layout, actors[0]);
+        actors.forEach((name, i) => {
+          this.world.addAvatar({ userId: name, name, avatar: { ...randomLook((i + 1) * .14), topColor: colours[i] },
+            x: walkers[i].x, z: walkers[i].z, path: [], pathStart: 0, facing: Math.PI / 4, state: 'stand' }, 0);
+        });
+      } else {
         const court = SHAPES.court, width = 18, depth = 15;
         const ground = court.ground!.slice(0, depth).map(row => row.slice(0, width));
         const garden = { ...court, id: 'braken-garden', width, depth, ground, mask: groundMask(ground),
@@ -75,42 +93,28 @@ export class SiteView {
         this.world.setRoom(garden, { ...furniture, items: furniture.items.filter(it => it.x < width - 1 && it.z < depth - 1),
           wallItems: furniture.wallItems.filter(it => it.u < (it.wall === 'n' ? width : depth) - 1) }, '', null);
       }
-      for (const f of this.figures) f.root.visible = field;
-      for (const p of this.pools) p.visible = field;
-      for (const tag of this.tags) tag.hidden = !field;
+      for (const tag of this.labels) tag.hidden = !field;
+      for (const pool of this.pools) pool.visible = field;
     }
     ambience.update(this.world.weather.fx, !field, field, dt);
-    this.route.visible = false;
-    this.label.hidden = !field || s.phase !== 'field';
     if (!field) return;
-    this.phaseTime += dt;
-    [...s.crew, ...s.residents].forEach((person, i) => {
-      const f = this.figures[i], next = person.path[0];
-      f.walking = s.phase === 'field' && !!next;
-      if (next) f.root.rotation.y = Math.atan2(next[0] - person.x, next[1] - person.z);
-      f.root.position.set(person.x + .5, 0, person.z + .5);
-      f.update(dt, this.phaseTime);
+    if (!s.player.path.length) this.world.showMarker(null);
+    walkers.forEach((p, i) => this.world.setLocalAvatarPosition(actors[i], p.x, p.z));
+    this.pools.forEach((pool, i) => {
+      pool.scale.set(2 + s.water[i] * 2.5, 1.1 + s.water[i] * 2, 1);
+      pool.visible = s.water[i] > .02;
     });
+  }
+
+  private positionLabels() {
+    if (!this.field) return;
+    this.world.camera.updateMatrixWorld();
     const bounds = this.stage.getBoundingClientRect();
-    const officer = s.crew[selected];
-    const head = this.world.tileScreen(officer.x, officer.z);
-    this.label.textContent = officers[selected].split(' ')[0];
-    this.label.style.left = (head.x - bounds.left) + 'px';
-    this.label.style.top = (head.y - bounds.top) + 'px';
-    if (officer.path.length && s.phase === 'field') {
-      const points = this.route.geometry.getAttribute('position') as THREE.BufferAttribute;
-      points.setXYZ(0, officer.x + .5, .09, officer.z + .5);
-      officer.path.forEach(([x,z], i) => points.setXYZ(i + 1, x + .5, .09, z + .5));
-      points.needsUpdate = true;
-      this.route.geometry.setDrawRange(0, officer.path.length + 1);
-      this.route.visible = true;
-    }
-    this.tags.forEach((tag, i) => {
-      const p = this.world.tileScreen(3.5 + 8 * i, 8.9);
-      tag.style.left = (p.x - bounds.left) + 'px';
-      tag.style.top = (p.y - bounds.top) + 'px';
-      this.pools[i].scale.set(2 + s.water[i] * 2.5, 1.1 + s.water[i] * 2, 1);
-      this.pools[i].visible = s.water[i] > .02;
+    this.labels.forEach((tag, i) => {
+      const pos = i < actors.length ? this.world.avatarScreen(actors[i]) :
+        i === this.labels.length - 1 ? this.world.tileScreen(1, 0, 1) : this.world.tileScreen(6 + 8 * (i - actors.length), 3, .05);
+      if (!pos) return;
+      tag.style.transform = 'translate(' + (pos.x - bounds.left) + 'px,' + (pos.y - bounds.top) + 'px) translate(-50%, -110%)';
     });
   }
 }

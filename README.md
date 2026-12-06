@@ -1,14 +1,14 @@
 # Braken Court
 
-Play one evening shift of **Duty Officer** at a sheltered housing court. Two residents report rising water after the mains have been turned off. Direct Mara Bell and Idris Hall through furnished flats, watch the damp probes, and get June Foster and Paul Tate back to the duty desk.
+Play one evening shift of **Duty Officer** at a sheltered housing court. Walk the flats yourself in Pebble Court’s angled view, radio Mara Bell and Idris Hall, and bring June Foster and Paul Tate back to the duty desk.
 
 On Windows, double-click **Start Braken Court.cmd**. From a terminal with Node 22.13 or newer, run `npm ci` and `npm run dev`, then open the local URL printed by Vite. The shift runs in the browser and saves on this device.
 
-![Mara and Idris responding to separate welfare checks on the ground floor of Braken Court](docs/braken-court.png)
+![The duty officer on Braken Court’s landing with the team radio available during play](docs/braken-court.png)
 
 1. Take the shift from the courtyard briefing.
-2. Choose an officer and click a flat on the plan or at the dispatch desk. You can recall or redirect them while they walk.
-3. Once an officer reaches a resident, order an escort. Grey Water rises around one occupant and recedes in an empty or shared flat.
+2. Walk with WASD or the arrow keys, or tap a clear floor tile. Q/E turns the view and the wheel zooms. The camera buttons also work on touchscreens.
+3. Press 1 for Mara or 2 for Idris, or tap their radio button. Choose a flat, recall the officer, or order an escort once they arrive. You can walk while giving orders. To help in person, approach a resident, press F or tap the escort prompt, then lead them back to the desk. Grey Water rises around one occupant and recedes in an empty or shared flat.
 4. Bring both residents back and let the water fall to 250 mm or below. Request relief to hand over early. At 1,700 mm the relief team takes over automatically.
 
 This branch combines Pebble Court’s settlement layouts, models, pathfinding and weather renderer with a browser adaptation of the Godot Duty Officer prototype’s Grey Water rule, dispatch, movement, damp readings, escort and handover. The scenario covers two flats and one shift. The original Pebble Court game runs with `npm run dev:pebble` and `/?pebble`.

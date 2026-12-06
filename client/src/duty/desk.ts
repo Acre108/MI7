@@ -2,8 +2,9 @@ import '@fontsource/fraunces/600.css';
 import '@fontsource/ibm-plex-mono/500.css';
 import '@fontsource/nunito/700.css';
 import './desk.css';
-import { flats, officers, people } from '../../../shared/duty/site';
-import { advance, canEscort, deploy, dispatch, escort, handover, newShift, shiftTime, type Shift } from '../../../shared/duty/shift';
+import { flatAt, flats, officers, people, type Tile } from '../../../shared/duty/site';
+import { advance, canEscort, deploy, dispatch, escort, handover, leadResident, nearbyResident, newShift, shiftTime,
+  startingPlayer, walkPlayerTo, type Shift } from '../../../shared/duty/shift';
 import { h } from '../ui/dom';
 import { SiteView } from './view';
 
@@ -12,151 +13,179 @@ function load(): Shift {
   try {
     const saved = JSON.parse(localStorage.getItem(saveKey) ?? 'null') as Shift | null;
     if (saved?.version === 1 && ['briefing', 'field', 'contained', 'relief'].includes(saved.phase) &&
-        saved.crew.length === 2 && saved.residents.length === 2 && saved.water.length === 2 &&
-        [...saved.crew, ...saved.residents].every(p => Number.isFinite(p.x) && Number.isFinite(p.z) && Array.isArray(p.path))) return saved;
-  } catch { /* A missing or unreadable shift starts at the briefing. */ }
+        saved.crew.length === 2 && saved.residents.length === 2 && saved.water.length === 2) {
+      saved.player ??= startingPlayer();
+      if ([saved.player, ...saved.crew, ...saved.residents].every(p => Number.isFinite(p.x) && Number.isFinite(p.z) && Array.isArray(p.path))) return saved;
+    }
+  } catch { /* First shift or unreadable storage. */ }
   return newShift();
 }
-let shift = load(), selected = 0, paused = false, confirming = false;
-const button = (text: string, action: () => void, cls = '') =>
-  h('button', { class: cls, type: 'button', onclick: () => { action(); refresh(); save(); } }, text);
-const small = (t: string) => h('span', { class: 'small' }, t);
-const clock = h('time');
-const status = h('span', { class: 'status' });
-const panel = h('aside', { class: 'panel' });
-const entries = h('ol', { class: 'entries', 'aria-label': 'Radio transmissions' });
-const stage = h('div', { class: 'stage', 'aria-label': 'Overhead site view' });
-const caption = h('strong');
-const tags = flats.map((name, i) => button(name, () => order(i), 'room-tag'));
-const mapTitle = h('h2');
-const mapInfo = h('div', { class: 'map-info' });
-const root = document.getElementById('app')!;
-root.replaceChildren(
-  h('header', { class: 'mast' },
-    h('div', { class: 'wordmark' }, h('span', { class: 'emblem', 'aria-hidden': 'true' }, '✳'), 'Duty Officer'),
-    h('div', { class: 'watch' }, status, clock)),
-  h('main', null,
-    h('div', { class: 'heading' }, small('Municipal incident service  /  Field operations'),
-      h('h1', null, 'Braken Court'), h('p', null, 'Sheltered housing', h('span', { class: 'sep' }, '/'), 'Evening watch')),
-    h('div', { class: 'workbench' }, h('section', { class: 'map-card' },
-      h('div', { class: 'map-head' }, mapTitle, small('N ↑')),
-      h('div', { class: 'map-wrap' }, stage, ...tags),
-      h('div', { class: 'map-foot' }, caption, mapInfo)), panel),
-    h('section', { class: 'radio' }, h('h2', null, 'Radio log'), entries)));
-let view: SiteView | undefined;
-try { view = new SiteView(stage, tags, target => { order(target); refresh(); save(); }); }
-catch (error) {
-  // Dispatch, readings and the radio remain available on devices without WebGL.
-  console.error('Site renderer unavailable', error);
-  stage.classList.add('no-render');
-  stage.textContent = '3D view unavailable on this device. Use the radio desk to direct the shift.';
-  tags.forEach(t => t.hidden = true);
-}
-let panelKey = '', lastLog = '', lastSave = 0;
 function save() {
   try { localStorage.setItem(saveKey, JSON.stringify(shift)); } catch { /* Private mode can play in memory. */ }
 }
-function order(target: number) {
-  if (!paused && !confirming && !shift.residents[target]?.safe) dispatch(shift, selected, target);
+const button = (label: string, act: () => void, cls = '') =>
+  h('button', { type: 'button', class: cls, onclick: () => { act(); refresh(); save(); } }, label);
+const small = (label: string) => h('span', { class: 'eyebrow' }, label);
+let shift = load();
+let radio: number | null = null;
+let menu: 'closed' | 'pause' | 'relief' = 'closed';
+const keys = new Set<string>();
+const playing = () => shift.phase === 'field' && menu === 'closed' && !document.hidden;
+const stage = h('div', { class: 'stage', 'aria-label': 'Braken Court game view' });
+const clock = h('time');
+const locationName = h('span');
+const objective = h('p', { class: 'objective' });
+const panel = h('section', { class: 'card' });
+const crew = h('nav', { class: 'crew', 'aria-label': 'Team radio' });
+const orders = h('section', { class: 'orders', 'aria-label': 'Radio orders' });
+const local = button('', () => { if (playing()) leadResident(shift); }, 'local-action');
+const transmission = h('div', { class: 'transmission', role: 'status' });
+const help = h('span', { class: 'keys' }, 'WASD / arrows to walk · Click ground to move · Q / E to turn');
+const assist = h('div', { class: 'assist' }, local, transmission, help);
+const camera = h('div', { class: 'camera', 'aria-label': 'View controls' });
+const pause = button('Pause', () => togglePause());
+const heading = h('header', { class: 'title' }, small('Duty Officer'), h('h1', null, 'Braken Court'), h('div', {class: 'meta'}, locationName, clock), objective);
+const bottom = h('footer', null, assist, h('div', {class:'command-dock'}, orders, crew));
+document.getElementById('app')!.replaceChildren(stage, heading, h('div', { class: 'tools' }, camera, pause), panel, bottom);
+let view: SiteView | undefined;
+try {
+  view = new SiteView(stage, tile => playing() && walkPlayerTo(shift, tile));
+} catch (error) {
+  console.error('Site renderer unavailable', error);
+  stage.classList.add('unavailable');
+  stage.textContent = '3D view unavailable. The team radio is available on this device.';
+}
+for (const [label, title, run] of [
+  ['↶', 'Rotate left (Q)', () => view?.rotate(-1)], ['↷', 'Rotate right (E)', () => view?.rotate(1)],
+  ['−', 'Zoom out', () => view?.zoom(.85)], ['+', 'Zoom in', () => view?.zoom(1.18)],
+] as const) {
+  const b = button(label, run);
+  b.title = title;
+  b.setAttribute('aria-label', title);
+  camera.append(b);
+}
+function togglePause() {
+  if (shift.phase !== 'field') return;
+  menu = menu === 'closed' ? 'pause' : 'closed';
+  keys.clear();
+  radio = null;
+}
+function select(id: number) {
+  if (playing()) radio = radio === id ? null : id;
 }
 function crewStatus(id: number) {
-  const o = shift.crew[id], where = flats[o.target] ?? 'duty desk';
-  if (o.escort !== null) return 'Escorting ' + people[o.escort];
-  if (o.path.length) return 'Walking to ' + where;
-  return o.target < 0 ? 'At the duty desk' : 'Holding at ' + where;
+  const o = shift.crew[id];
+  if (o.escort !== null) return 'Escorting ' + people[o.escort].split(' ')[0];
+  const where = flats[o.target] ?? 'desk';
+  return (o.path.length ? 'Walking to ' : 'At ') + where;
 }
-function narrative(title: string, body: string) {
-  return [h('h2', null, title), h('p', null, body)];
-}
-function renderPanel() {
-  if (shift.phase === 'briefing') {
-    panel.replaceChildren(small('Referral  /  BC–03'), ...narrative('The Grey Water',
-      '“We’ve turned off the mains. Water is still coming through the walls. June isn’t answering her door.”'),
-      h('div', { class: 'attribution' }, 'Housing officer, 18:12'),
-      h('div', { class: 'brief-note' }, small('Field note'), h('p', null, 'Grey Water rises around a lone occupant. Send someone into each flat, then escort both residents to the duty desk.')),
-      button('Take the shift', () => deploy(shift), 'primary'));
-    return;
-  }
-  if (shift.phase !== 'field') {
-    const safe = shift.residents.filter(r => r.safe).length;
-    panel.replaceChildren(small('Shift report'), ...narrative(shift.phase === 'contained' ? 'Court secured' : 'Relief took over',
-      shift.phase === 'contained' ? 'Both residents are at the duty desk and the water is subsiding. Housing has the floor.' :
-      'The relief team has your readings and the last known positions of both residents.'),
-      h('dl', { class: 'report' }, h('dt', null, 'Residents at desk'), h('dd', null, safe + ' / 2'),
-        h('dt', null, 'Peak water level'), h('dd', null, Math.round(shift.peak * 1000) + ' mm')),
-      button('Play another shift', () => { shift = newShift(); selected = 0; paused = false; confirming = false; }, 'primary'));
-    return;
-  }
-  if (confirming) {
-    panel.replaceChildren(small('Duty desk'), ...narrative('Call the relief team?', 'The team will take over the remaining checks and close this shift.'),
-      button('Continue the shift', () => confirming = false, 'primary'), button('Hand over now', () => { confirming = false; handover(shift); }));
-    return;
-  }
-  if (paused) {
-    panel.replaceChildren(small('Duty desk'), ...narrative('Shift paused', 'Your team will continue from their present positions.'), button('Resume shift', () => paused = false, 'primary'));
-    return;
-  }
-  const o = shift.crew[selected];
-  const orders = flats.map((name, i) => {
-    const b = button(name, () => order(i));
-    b.disabled = o.escort !== null || o.target === i || shift.residents[i].safe;
+const crewButtons = officers.map((name, i) => {
+  const b = button('', () => select(i), 'crew-button');
+  const detail = h('span', { class: 'crew-status' });
+  b.append(h('kbd', null, String(i + 1)), h('span', null, h('strong', null, name.split(' ')[0]), detail));
+  crew.append(b);
+  return { b, detail };
+});
+function renderOrders() {
+  orders.replaceChildren();
+  if (radio === null) return;
+  const id = radio, o = shift.crew[id];
+  const send = (target: number) => { dispatch(shift, id, target); radio = null; };
+  const destinations = flats.map((name, i) => {
+    const b = button(name, () => send(i));
+    b.disabled = shift.residents[i].safe || o.target === i || o.escort !== null;
     return b;
   });
-  const recall = button('Recall to desk', () => order(-1));
-  recall.disabled = o.escort !== null || o.target < 0;
-  const evac = button(canEscort(shift, selected) ? 'Escort ' + people[o.target].split(' ')[0] + ' to desk' : 'Escort to desk', () => escort(shift, selected), 'primary');
-  evac.disabled = !canEscort(shift, selected);
-  panel.replaceChildren(small('Dispatch'), h('h2', null, 'Welfare checks'),
-    h('p', null, shift.residents.every(r => r.safe) ? 'Both residents are safe. Keep the flats empty until the damp probes fall to 250 mm.' :
-      'Choose an officer and a flat. Once they arrive, order an escort back to the desk.'),
-    h('div', { class: 'crew' }, officers.map((name, i) => {
-      const b = button('', () => selected = i, 'crew-row');
-      b.setAttribute('aria-pressed', String(selected === i));
-      b.append(h('span', { class: 'initials' }, name.split(' ').map(s => s[0]).join('')),
-        h('span', null, h('strong', null, name), h('span', { class: 'detail' }, crewStatus(i))));
-      return b;
-    })), h('div', { class: 'orders' }, orders), evac, recall,
-    h('div', { class: 'utilities' }, button('Pause', () => paused = true), button('Request relief', () => confirming = true)));
+  const bring = button('Escort to desk', () => { escort(shift, id); radio = null; });
+  bring.disabled = !canEscort(shift, id);
+  const recall = button('Recall', () => send(-1));
+  recall.disabled = o.target < 0 || o.escort !== null;
+  orders.append(small(officers[id] + ' · radio'), h('div', { class: 'choices' }, ...destinations, bring, recall));
 }
-function refresh() {
-  const field = shift.phase !== 'briefing';
-  const active = shift.phase === 'field' && !paused && !confirming;
-  clock.textContent = shiftTime(shift);
-  status.textContent = !field ? 'On call' : active ? 'On duty' : shift.phase === 'field' ? 'Paused' : 'Filed';
-  mapTitle.textContent = field ? 'Ground floor' : 'Courtyard';
-  caption.textContent = field ? 'Damp probes' : 'Site approach';
-  mapInfo.textContent = field ? flats.map((flat, i) => flat + ' · ' + Math.round(shift.water[i] * 1000) + ' mm').join('     /     ') : 'Steady rain  ·  West entrance';
-  const key = JSON.stringify([shift.phase, selected, paused, confirming, shift.crew.map((o,i) => [crewStatus(i), canEscort(shift, i)]), shift.residents.map(r => r.safe)]);
-  if (key !== panelKey) { renderPanel(); panelKey = key; }
-  tags.forEach((tag, i) => {
-    tag.disabled = !active || shift.crew[selected].escort !== null || shift.residents[i].safe;
-    tag.title = 'Dispatch ' + officers[selected] + ' to ' + flats[i];
-  });
-  const log = shift.log.join('\n');
-  if (log !== lastLog || !entries.children.length) {
-    const lines = shift.log.length ? shift.log : ['18:12  Housing requested attendance at Braken Court.'];
-    entries.replaceChildren(...lines.map(line => h('li', null, h('time', null, line.slice(0, 5)), line.slice(7))));
-    lastLog = log;
+function renderCard() {
+  if (shift.phase === 'briefing') {
+    panel.replaceChildren(small('Housing referral · BC–03'), h('h2', null, 'The Grey Water'),
+      h('p', null, 'June and Paul are alone in their flats. Water rises around a lone occupant. Bring both residents back to the duty desk.'),
+      button('Take the shift', () => deploy(shift), 'primary'));
+  } else if (shift.phase !== 'field') {
+    panel.replaceChildren(small('Shift report'), h('h2', null, shift.phase === 'contained' ? 'Court secured' : 'Relief took over'),
+      h('p', null, shift.residents.filter(r => r.safe).length + ' of 2 residents at the desk. Peak water level ' + Math.round(shift.peak * 1000) + ' mm.'),
+      button('Play another shift', () => { shift = newShift(); radio = null; menu = 'closed'; keys.clear(); }, 'primary'));
+  } else if (menu === 'relief') {
+    panel.replaceChildren(small('Duty desk'), h('h2', null, 'Call for relief?'), h('p', null, 'The relief team will take over and close this shift.'),
+      button('Continue shift', () => menu = 'closed', 'primary'), button('Hand over now', () => { handover(shift); menu = 'closed'; }));
+  } else if (menu === 'pause') {
+    panel.replaceChildren(small('Duty desk'), h('h2', null, 'Shift paused'),
+      h('p', null, 'Walk with WASD, the arrow keys, or tap the ground. Approach a resident to lead them back. Select Mara or Idris to give an order.'),
+      h('details', null, h('summary', null, 'Radio log'), h('ol', null, shift.log.map(line => h('li', null, line)))),
+      button('Resume shift', togglePause, 'primary'), button('Request relief', () => menu = 'relief'));
   }
 }
-let previous = performance.now(), nextRefresh = 0;
+let previousCard = '', previousOrders = '', lastNotice = '';
+function refresh() {
+  const field = shift.phase === 'field';
+  const active = field && menu === 'closed';
+  const room = flatAt(shift.player.x, shift.player.z);
+  const count = shift.residents.filter(r => r.safe).length;
+  clock.textContent = shiftTime(shift);
+  locationName.textContent = shift.phase === 'briefing' ? 'West courtyard' : flats[room] ?? 'Ground floor';
+  objective.hidden = !field;
+  objective.textContent = shift.player.escort !== null ? 'Lead ' + people[shift.player.escort].split(' ')[0] + ' to the duty desk' :
+    count === 2 ? 'Clear the flats and let the water drain' : 'Bring residents to the desk · ' + count + '/2';
+  if (field && room >= 0) locationName.textContent += ' · ' + Math.round(shift.water[room] * 1000) + ' mm';
+  pause.hidden = !field;
+  pause.textContent = menu === 'closed' ? 'Pause' : 'Resume';
+  bottom.hidden = !active;
+  orders.hidden = !active || radio === null;
+  panel.hidden = active;
+  const card = shift.phase + menu;
+  if (card !== previousCard) { previousCard = card; renderCard(); }
+  const orderState = JSON.stringify([radio, shift.crew.map(o => [o.target, o.escort, !!o.path.length]), shift.residents.map(r => r.safe), shift.player.escort]);
+  if (orderState !== previousOrders) { previousOrders = orderState; renderOrders(); }
+  crewButtons.forEach(({b, detail}, i) => {
+    detail.textContent = crewStatus(i);
+    b.setAttribute('aria-expanded', String(radio === i));
+  });
+  const near = nearbyResident(shift);
+  local.hidden = near < 0 || !active;
+  if (near >= 0) local.textContent = 'Lead ' + people[near].split(' ')[0] + ' to desk  [F]';
+  const msg = shift.log[0] ?? '';
+  if (msg !== lastNotice) { lastNotice = msg; transmission.textContent = msg.slice(7); }
+}
+const moveKeys = ['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'];
+window.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  const key = e.key.toLowerCase();
+  if (playing() && moveKeys.includes(key)) { e.preventDefault(); keys.add(key); return; }
+  if (e.repeat) return;
+  if (key === 'escape' && shift.phase === 'field') {
+    if (radio !== null) radio = null; else togglePause();
+  } else if (playing()) {
+    if (key === '1' || key === '2') select(Number(key) - 1);
+    else if (key === 'f') leadResident(shift);
+    else if (key === 'q' || key === 'e') view?.rotate(key === 'q' ? -1 : 1);
+    else return;
+  } else return;
+  e.preventDefault(); refresh(); save();
+});
+window.addEventListener('keyup', e => keys.delete(e.key.toLowerCase()));
+window.addEventListener('blur', () => keys.clear());
+let previous = performance.now(), nextRefresh = 0, lastSave = 0;
 function frame(now: number) {
   const dt = Math.min((now - previous) / 1000, 1);
   previous = now;
-  if (!document.hidden && !paused && !confirming) {
-    let left = dt;
-    while (shift.phase === 'field' && left > 0) {
-      const step = Math.min(left, .05);
-      advance(shift, step);
-      left -= step;
-    }
+  if (playing()) {
+    const held = (a: string, b: string) => Number(keys.has(a) || keys.has(b));
+    const right = held('d','arrowright') - held('a','arrowleft'), down = held('s','arrowdown') - held('w','arrowup');
+    const direction: Tile = view?.groundDirection(right, down) ?? [right, down];
+    for (let left = dt; left > 0 && shift.phase === 'field'; left -= .05) advance(shift, Math.min(left, .05), direction);
   }
-  view?.update(shift, dt, selected);
+  view?.update(shift, dt);
   if (now >= nextRefresh) { refresh(); nextRefresh = now + 100; }
   if (now - lastSave > 1000) { save(); lastSave = now; }
   requestAnimationFrame(frame);
 }
-document.addEventListener('visibilitychange', () => { previous = performance.now(); save(); });
+document.addEventListener('visibilitychange', () => { keys.clear(); previous = performance.now(); save(); });
 window.addEventListener('pagehide', save);
 refresh();
 requestAnimationFrame(frame);
