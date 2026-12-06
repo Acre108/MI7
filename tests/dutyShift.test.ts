@@ -2,10 +2,50 @@ import { strict as assert } from 'node:assert';
 import test from 'node:test';
 import { advance, canEscort, deploy, dispatch, escort, handover, leadResident, nearbyResident, newShift, walkPlayerTo, type Shift } from '../shared/duty/shift';
 import { flatAt } from '../shared/duty/site';
+import { agreeLeave, fileReport, findings, newCampaign, nextWatch } from '../shared/duty/campaign';
+import { interview, openSideAccess, requestAmbulance, sampleWater, startCase } from '../shared/duty/shift';
 
 function run(s: Shift, seconds: number) {
   for (let i = 0; i < Math.round(seconds * 20); i++) advance(s, .05);
 }
+test('case evidence, ambulance handover and the next rota survive reload', () => {
+  const campaign = newCampaign(), s = campaign.shift;
+  startCase(s); deploy(s); dispatch(s, 1, 1);
+  assert.ok(walkPlayerTo(s, [6, 7]));
+  run(s, 4);
+  interview(s); sampleWater(s, true); requestAmbulance(s);
+  assert.equal(s.caseRecord?.statements?.length, 1);
+  assert.ok(s.caseRecord?.ambulance);
+  leadResident(s); run(s, 4); escort(s, 1);
+  assert.ok(walkPlayerTo(s, [2, 1]));
+  run(s, 12);
+  assert.equal(s.caseRecord?.ambulance?.assessed, false);
+  assert.ok(s.log.some(line => line.includes('held at the entrance')));
+  const restored = JSON.parse(JSON.stringify(campaign)) as typeof campaign;
+  openSideAccess(restored.shift); run(restored.shift, 20);
+  assert.equal(restored.shift.phase, 'contained');
+  fileReport(restored, findings[0]); fileReport(restored, findings[0]);
+  assert.equal(restored.reports.length, 1);
+  assert.equal(restored.reports[0].transported, 1);
+  assert.ok(restored.reports[0].observations.length > 1);
+  agreeLeave(restored, 0); nextWatch(restored, false);
+  deploy(restored.shift); dispatch(restored.shift, 0, 0);
+  assert.equal(restored.shift.crew[0].target, -1);
+  dispatch(restored.shift, 1, 0);
+  assert.equal(restored.shift.crew[1].target, 0);
+});
+
+test('an early withdrawal leaves a follow-up with the original high water and probe record', () => {
+  const campaign = newCampaign(), s = campaign.shift;
+  startCase(s); deploy(s);
+  walkPlayerTo(s, [6, 7]); run(s, 5); sampleWater(s, true);
+  handover(s); fileReport(campaign, findings[0]);
+  nextWatch(campaign, true);
+  assert.equal(campaign.watch, 2);
+  assert.deepEqual(campaign.shift.caseRecord?.highWater, s.caseRecord?.highWater);
+  assert.equal(campaign.shift.caseRecord?.probe?.flat, 0);
+  assert.ok(campaign.shift.water[0] < s.water[0]);
+});
 test('recall before the doorway leaves the resident alone, pairing after arrival drains the flat', () => {
   const s = newShift();
   deploy(s); dispatch(s, 0, 0); run(s, .4); dispatch(s, 0, -1); run(s, 2);

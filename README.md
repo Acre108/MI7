@@ -11,6 +11,8 @@ On Windows, double-click **Start Braken Court.cmd**. From a terminal with Node 2
 3. Press 1 for Mara or 2 for Idris, or tap their radio button. Choose a flat, recall the officer, or order an escort once they arrive. You can walk while giving orders. To help in person, approach a resident, press F or tap the escort prompt, then lead them back to the desk. Grey Water rises around one occupant and recedes in an empty or shared flat.
 4. Bring both residents back and let the water fall to 250 mm or below. Request relief to hand over early. At 1,700 mm the relief team takes over automatically.
 
+In the main shift you can take a statement, sample the damp or leave a logging probe in a flat. If you request an ambulance, arrange side access and bring the resident to the desk for handover. Sign your finding to open the morning debrief. The archive keeps your evidence and radio traffic, and any leave you agree affects the next watch. An open case returns as a follow-up with its evidence and tide marks. Select **Play short induction** at the first briefing for the original single-shift exercise.
+
 This branch combines Pebble Court’s settlement layouts, models, pathfinding and weather renderer with a browser adaptation of the Godot Duty Officer prototype’s Grey Water rule, dispatch, movement, damp readings, escort and handover. The scenario covers two flats and one shift. The original Pebble Court game runs with `npm run dev:pebble` and `/?pebble`.
 
 Run `npm test` for the rules and `npm run build` for the production browser bundle in `dist/`.

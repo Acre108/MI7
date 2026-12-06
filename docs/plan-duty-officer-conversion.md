@@ -21,6 +21,8 @@ Keep three records distinct as the game grows. The incident history records what
 
 ## Playable milestones
 
+The browser now has a Braken Court case that runs from briefing through evidence, ambulance handover, a signed finding and the next morning’s rota. Early withdrawal creates a return visit. The short induction is still available from the briefing. The first milestone still calls for the full dog-leg landing and common room, a separate casualty task for the crew, and the fixed campaign incident clock. The current ambulance flow accepts a resident at the duty desk once side access opens.
+
 ### 1. Braken Court and the following morning
 
 1. **Keep today’s shift playable.** The [current shift](../shared/duty/shift.ts) has a directly controlled duty officer, two independently commanded colleagues, two residents, local water readings and automatic endings. Keep it as a short induction and a fixture for old browser saves. Its 1,700 mm relief call belongs to that scenario. Campaign Grey Water uses the source rules for exposure, evidence, stabilisation and voluntary withdrawal.
