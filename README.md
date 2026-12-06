@@ -15,6 +15,8 @@ This branch combines Pebble Court’s settlement layouts, models, pathfinding an
 
 Run `npm test` for the rules and `npm run build` for the production browser bundle in `dist/`.
 
+The [Duty Officer conversion plan](docs/plan-duty-officer-conversion.md) covers the remaining sites, incidents, agency management and seven-shift winter.
+
 ## Pebble Court
 
 A small, cosy, browser-based social game. Players decorate their homes, drop in on the neighbours, chat in speech bubbles and leave notes on each other's pinboards. Browse the catalogue to find furniture and materials, then visit the shop that stocks them. Play quizzes and games to earn **pebbles** and keepsakes.
