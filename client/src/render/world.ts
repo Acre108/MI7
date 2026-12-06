@@ -220,7 +220,7 @@ export class World {
     return this.shape && this.layout ? { shape: this.shape, layout: this.layout, address: this.view?.address ?? null, turn: this.viewStep, zoom: this.zoomTarget } : null;
   }
 
-  constructor(private container: HTMLElement) {
+  constructor(private container: HTMLElement, private overhead = false) {
     World.current = this;
     // A stencil, so what shows through an open door draws only within its doorway (buildBeyond).
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, stencil: true, powerPreference: 'high-performance' });
@@ -282,7 +282,9 @@ export class World {
     const w = this.container.clientWidth || 1, h = this.container.clientHeight || 1;
     const aspect = w / h;
     // On narrow (portrait) screens fit the room's width rather than height.
-    const vh = (aspect < 1 ? VIEW_HEIGHT * PORTRAIT_STRETCH / aspect : VIEW_HEIGHT) / this.zoom;
+    const site = this.overhead && this.shape;
+    const vh = site ? Math.max(site.depth + 2, (site.width + 2) / aspect)
+      : (aspect < 1 ? VIEW_HEIGHT * PORTRAIT_STRETCH / aspect : VIEW_HEIGHT) / this.zoom;
     this.camera.left = (-vh * aspect) / 2;
     this.camera.right = (vh * aspect) / 2;
     this.camera.top = vh / 2;
@@ -297,7 +299,11 @@ export class World {
       t.x = THREE.MathUtils.clamp(t.x, 0, this.shape.width);
       t.z = THREE.MathUtils.clamp(t.z, 0, this.shape.depth);
     }
-    const [cx, cy, cz] = cameraDirection(this.az);
+    if (site) {
+      t.set(site.width / 2, 0, site.depth / 2);
+      this.camera.up.set(0, 0, -1);
+    }
+    const [cx, cy, cz] = site ? [0, 1, 0] : cameraDirection(this.az);
     this.camera.position.set(t.x + cx * dist, t.y + cy * dist, t.z + cz * dist);
     this.camera.lookAt(t);
     this.focus.copy(t);

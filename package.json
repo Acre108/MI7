@@ -5,7 +5,8 @@
   "description": "A cosy browser-based social game: chat, visit, decorate your apartment and earn furniture through quizzes and minigames.",
   "type": "module",
   "scripts": {
-    "dev": "node scripts/dev.mjs",
+    "dev": "vite",
+    "dev:pebble": "node scripts/dev.mjs",
     "dev:server": "tsx watch --clear-screen=false server/index.ts",
     "dev:client": "vite",
     "build": "tsc --noEmit -p tsconfig.json && vite build",

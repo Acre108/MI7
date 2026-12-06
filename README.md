@@ -1,4 +1,21 @@
-# Pebble Court
+# Braken Court
+
+Play one evening shift of **Duty Officer** at a sheltered housing court. Two residents report rising water after the mains have been turned off. Direct Mara Bell and Idris Hall through furnished flats, watch the damp probes, and get June Foster and Paul Tate back to the duty desk.
+
+On Windows, double-click **Start Braken Court.cmd**. From a terminal with Node 22.13 or newer, run `npm ci` and `npm run dev`, then open the local URL printed by Vite. The shift runs in the browser and saves on this device.
+
+![Mara and Idris responding to separate welfare checks on the ground floor of Braken Court](docs/braken-court.png)
+
+1. Take the shift from the courtyard briefing.
+2. Choose an officer and click a flat on the plan or at the dispatch desk. You can recall or redirect them while they walk.
+3. Once an officer reaches a resident, order an escort. Grey Water rises around one occupant and recedes in an empty or shared flat.
+4. Bring both residents back and let the water fall to 250 mm or below. Request relief to hand over early. At 1,700 mm the relief team takes over automatically.
+
+This branch combines Pebble Court’s settlement layouts, models, pathfinding and weather renderer with a browser adaptation of the Godot Duty Officer prototype’s Grey Water rule, dispatch, movement, damp readings, escort and handover. The scenario covers two flats and one shift. The original Pebble Court game runs with `npm run dev:pebble` and `/?pebble`.
+
+Run `npm test` for the rules and `npm run build` for the production browser bundle in `dist/`.
+
+## Pebble Court
 
 A small, cosy, browser-based social game. Players decorate their homes, drop in on the neighbours, chat in speech bubbles and leave notes on each other's pinboards. Browse the catalogue to find furniture and materials, then visit the shop that stocks them. Play quizzes and games to earn **pebbles** and keepsakes.
 
@@ -12,10 +29,10 @@ You need **Node 22.13 or newer**, because the server uses Node's built-in SQLite
 
 ```bash
 npm install
-npm run dev          # game server on :8787 + Vite on :5173
+npm run dev:pebble   # game server on :8787 + Vite on :5173
 ```
 
-Open <http://localhost:5173>, create an account, pick where to live on the map of the Commons, and you'll land in your own flat with a starter set of furniture and 200 pebbles. To see two players together, open a second browser profile or a private window, make another account, and open the **Map** to visit them.
+Open <http://localhost:5173/?pebble>, create an account, pick where to live on the map of the Commons, and you'll land in your own flat with a starter set of furniture and 200 pebbles. To see two players together, open a second browser profile or a private window, make another account, and open the **Map** to visit them.
 
 | Command | What it does |
 | --- | --- |
